@@ -18,7 +18,7 @@ sealed class FiberStack
     /// <summary>Some may be in use again or gone: they are only taken out when somebody looks for one.</summary>
     static readonly ConcurrentStack<FiberStack> idle = new();
 
-    /// <summary>Whether the program has ever had a scheduler. Without one, all this costs no more than a look here.</summary>
+    /// <summary>Whether the program has ever had a scheduler or a Fiber made by C. Without one, all this costs no more than a look here.</summary>
     internal static bool Wanted { get; set; }
 
     readonly Turn callee = new();
@@ -34,7 +34,8 @@ sealed class FiberStack
     bool Reserve() => Interlocked.Exchange(ref used, 1) == 0;
 
     /// <summary>Whether the current Fiber has to go to another stack before it calls C.</summary>
-    internal static bool IsNeeded => Wanted && CurFiber is { Blocking: false, Stack: null } && !ThreadObj.Current.Scheduler.IsNil;
+    internal static bool IsNeeded =>
+        Wanted && CurFiber is { Stack: null } fiber && (fiber.OfC || !fiber.Blocking && !ThreadObj.Current.Scheduler.IsNil);
 
     [ThreadStatic]
     static FiberStack here;

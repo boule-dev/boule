@@ -268,7 +268,7 @@ public static partial class RT
         }
     }
 
-    static bool PlainName(string s) =>
+    internal static bool PlainName(string s) =>
         s.Length > 0 && !char.IsAsciiDigit(s[0]) && s.All(c => char.IsAsciiLetterOrDigit(c) || c == '_' || c > 127);
 
     static RArray MembersOf(StructFields fields) => new(Array.ConvertAll(fields.Members, m => (Value)m));

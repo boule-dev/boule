@@ -51,7 +51,9 @@ public static partial class RT
             sync = 8,
             terminal = 0x10,
             duplex = 0x20,
-            append = 0x40;
+            append = 0x40,
+            create = 0x80,
+            truncate = 0x800;
         if (((IoObj)v.O).Stream == null)
             return (-2, 0, 0, 0);
         var file = FileOf(v);
@@ -62,6 +64,10 @@ public static partial class RT
             mode |= duplex;
         if ((file.Flags & Append) != 0)
             mode |= append;
+        if ((file.Flags & Create) != 0)
+            mode |= create;
+        if ((file.Flags & Truncate) != 0)
+            mode |= truncate;
         if (file.IsClosed)
             return (-1, mode, 0, file.Line);
         if (WithHandle(file, SystemCalls.IsTerminal))

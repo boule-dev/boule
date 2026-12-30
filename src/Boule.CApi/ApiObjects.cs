@@ -66,9 +66,14 @@ public static unsafe partial class Api
             HideConstants(scope, [RSymbol.Get(name)], true);
     }
 
-    public static long rb_define_class(long name, long super) => Define(CObject, Text(name), Module(super));
+    public static long rb_define_class(long name, long super) => Define(CObject, Text(name), SuperOf(CObject, Text(name), super));
 
-    public static long rb_define_class_under(long scope, long name, long super) => Define(Module(scope), Text(name), Module(super));
+    public static long rb_define_class_under(long scope, long name, long super) => Define(Module(scope), Text(name), SuperOf(Module(scope), Text(name), super));
+
+    static RClass SuperOf(RClass scope, string name, long super) =>
+        super == 0 ? throw Err(CArgumentError, $"no super class for '{Full(scope, name)}'")
+        : ToRuby(super).O is RClass { IsMod: false } c ? c
+        : throw Err(CTypeError, $"wrong argument type {ClassOf(ToRuby(super)).Real().Label} (expected Class)");
 
     public static long rb_define_module(long name) => Define(CObject, Text(name), null);
 
@@ -218,6 +223,7 @@ public static unsafe partial class Api
 
     public static void rb_define_alloc_func(long c, long function)
     {
+        AllocatesInC ??= f => f.Target is CAllocator;
         Module(c).Allocator = new CAllocator((Extension)Handles.Code, (nint)function).Allocate;
     }
 
@@ -228,17 +234,28 @@ public static unsafe partial class Api
         internal RBasic Allocate(RClass c) => code.Call(Function, 0, [], c).O;
     }
 
-    /// <summary>The function that C gave this class or one above it. Null also for what Boule allocates itself, where CRuby has a function.</summary>
-    public static long rb_get_alloc_func(long c)
+    /// <summary>The function that C gave this class or one above it, 0 for a class without an allocator, and 1 for what Boule allocates itself.</summary>
+    public static long boule_get_allocator(long c)
     {
         for (var k = Module(c); k != null; k = k.Super)
             if (k.Allocator is { } allocator)
-                return allocator.Target is CAllocator a ? a.Function : 0;
-        return 0;
+                return allocator.Target is CAllocator a ? a.Function : allocator == noAllocator ? 0 : 1;
+            else if (k.Fields != null)
+                break;
+            else if (HasNoAllocator(k))
+                return 0;
+        return 1;
     }
 
-    public static void rb_undef_alloc_func(long c) =>
-        Module(c).Allocator = k => throw Err(CTypeError, $"allocator undefined for {k.Label}");
+    /// <summary>For extensions that were compiled before c/methods.c had it.</summary>
+    public static long rb_get_alloc_func(long c) => boule_get_allocator(c) is var f && f == 1 ? 0 : f;
+
+    /// <summary>What Boule does for a class without an allocator of C above it.</summary>
+    public static long boule_allocate(long c) => ToC(Alloc(Module(c), true));
+
+    static readonly Func<RClass, RBasic> noAllocator = k => throw Err(CTypeError, $"allocator undefined for {k.Label}");
+
+    public static void rb_undef_alloc_func(long c) => Module(c).Allocator = noAllocator;
 
     // ---- constants
 
@@ -270,8 +287,10 @@ public static unsafe partial class Api
         var (scope, name) = (Module(c), Id.At(id).Symbol);
         Value v;
         using (new Outside())
-            if (!OnlyInC(name.Name) || !(inherit ? TryConst(scope, name.Name, out v) : scope.K.TryGetValue(name.Name, out v)))
+            if (!OnlyInC(name.Name))
                 v = ConstGet(scope, name, inherit);
+            else if (!(inherit ? TryConst(scope, name.Name, out v) : scope.K.TryGetValue(name.Name, out v)))
+                throw Err(CNameError, $"uninitialized constant {Full(scope, name.Name)}");
         return ToC(v);
     }
 
@@ -286,6 +305,9 @@ public static unsafe partial class Api
     // ---- class variables
 
     public static long rb_cvar_get(long c, long id) => ToC(CvRead(Module(c), Id.At(id).Symbol.Name));
+
+    public static long rb_cvar_defined(long c, long id) => Id.At(id).Symbol.Name is var name
+        && name.StartsWith("@@") ? Bool(HoldersOf(Module(c)).Any(k => k.K.ContainsKey(name))) : rb_ivar_defined(c, id); // they are in one table
 
     public static void rb_cvar_set(long c, long id, long v) => CvWrite(Module(c), Id.At(id).Symbol.Name, ToRuby(v));
 
@@ -333,8 +355,10 @@ public static unsafe partial class Api
 
     public static void rb_error_frozen_object(long v)
     {
-        Fz(ToRuby(v).O);
-        throw Err(CFrozenError, "can't modify frozen " + ClassOf(ToRuby(v)).Real().Label);
+        RubyError error;
+        using (new Outside())
+            error = FrozenErr(ToRuby(v));
+        throw error;
     }
 
     public static long rb_obj_as_string(long v)
@@ -533,7 +557,8 @@ public static unsafe partial class Api
         ToInteger(ToRuby(v)) is var n && (n.O is RBig big ? System.Numerics.BigInteger.Abs(big.V).IsPowerOfTwo : System.Numerics.BitOperations.IsPow2(unchecked((ulong)(n.N < 0 ? -n.N : n.N)))) ? 1 : 0;
 
     /// <summary>The Symbol if there is one of that name already.</summary>
-    public static long boule_known_symbol(long s) => String(s) is { Valid: false } bad ? ToC(SymOf(bad)) : RSymbol.Known(NameText.Name(String(s))) is { } known ? ToC(known) : ToC(Nil);
+    public static long boule_known_symbol(long s) => String(s) is { Valid: false } bad ? ToC(SymOf(bad)) : NameText.Name(String(s)) == "" ? ToC(SymOf(String(s))) // is always there
+        : RSymbol.Known(NameText.Name(String(s))) is { } known ? ToC(known) : ToC(Nil);
 
     /// <summary>Whether a dfree runs, which must not use Ruby objects.</summary>
     public static int rb_during_gc() => Handles.Frees ? 1 : 0;
@@ -565,6 +590,8 @@ public static unsafe partial class Api
         var all = new Value[n];
         for (int i = 0; i < n; i++)
             all[i] = RSymbol.Get(Text(((long*)members)[i]));
+        if (name != 0 && !(Text(name) is var called && StartsWithUpper(called) && PlainName(called)))
+            throw Err(CNameError, $"identifier {Text(name)} needs to be constant");
         var into = scope != 0 ? Module(scope) : name != 0 ? CStruct : null;
         Value made;
         using (new Outside())
@@ -674,7 +701,53 @@ public static unsafe partial class Api
         return v;
     }
 
+    /// <summary>A variable whose value C has or computes: Procs for reading and writing it.</summary>
+    public static void boule_define_variable(long name, long get, long set)
+    {
+        var (n, read, write) = (GlobalName(name), (Proc)ToRuby(get).O, (Proc)ToRuby(set).O);
+        DefineGlobal(n, () => read.CallN(read.Self, null, []), v => write.CallN(write.Self, null, [v]));
+    }
+
+    public static void boule_alias_variable(long name, long old) => GvAlias(GlobalName(name), GlobalName(old));
+
+    public static long boule_time(long seconds, long nanoseconds)
+    {
+        var time = new TimeObj(CTime);
+        time.SetLocal(new Instant(seconds, 0) + Instant.Of(nanoseconds, 1_000_000_000));
+        return ToC(time);
+    }
+
+    static readonly List<(string Name, nint Address)> followers = [];
+
+    /// <summary>A variable of C that always has the value of $stdin, $stdout or $stderr.</summary>
+    public static void boule_follow(long name, long address)
+    {
+        *(long*)address = Qnil;
+        rb_gc_register_address(address);
+        followers.Add((Text(name), (nint)address));
+        *(long*)address = ToC(GvGet(Text(name)));
+        StreamChanged ??= Follow;
+    }
+
+    static void Follow(string name, Value v)
+    {
+        Handles.Enter(null);
+        try
+        {
+            foreach (var (n, address) in followers)
+                if (n == name)
+                    *(long*)address = ToC(v);
+        }
+        finally
+        {
+            Handles.Exit();
+        }
+    }
+
     // ---- $~ and $_, and regexps
+
+    /// <summary>For rb_reg_search: the place in bytes. Sets $~.</summary>
+    public static long boule_search(long r, long s, long from, int reverse) => Invoke(s, reverse != 0 ? "byterindex" : "byteindex", r, ToC(from));
 
     public static long rb_backref_get() => ToC(CallFrame.Current.Cell.Match is { } m ? m : Nil);
 
@@ -711,9 +784,21 @@ public static unsafe partial class Api
             FrozenShareableAlone = 1 << 7; // RUBY_TYPED_FROZEN_SHAREABLE_NO_REC
     }
 
-    static long Wrap(long c, long data, DataType* type)
+    /// <summary>The class for an object with a struct. From now on it needs an allocator of C, since objects without a struct would be useless.</summary>
+    static RClass ForData(long c)
     {
         var k = c == 0 ? CObject : Module(c);
+        if (k.Allocator == null && k != CObject && k.Fields == null && AllocatorOf(k) == null)
+        {
+            k.Allocator = noAllocator;
+            Warn($"undefining the allocator of T_DATA class {k.Label}");
+        }
+        return k;
+    }
+
+    static long Wrap(long c, long data, DataType* type)
+    {
+        var k = ForData(c);
         var slot = Handles.Of(new DataObject(k) { Mark = type->Mark, Free = type->Free, HasPlaces = (type->Flags & DataType.DeclaredMarks) != 0 });
         Layout.SetData(slot, (nint)type, (nint)data);
         return (long)slot;
@@ -732,7 +817,7 @@ public static unsafe partial class Api
 
     public static long rb_data_object_wrap(long c, long data, long mark, long free)
     {
-        var slot = Handles.Of(new DataObject(c == 0 ? CObject : Module(c)) { Untyped = true });
+        var slot = Handles.Of(new DataObject(ForData(c)) { Untyped = true });
         Layout.SetData(slot, (nint)mark, (nint)free, (nint)data);
         return (long)slot;
     }

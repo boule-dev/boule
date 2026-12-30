@@ -871,6 +871,10 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   number of Boule's own (`Id`), except for operators with one character.
 - **`c/boule.c`** is compiled into every extension. It has what C# cannot offer: functions with a variable number of arguments, variables such as `rb_cObject`, and the calls of
   function pointers. Extensions number their functions separately, so C# calls them through `boule_call_method` and the like of the same extension.
+  `c/methods.c` is part of it, with the functions that only call a method of Ruby, such as `rb_big_plus`. They stay out of `Api`, whose functions Boule has to keep for good.
+- **`test/capi/specs.py`** runs ruby/spec's examples of the C API. `specs.txt` lists those that fail and why: mostly what C would have to know of the frame that calls it, flags of objects, and in IL, whose C library has
+  an environment and file numbers of its own, `ENV` and `rb_io_wait_readable`. In machine code `ENV` and `getenv` agree (`NativeEnvironment`), and `rb_stdout` follows `$stdout`.
+- **A Fiber from `rb_fiber_new`** begins in C, so it always runs on a stack of its own (`FiberStack`), and `rb_fiber_yield` can leave it from inside of C. A Fiber of Ruby code can do that only with a scheduler.
 - **`c/include`** comes before CRuby's headers and includes them. It replaces the macros that read `struct RString` and `struct RArray`. `RSTRING_PTR` is the place of
   the bytes in .NET, so C can write there. `RARRAY_CONST_PTR` is a copy that lives until the call returns, and is brought up to date each time that C asks for it in the
   same call: what C writes there is lost. In IL, an `rb_io_t` is the IO itself, only good for passing on: C code that reads its fields does not compile, instead of reading what is not there.

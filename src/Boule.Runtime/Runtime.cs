@@ -4773,7 +4773,7 @@ public static partial class RT
         }
     }
 
-    static RubyError FrozenErr(Value o)
+    internal static RubyError FrozenErr(Value o)
     {
         if (o.O is RString { Locked: true })
             return Err(CRuntimeError, "can't modify string; temporarily locked");
@@ -4841,7 +4841,9 @@ public static partial class RT
         return made;
     }
 
-    public static Value Alloc(RClass c)
+    public static Value Alloc(RClass c) => Alloc(c, false);
+
+    internal static Value Alloc(RClass c, bool withoutC)
     {
         if (c.IsSing)
             throw Err(CTypeError, "can't create instance of singleton class");
@@ -4855,7 +4857,9 @@ public static partial class RT
         {
             if (k == CObject)
                 break;
-            if (k is NetClass || k == CStruct || k == CData || k == CProc || k == CMethod || k == CUnboundMethod)
+            if (k.Allocator is { } own && !(withoutC && AllocatesInC(own)))
+                return new(own(c));
+            if (HasNoAllocator(k))
                 throw Err(CTypeError, $"allocator undefined for {c.Label}");
             if (k == CModule)
                 return new RClass(null, null); // Class.allocate
@@ -4873,20 +4877,28 @@ public static partial class RT
                 return new IoObj(c, null);
             if (k == CHash)
                 return new RHash { Class = c };
-            if (
-                k == CInteger
-                || k == CFloat
-                || k == CSymbol
-                || k == CNil
-                || k == CTrue
-                || k == CFalse
-            )
-                throw Err(CTypeError, $"allocator undefined for {c.Label}");
         }
-        return new(AllocatorOf(c)?.Invoke(c) ?? RObject.New(c));
+        return new((withoutC ? null : AllocatorOf(c)?.Invoke(c)) ?? RObject.New(c));
     }
 
-    static Func<RClass, RBasic> AllocatorOf(RClass c)
+    internal static bool HasNoAllocator(RClass k) =>
+        k is NetClass
+        || k == CStruct
+        || k == CData
+        || k == CProc
+        || k == CMethod
+        || k == CUnboundMethod
+        || k == CInteger
+        || k == CFloat
+        || k == CSymbol
+        || k == CNil
+        || k == CTrue
+        || k == CFalse;
+
+    /// <summary>Whether an allocator is a function of a C extension.</summary>
+    internal static Predicate<Func<RClass, RBasic>> AllocatesInC;
+
+    internal static Func<RClass, RBasic> AllocatorOf(RClass c)
     {
         for (; c != null; c = c.CopyOf ?? c.Super)
             if (c.Allocator is { } allocate)

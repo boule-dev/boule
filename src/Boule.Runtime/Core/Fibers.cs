@@ -83,6 +83,9 @@ public sealed class FiberObj : RBasic
 
     internal bool Blocking;
 
+    /// <summary>From rb_fiber_new.</summary>
+    internal bool OfC;
+
     /// <summary>For Fiber[]. A new Fiber or Thread gets a copy, which is only made when one of them changes it.</summary>
     internal RHash Storage;
     bool sharesStorage;

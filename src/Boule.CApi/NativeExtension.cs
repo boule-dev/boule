@@ -75,6 +75,7 @@ sealed unsafe partial class NativeExtension : Extension
         {
             NativeEnvironment.Update();
             RT.AfterEnv = NativeEnvironment.Set;
+            EnvironmentVariables.LookInC = NativeEnvironment.Look;
         }
         bool available = openSsl.Value;
         file = ProgramFiles.Loadable(file);

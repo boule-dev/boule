@@ -105,16 +105,19 @@
 
 #define VARIABLE(name, constant) VALUE name;
 CLASSES(VARIABLE)
-VALUE rb_stdin, rb_stdout, rb_stderr; /* STDIN and so on, also if the program changes $stdout */
+VALUE rb_stdin, rb_stdout, rb_stderr; /* the values of $stdin and so on */
 
 VALUE boule_constant(const char *path);
+void boule_follow(const char *name, VALUE *variable);
 static void flush(ruby_vm_t *vm) { fflush(0); }
 
 void boule_start(void)
 {
 #define LOOK_UP(name, constant) name = boule_constant(constant);
   CLASSES(LOOK_UP)
-  LOOK_UP(rb_stdin, "STDIN") LOOK_UP(rb_stdout, "STDOUT") LOOK_UP(rb_stderr, "STDERR")
+  boule_follow("$stdin", &rb_stdin);
+  boule_follow("$stdout", &rb_stdout);
+  boule_follow("$stderr", &rb_stderr);
   ruby_vm_at_exit(flush); /* what printf still has */
 }
 
@@ -1213,6 +1216,7 @@ void (rb_io_set_nonblock)(struct rb_io *file) { rb_funcall(OBJECT_OF(file), rb_i
 /* Waits if that is what the number of the error says */
 VALUE rb_io_maybe_wait(int error, VALUE io, VALUE events, VALUE timeout)
 {
+  boule_check_file(io, 0, 0);
   if (error == EINTR) {
     rb_thread_check_ints();
     return events;
@@ -1404,10 +1408,11 @@ struct timeval rb_time_interval(VALUE time)
   return (struct timeval){t.tv_sec, t.tv_nsec / 1000};
 }
 
+VALUE boule_time(long seconds, long nanoseconds);
 /* offset: INT_MAX for local time, INT_MAX - 1 for UTC */
 VALUE rb_time_timespec_new(const struct timespec *t, int offset)
 {
-  VALUE time = CALL(rb_cTime, "at", 3, LONG2NUM(t->tv_sec), LONG2NUM(t->tv_nsec), ID2SYM(rb_intern("nsec")));
+  VALUE time = boule_time(t->tv_sec, t->tv_nsec);
   if (offset == INT_MAX) return time;
   if (offset == INT_MAX - 1) return CALL(time, "utc", 0);
   if (offset <= -86400 || offset >= 86400) rb_raise(rb_eArgError, "utc_offset out of range");
@@ -1563,7 +1568,15 @@ st_index_t rb_ivar_count(VALUE v) { return RB_SPECIAL_CONST_P(v) ? 0 : RARRAY_LE
 void rb_ivar_foreach(VALUE v, int (*f)(ID name, VALUE value, st_data_t data), st_data_t data)
 {
   if (RB_SPECIAL_CONST_P(v)) return;
-  VALUE names = rb_obj_instance_variables(v);
+  VALUE names;
+  if (RB_TYPE_P(v, T_CLASS) || RB_TYPE_P(v, T_MODULE)) {
+    names = CALL(v, "class_variables", 1, Qfalse);
+    for (long i = 0; i < RARRAY_LEN(names); i++) {
+      ID name = SYM2ID(rb_ary_entry(names, i));
+      if (f(name, rb_cvar_get(v, name), data) == ST_STOP) return;
+    }
+  }
+  names = rb_obj_instance_variables(v);
   for (long i = 0; i < RARRAY_LEN(names); i++) {
     ID name = SYM2ID(rb_ary_entry(names, i));
     if (RTEST(rb_ivar_defined(v, name)) && f(name, rb_ivar_get(v, name), data) == ST_STOP) return;
@@ -1857,3 +1870,5 @@ const char ruby_hexdigits[] = "0123456789abcdef0123456789ABCDEF";
 const signed char ruby_digit36_to_number_table[] = {
   NOT32, NOT8, NOT8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, -1, -1, -1, -1, -1, -1, LETTERS, LETTERS, NOT32, NOT32, NOT32, NOT32
 };
+
+#include "methods.c"

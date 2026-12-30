@@ -19,9 +19,13 @@ static unsafe class EnvironmentVariables
     static readonly Dictionary<string, Odd> odd = [];
     static volatile bool anyOdd; // whether there was one, for a fast way without a lock
 
+    /// <summary>With C extensions: looks whether C has changed this variable, or any if the name is null.</summary>
+    internal static Action<string> LookInC;
+
     public static string Get(string name)
     {
         Prepare();
+        LookInC?.Invoke(name);
         if (!anyOdd)
             return Environment.GetEnvironmentVariable(name);
         lock (access)
@@ -70,6 +74,7 @@ static unsafe class EnvironmentVariables
     public static string[] Names()
     {
         Prepare();
+        LookInC?.Invoke(null);
         lock (access)
         {
             var left = Environment.GetEnvironmentVariables().Keys.Cast<string>().ToHashSet();

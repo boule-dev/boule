@@ -9,6 +9,8 @@ import pathlib, re, sys
 CAPI = pathlib.Path(__file__).resolve().parents[1] / "src/Boule.CApi"
 SIGNATURE = re.compile(r"^    public static (?!unsafe|partial|class)(\w+) (\w+)\(([^)]*)\)", re.M)
 
+OLD = {"rb_get_alloc_func"}  # c/methods.c has another one now, but extensions that are installed ask for this one
+
 
 def functions():
     found = {}
@@ -37,7 +39,8 @@ def in_c(all):
     for i, (name, (result, types)) in enumerate(all.items()):
         parameters = ", ".join(f"{t} {chr(97 + n)}" for n, t in enumerate(types)) or "void"
         call = f"(({result} (*)({', '.join(types) or 'void'}))boule_functions[{i}].address)({', '.join(chr(97 + n) for n in range(len(types)))})"
-        lines.append(f"{result} {name}({parameters}) {{ {call}; CHECK }}" if result == "void" else f"{result} {name}({parameters}) {{ {result} r = {call}; CHECK return r; }}")
+        weak = "__attribute__((weak)) " if name in OLD else ""
+        lines.append(weak + (f"{result} {name}({parameters}) {{ {call}; CHECK }}" if result == "void" else f"{result} {name}({parameters}) {{ {result} r = {call}; CHECK return r; }}"))
     return "\n".join(lines) + "\n"
 
 

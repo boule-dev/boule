@@ -262,7 +262,7 @@ public static partial class RT
         around.Remove(c);
     }
 
-    static bool StartsWithUpper(string name) =>
+    internal static bool StartsWithUpper(string name) =>
         NameText.Shown(name) is not "" and var s
         && char.GetUnicodeCategory(s, 0) is System.Globalization.UnicodeCategory.UppercaseLetter or System.Globalization.UnicodeCategory.TitlecaseLetter;
 
@@ -474,7 +474,7 @@ public static partial class RT
             ?? throw Err(CRuntimeError, "class variable access from toplevel");
     }
 
-    static RClass[] HoldersOf(RClass c) =>
+    internal static RClass[] HoldersOf(RClass c) =>
         c.IsSing && c.Attached is RClass own ? own.Ancestors() : c.Ancestors();
 
     /// <summary>Counts how often a class variable was added or removed.</summary>

@@ -231,6 +231,19 @@ public static unsafe partial class Api
             return ToC(Call(receiver, Id.Of(RSymbol.Get("public_send")), given, all.Length, p));
     }
 
+    /// <summary>Any call: with a block or nil, keywords as for rb_funcallv_kw, and only a public method if that is asked for.</summary>
+    public static long boule_call(long receiver, long id, int n, long a, long block, int keywords, int onlyPublic)
+    {
+        var given = block == Qnil ? null : ToRuby(block).O as Proc ?? ToRuby(Invoke(block, "to_proc")).O as Proc;
+        bool named = keywords == PassKeywords ? CallFrame.Current.Named : keywords != 0;
+        var name = Id.At(id).Symbol;
+        if (onlyPublic == 0 || ClassOf(ToRuby(receiver)).Find(name.Name) is { V: Vis.Public })
+            return ToC(Call(receiver, id, given, n, (long*)a, named));
+        long[] all = [ToC(name), .. new ReadOnlySpan<long>((long*)a, n)];
+        fixed (long* p = all)
+            return ToC(Call(receiver, Id.Of(RSymbol.Get("public_send")), given, all.Length, p, named));
+    }
+
     public static long rb_call_super(int n, long arguments) => rb_call_super_kw(n, arguments, 0);
 
     public static long rb_call_super_kw(int n, long arguments, int keywords)
@@ -257,6 +270,8 @@ public static unsafe partial class Api
     /// <summary>The last argument is a Hash with keywords.</summary>
     static void AsKeywords(Value[] a)
     {
+        if (a.Length == 0)
+            return;
         var all = new RHash { IsKw = true };
         foreach (var (k, v) in ToHash(a[^1]).Items())
             all.Set(k, v);
@@ -336,7 +351,7 @@ public static unsafe partial class Api
         var (o, name) = (ToRuby(v), Id.At(id).Symbol);
         using var _ = new Outside();
         if (ClassOf(o).Find("respond_to?") is not { } m || m.Owner == CKernel && ClassOf(o).Find(name.Name) is { V: Vis.Public })
-            return ClassOf(o).Find(name.Name) is { } found && (alsoPrivate != 0 || found.V == Vis.Public) ? 1 : 0;
+            return ClassOf(o).Find(name.Name) is { Unimplemented: false } found && (alsoPrivate != 0 || found.V == Vis.Public) ? 1 : 0;
         return Truthy(m.CallN(o, null, alsoPrivate != 0 ? [name, true] : [name])) ? 1 : 0;
     }
 
@@ -354,10 +369,14 @@ public static unsafe partial class Api
     public static long rb_yield_splat(long values) =>
         ToRuby(values).O is RArray a ? rb_yield_values2(a.Count, boule_ary_ptr(values)) : throw Err(CArgumentError, "not an array");
 
-    public static long rb_yield_values2(int n, long arguments)
+    public static long rb_yield_values2(int n, long arguments) => rb_yield_values_kw(n, arguments, 0);
+
+    public static long rb_yield_values_kw(int n, long arguments, int keywords)
     {
         var block = CallFrame.Current.Block ?? throw Err(CLocalJump, "no block given");
         var a = ToRuby(n, (long*)arguments);
+        if (keywords == PassKeywords ? CallFrame.Current.Named : keywords != 0)
+            AsKeywords(a);
         Value v;
         using (new Outside())
             v = Un(FiberStack.Current is { } own ? own.Finish(block.ACallN(block.Self, null, a)) : block.CallN(block.Self, null, a));
@@ -369,14 +388,17 @@ public static unsafe partial class Api
 
     static CodeProc Block(CBlock block) => new() { C = block, Recv = Nil, Arity = -1 };
 
-    public static long rb_block_call(long receiver, long id, int n, long a, long function, long data)
+    public static long rb_block_call(long receiver, long id, int n, long a, long function, long data) => rb_block_call_kw(receiver, id, n, a, function, data, 0);
+
+    public static long rb_block_call_kw(long receiver, long id, int n, long a, long function, long data, int keywords)
     {
+        bool named = keywords == PassKeywords ? CallFrame.Current.Named : keywords != 0;
         if (function == 0) // then it gets the block of the method in C
-            return ToC(Call(receiver, id, CallFrame.Current.Block, n, (long*)a));
+            return ToC(Call(receiver, id, CallFrame.Current.Block, n, (long*)a, named));
         var block = new CBlock(Handles.Code, (nint)function, data) { Iterates = ThreadObj.Current };
         try
         {
-            return ToC(Call(receiver, id, Block(block), n, (long*)a));
+            return ToC(Call(receiver, id, Block(block), n, (long*)a, named));
         }
         catch (Unwind e) when (e.Tag == block)
         {
@@ -404,6 +426,22 @@ public static unsafe partial class Api
     public static long rb_obj_is_proc(long v) => Bool(ToRuby(v).O is Proc);
 
     public static long rb_block_proc() => ToC(ProcVal(CallFrame.Current.Block ?? throw Err(CArgumentError, "tried to create Proc object without a block")));
+
+    /// <summary>C runs in this Fiber from its beginning, so it can only wait on a stack of its own.</summary>
+    public static void boule_own_stack(long fiber)
+    {
+        FiberStack.Wanted = true;
+        ((FiberObj)ToRuby(fiber).O).OfC = true;
+    }
+
+    /// <summary>A block that is written at the call becomes a lambda, a Proc given with & stays what it is.</summary>
+    public static long rb_block_lambda()
+    {
+        var block = CallFrame.Current.Block ?? throw Err(CArgumentError, "tried to create Proc object without a block");
+        if (!block.Known)
+            block.Lambda = true;
+        return ToC(ProcVal(block));
+    }
 
     public static long rb_proc_new(long function, long data) => ToC(ProcVal(Block(new CBlock(Handles.Code, (nint)function, data))));
 
