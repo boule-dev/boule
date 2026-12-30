@@ -633,7 +633,7 @@ public static partial class RT
         }
     }
 
-    static TraceState TraceNow => traceState is { Event: not 0 } now ? now : throw Err(CRuntimeError, "access from outside");
+    internal static TraceState TraceNow => traceState is { Event: not 0 } now ? now : throw Err(CRuntimeError, "access from outside");
 
     static TraceState TraceOf(TraceEvents events) =>
         TraceNow is var now && (now.Event & events) != 0 ? now : throw Err(CRuntimeError, "not supported by this event");
@@ -853,11 +853,27 @@ public static partial class RT
         public override Task<Value> ACallN(Value self, Proc b, Value[] a) => Task.FromResult(CallN(self, b, a));
     }
 
-    static int LineOf(TraceState now) => now is { Body: not null, Line: > 0 and var line } ? line : PlaceOf(now)?.Line ?? 0;
+    internal static int LineOf(TraceState now) => now is { Body: not null, Line: > 0 and var line } ? line : PlaceOf(now)?.Line ?? 0;
 
-    static Value NameOfTrace(TraceState now) => (now.Method?.Name ?? MethodAround(now).Name) is { } n ? RSymbol.Get(n) : Nil;
+    internal static Value NameOfTrace(TraceState now) => (now.Method?.Name ?? MethodAround(now).Name) is { } n ? RSymbol.Get(n) : Nil;
 
-    static Value ClassOfTrace(TraceState now) => (now.Method is { } m ? m.CopiedFrom ?? m.Owner : MethodAround(now).In) is { } k ? k : Nil;
+    internal static Value ClassOfTrace(TraceState now) => (now.Method is { } m ? m.CopiedFrom ?? m.Owner : MethodAround(now).In) is { } k ? k : Nil;
+
+    internal static Value PathOfTrace(TraceState now) => PlaceOf(now) is { } at ? V(at.File) : Nil;
+
+    internal static Value CalleeOfTrace(TraceState now) =>
+        (now.Method is { } m ? m.Alias?.Name ?? m.Name : MethodAround(now).Name) is { } n ? RSymbol.Get(n) : Nil;
+
+    /// <param name="must">Raises an error if it is not known, and does not return nil.</param>
+    internal static Value SelfOfTrace(TraceState now, bool must = true) =>
+        (now.Event & (TraceEvents.raise | TraceEvents.rescue | TraceEvents.fiber_switch)) == 0 ? now.Self
+        : RaisingFrame(now) is { } f ? f.Self
+        : !must ? Nil
+        : throw Err(CNotImpl, $"TracePoint#self is not known for {now.Event}");
+
+    internal static Value ResultOfTrace() => TraceOf(TraceEvents.@return | TraceEvents.c_return | TraceEvents.b_return).Result;
+
+    internal static Value ErrorOfTrace() => TraceOf(TraceEvents.raise | TraceEvents.rescue).Error;
 
     /// <summary>The method or block that raises or rescues an error. Only a debugger's frames tell.</summary>
     static DebugFrame RaisingFrame(TraceState now) =>
@@ -917,17 +933,12 @@ public static partial class RT
         D0(c, "enabled?", s => T(s).On);
         D0(c, "inspect", s => V(InspectTrace(T(s))));
         D0(c, "event", s => RSymbol.Get(TraceNow.Event.ToString()));
-        D0(c, "path", s => PlaceOf(TraceNow) is { } at ? V(at.File) : Nil);
+        D0(c, "path", s => PathOfTrace(TraceNow));
         D0(c, "lineno", s => (long)LineOf(TraceNow));
         D0(c, "method_id", s => NameOfTrace(TraceNow));
-        D0(c, "callee_id", s => (TraceNow.Method is { } m ? m.Alias?.Name ?? m.Name : MethodAround(TraceNow).Name) is { } n ? RSymbol.Get(n) : Nil);
+        D0(c, "callee_id", s => CalleeOfTrace(TraceNow));
         D0(c, "defined_class", s => ClassOfTrace(TraceNow));
-        D0(c, "self", s =>
-            (TraceNow.Event & (TraceEvents.raise | TraceEvents.rescue | TraceEvents.fiber_switch)) == 0
-                ? TraceNow.Self
-                : RaisingFrame(TraceNow) is { } f ? f.Self
-                : throw Err(CNotImpl, $"TracePoint#self is not known for {TraceNow.Event}")
-        );
+        D0(c, "self", s => SelfOfTrace(TraceNow));
         D0(c, "binding", s => BindingOf(TraceNow));
         D0(c, "parameters", s =>
         {
@@ -937,8 +948,8 @@ public static partial class RT
                 : now.Body is Proc p ? ParametersOf(p, p.Lambda)
                 : ParametersOf(now.Method));
         });
-        D0(c, "return_value", s => TraceOf(TraceEvents.@return | TraceEvents.c_return | TraceEvents.b_return).Result);
-        D0(c, "raised_exception", s => TraceOf(TraceEvents.raise | TraceEvents.rescue).Error);
+        D0(c, "return_value", s => ResultOfTrace());
+        D0(c, "raised_exception", s => ErrorOfTrace());
         D0(c, "eval_script", s => TraceOf(TraceEvents.script_compiled).Script is { } script ? script : Nil);
         D0(c, "instruction_sequence", s =>
         {

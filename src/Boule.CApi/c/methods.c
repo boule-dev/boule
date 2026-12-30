@@ -88,6 +88,19 @@ VALUE rb_env_clear(void) { return CALL(rb_const_get(rb_cObject, rb_intern("ENV")
 VALUE rb_get_argv(void) { return rb_const_get(rb_cObject, rb_intern("ARGV")); }
 VALUE rb_gets(void) { return CALL(rb_mKernel, "gets", 0); }
 VALUE rb_dir_getwd(void) { return CALL(rb_cDir, "pwd", 0); }
+struct thread { VALUE (*f)(void *); void *data; };
+static VALUE run_thread(RB_BLOCK_CALL_FUNC_ARGLIST(yielded, data))
+{
+  struct thread t = *(struct thread *)data;
+  xfree((void *)data);
+  return t.f(t.data);
+}
+VALUE rb_thread_create(VALUE (*f)(void *), void *data)
+{
+  struct thread *t = ALLOC(struct thread);
+  t->f = f, t->data = data;
+  return rb_block_call(rb_cThread, rb_intern("new"), 0, NULL, run_thread, (VALUE)t);
+}
 VALUE rb_thread_main(void) { return CALL(rb_cThread, "main", 0); }
 VALUE rb_thread_stop(void) { return CALL(rb_cThread, "stop", 0); }
 void rb_thread_sleep_deadly(void) { CALL(rb_mKernel, "sleep", 0); }

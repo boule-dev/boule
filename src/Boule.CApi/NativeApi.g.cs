@@ -61,6 +61,9 @@ static unsafe class NativeApi
         ["boule_struct_define"] = (nint)(delegate* unmanaged<long, long, int, long, long>)&boule_struct_define,
         ["boule_struct_members"] = (nint)(delegate* unmanaged<long, int>)&boule_struct_members,
         ["boule_time"] = (nint)(delegate* unmanaged<long, long, long>)&boule_time,
+        ["boule_trace_arguments"] = (nint)(delegate* unmanaged<long, void>)&boule_trace_arguments,
+        ["boule_trace_event"] = (nint)(delegate* unmanaged<int>)&boule_trace_event,
+        ["boule_trace_value"] = (nint)(delegate* unmanaged<int, long>)&boule_trace_value,
         ["boule_wait_begin"] = (nint)(delegate* unmanaged<long, long, int, int>)&boule_wait_begin,
         ["boule_wait_end"] = (nint)(delegate* unmanaged<int, void>)&boule_wait_end,
         ["boule_wait_for_file"] = (nint)(delegate* unmanaged<int, int, double, long>)&boule_wait_for_file,
@@ -749,6 +752,27 @@ static unsafe class NativeApi
     static long boule_time(long a, long b)
     {
         try { return Api.boule_time(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static void boule_trace_arguments(long a)
+    {
+        try { Api.boule_trace_arguments(a); }
+        catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_trace_event()
+    {
+        try { return Api.boule_trace_event(); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long boule_trace_value(int a)
+    {
+        try { return Api.boule_trace_value(a); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 

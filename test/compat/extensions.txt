@@ -57,6 +57,9 @@ static Boule.CApi.Api.boule_str_terminate(System.Int64) : System.Void
 static Boule.CApi.Api.boule_struct_define(System.Int64, System.Int64, System.Int32, System.Int64) : System.Int64
 static Boule.CApi.Api.boule_struct_members(System.Int64) : System.Int32
 static Boule.CApi.Api.boule_time(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.boule_trace_arguments(System.Int64) : System.Void
+static Boule.CApi.Api.boule_trace_event() : System.Int32
+static Boule.CApi.Api.boule_trace_value(System.Int32) : System.Int64
 static Boule.CApi.Api.boule_wait_begin(System.Int64, System.Int64, System.Int32) : System.Int32
 static Boule.CApi.Api.boule_wait_end(System.Int32) : System.Void
 static Boule.CApi.Api.boule_wait_for_file(System.Int32, System.Int32, System.Double) : System.Int64

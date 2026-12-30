@@ -1886,3 +1886,4 @@ const signed char ruby_digit36_to_number_table[] = {
 };
 
 #include "methods.c"
+#include "trace.c"

@@ -8,13 +8,15 @@ public static unsafe partial class Api
 {
     // ---- what waits, and how other threads end that. c/boule.c has the functions that call a function of C
 
-    public static long rb_thread_current() => Invoke(ToC(CObject.K["Thread"].O), "current");
+    // these two without a call of Ruby, during which other threads could use C: profilers ask for them in each event
+
+    public static long rb_thread_current() => ToC(ThreadObj.Current);
 
     public static long rb_thread_local_aref(long thread, long id) => Invoke(thread, "[]", rb_id2sym(id));
 
     public static long rb_thread_local_aset(long thread, long id, long v) => Invoke(thread, "[]=", rb_id2sym(id), v);
 
-    public static long rb_fiber_current() => Invoke(ToC(CObject.K["Fiber"].O), "current");
+    public static long rb_fiber_current() => ToC(FiberObj.Now);
 
     /// <summary>Raises what other threads want this one to raise, and runs the handlers of signals. Others can use C meanwhile, as in CRuby.</summary>
     public static void rb_thread_check_ints()
