@@ -105,12 +105,27 @@ public static unsafe partial class Api
         Alias(k, n, o);
     }
 
-    public static void rb_include_module(long c, long module)
+    static void Mix(long c, long module, string method)
     {
-        if (!Module(module).IsMod)
-            throw Err(CTypeError, "wrong argument type Class (expected Module)");
-        Invoke(module, "append_features", c);
+        rb_check_type(module, 3);
+        Invoke(module, method, c);
     }
+
+    public static void rb_include_module(long c, long module) => Mix(c, module, "append_features");
+
+    public static void rb_prepend_module(long c, long module) => Mix(c, module, "prepend_features");
+
+    /// <summary>A class without a name. inherited is not called.</summary>
+    public static long rb_class_new(long super)
+    {
+        rb_check_type(super, 2);
+        return ToC(NewClass(null, Module(super), false));
+    }
+
+    public static long rb_module_new() => ToC(NewClass(null, null, true));
+
+    /// <summary>nil if it has none</summary>
+    public static long rb_mod_name(long c) => ToC(Module(c).NameValue);
 
     public static long rb_class_inherited_p(long c, long other) =>
         ToRuby(other).O is RClass ? Invoke(c, "<=", other) : throw Err(CTypeError, "compared with non class/module");
@@ -161,10 +176,44 @@ public static unsafe partial class Api
 
     public static void rb_undef_method(long c, long name) => Def(Module(c), Text(name), new Undef());
 
+    /// <summary>Calls method_undefined, unlike rb_undef_method.</summary>
+    public static void rb_undef(long c, long id)
+    {
+        if (c == Qnil)
+            throw Err(CTypeError, "no class to undef method");
+        var (k, name) = (Module(c), Id.At(id).Symbol.Name);
+        using var _ = new Outside();
+        Undefine(k, name);
+    }
+
+    /// <summary>
+    /// Whether there is such a method. With 1 in `kind`, one that is not private; with 3, one that is public. If it is rb_f_notimplement, 2 in `kind`
+    /// makes the result 2.
+    /// </summary>
+    public static int rb_method_boundp(long c, long id, int kind) =>
+        Module(c).Find(Id.At(id).Symbol.Name) is not { } m || (kind & 1) != 0 && (m.V == Vis.Private || (kind & 2) != 0 && m.V == Vis.Protected) ? 0
+        : m is CMethod { Unimplemented: true } ? (kind & 2) != 0 ? 2 : 0
+        : 1;
+
     public static void rb_define_alloc_func(long c, long function)
     {
-        var code = (Extension)Handles.Code;
-        Module(c).Allocator = k => code.Call((nint)function, 0, [], k).O;
+        Module(c).Allocator = new CAllocator((Extension)Handles.Code, (nint)function).Allocate;
+    }
+
+    sealed class CAllocator(Extension code, nint function)
+    {
+        internal readonly nint Function = function;
+
+        internal RBasic Allocate(RClass c) => code.Call(Function, 0, [], c).O;
+    }
+
+    /// <summary>The function that C gave this class or one above it. Null also for what Boule allocates itself, where CRuby has a function.</summary>
+    public static long rb_get_alloc_func(long c)
+    {
+        for (var k = Module(c); k != null; k = k.Super)
+            if (k.Allocator is { } allocator)
+                return allocator.Target is CAllocator a ? a.Function : 0;
+        return 0;
     }
 
     public static void rb_undef_alloc_func(long c) =>
@@ -213,6 +262,12 @@ public static unsafe partial class Api
 
     public static long rb_const_get_at(long c, long id) => Constant(c, id, false);
 
+    // ---- class variables
+
+    public static long rb_cvar_get(long c, long id) => ToC(CvRead(Module(c), Id.At(id).Symbol.Name));
+
+    public static void rb_cvar_set(long c, long id, long v) => CvWrite(Module(c), Id.At(id).Symbol.Name, ToRuby(v));
+
     // ---- instance variables. Those without @ are for C only, as in CRuby
 
     public static long rb_ivar_get(long o, long id) => ToC(IvGet(Id.At(id).Variable, ToRuby(o)));
@@ -229,6 +284,9 @@ public static unsafe partial class Api
     public static long rb_iv_get(long o, long name) => rb_ivar_get(o, Id.Of(RSymbol.Get(Text(name))));
 
     public static long rb_iv_set(long o, long name, long v) => rb_ivar_set(o, Id.Of(RSymbol.Get(Text(name))), v);
+
+    /// <summary>The names as Symbols, without those that are for C only.</summary>
+    public static long rb_obj_instance_variables(long o) => ToC(InstanceVariables(ToRuby(o)));
 
     // ---- objects
 
@@ -280,12 +338,20 @@ public static unsafe partial class Api
 
     static readonly string[] implicitConversions = ["to_int", "to_ary", "to_str", "to_sym", "to_hash", "to_proc", "to_io"];
 
-    public static long rb_convert_type(long v, int type, long name, long method)
+    public static long rb_convert_type(long v, int type, long name, long method) => ConvertType(v, type, name, method, true);
+
+    /// <summary>nil if there is no such method or it returns nil</summary>
+    public static long rb_check_convert_type(long v, int type, long name, long method) => ConvertType(v, type, name, method, false);
+
+    static long ConvertType(long v, int type, long name, long method, bool must)
     {
-        if (Layout.TypeOf((ulong)v) == type)
+        const int data = 12; // is always converted
+        if (Layout.TypeOf((ulong)v) == type && (must || type != data))
             return v;
         var (from, to, how) = (Named(ToRuby(v)), Text(name), Text(method));
         long made = rb_check_funcall(v, Id.Of(RSymbol.Get(how)), 0, 0);
+        if (!must && made is Qundef or Qnil)
+            return Qnil;
         if (made == Qundef)
             throw Err(CTypeError, $"{(implicitConversions.Contains(how) ? "no implicit conversion of" : "can't convert")} {from} into {to}");
         return Layout.TypeOf((ulong)made) == type ? made
@@ -421,6 +487,14 @@ public static unsafe partial class Api
             return ToC(DupV(ToRuby(v)));
     }
 
+    public static long rb_obj_clone(long v)
+    {
+        using (new Outside())
+            return ToC(Clone(ToRuby(v), Nil));
+    }
+
+    public static long rb_any_to_s(long v) => ToC(new RString(AnyS(ToRuby(v))));
+
     public static long rb_obj_method(long v, long name)
     {
         using (new Outside())
@@ -485,8 +559,18 @@ public static unsafe partial class Api
 
     public static int boule_struct_members(long c) => Module(c).Fields.Members.Length;
 
+    /// <summary>In C, a Range is a Struct with three members.</summary>
     public static long rb_struct_aref(long s, long k)
     {
+        if (ToRuby(s).O is RRange range && ToRuby(k) is { IsInt: true } i)
+            return i.N switch
+            {
+                0 or -3 => ToC(range.A),
+                1 or -2 => ToC(range.B),
+                2 or -1 => Bool(range.Ex),
+                < 0 => throw Err(CIndexError, $"offset {i.N} too small for struct(size:3)"),
+                _ => throw Err(CIndexError, $"offset {i.N} too large for struct(size:3)"),
+            };
         var o = StructOf(ToRuby(s));
         return (k & 1) != 0 && (ulong)(k >> 1) < (ulong)o.Count ? ToC(o.Slot((int)(k >> 1)).Get()) : Invoke(s, "[]", k);
     }
@@ -502,7 +586,7 @@ public static unsafe partial class Api
 
     public static long rb_struct_members(long s) => Invoke(s, "members");
 
-    public static long rb_struct_size(long s) => ToC(StructOf(ToRuby(s)).Count);
+    public static long rb_struct_size(long s) => ToC(ToRuby(s).O is RRange ? 3 : StructOf(ToRuby(s)).Count);
 
     // ---- Enumerator
 
@@ -621,6 +705,24 @@ public static unsafe partial class Api
         return v;
     }
 
+    // ---- the same without a type, as old extensions do it (Data_Wrap_Struct)
+
+    public static long rb_data_object_wrap(long c, long data, long mark, long free)
+    {
+        var slot = Handles.Of(new DataObject(c == 0 ? CObject : Module(c)) { Untyped = true });
+        Layout.SetData(slot, (nint)mark, (nint)free, (nint)data);
+        return (long)slot;
+    }
+
+    public static long rb_data_object_zalloc(long c, long size, long mark, long free)
+    {
+        long v = rb_data_object_wrap(c, 0, mark, free);
+        Layout.SetData((byte*)v, (nint)free, NativeMemoryUse.AllocateZeroed(Size(size)));
+        return v;
+    }
+
+    static bool HasType(long v) => IsObject(v) && Peek(v) is DataObject { Untyped: false };
+
     static bool IsA(DataType* type, long wanted)
     {
         for (; type != null; type = type->Parent)
@@ -633,12 +735,12 @@ public static unsafe partial class Api
 
     public static int rb_typeddata_inherited_p(long type, long wanted) => IsA((DataType*)type, wanted) ? 1 : 0;
 
-    public static int rb_typeddata_is_kind_of(long v, long type) => IsObject(v) && Peek(v) is DataObject && IsA(TypeOf(v), type) ? 1 : 0;
+    public static int rb_typeddata_is_kind_of(long v, long type) => HasType(v) && IsA(TypeOf(v), type) ? 1 : 0;
 
     public static long rb_check_typeddata(long v, long type)
     {
         var name = Text((long)((DataType*)type)->Name);
-        if (!IsObject(v) || Peek(v) is not DataObject)
+        if (!HasType(v))
             throw WrongType(v, name);
         return IsA(TypeOf(v), type) ? Layout.DataOf((byte*)v)
             : throw Err(CTypeError, $"wrong argument type {Text((long)TypeOf(v)->Name)} (expected {name})");

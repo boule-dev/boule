@@ -1327,6 +1327,27 @@ public static partial class RT
 
     internal static Value DupV(Value v) => DupV(v, false, Nil);
 
+    /// <summary>The names, as Symbols.</summary>
+    internal static RArray InstanceVariables(Value v)
+    {
+        var names = v.O is RObject o ? o.Shape.Names : OtherIv(v, all => all.Keys.ToArray()) ?? [];
+        return new RArray([.. names.Where(n => n.StartsWith('@') && !n.StartsWith("@__")).Select(n => (Value)RSymbol.Get(n))]);
+    }
+
+    /// <param name="freeze">true, false or nil</param>
+    internal static Value Clone(Value s, Value freeze)
+    {
+        var d = DupV(s, true, freeze);
+        if (d.O == null || d.O == s.O)
+            return freeze.O == FalseO && s.O is not (null or RClass)
+                ? throw Err(CArgumentError, $"can't unfreeze {Named(s)}")
+                : d;
+        d.O.Frozen = freeze.IsNil ? s.O.Frozen && s.O is not RString { Locked: true } : Truthy(freeze);
+        if (d.O.Class is { IsSing: true } single && single.Attached == d.O)
+            single.Frozen = d.O.Frozen;
+        return d;
+    }
+
     /// <summary>For Rational and Complex, subclasses of Numeric, which are values like Integers: there are no copies of them.</summary>
     static bool IsPlainNumber(RClass c) => c.Name is "Rational" or "Complex";
 
@@ -1682,15 +1703,7 @@ public static partial class RT
             var freeze = opt != null && opt.Try(RSymbol.Get("freeze"), out var f) ? f : Nil;
             if (!freeze.IsNil && freeze.O != TrueO && freeze.O != FalseO)
                 throw Err(CArgumentError, $"unexpected value for freeze: {Named(freeze)}");
-            var d = DupV(s, true, freeze);
-            if (d.O == null || d.O == s.O)
-                return freeze.O == FalseO && s.O is not (null or RClass)
-                    ? throw Err(CArgumentError, $"can't unfreeze {Named(s)}")
-                    : d;
-            d.O.Frozen = freeze.IsNil ? s.O.Frozen && s.O is not RString { Locked: true } : Truthy(freeze);
-            if (d.O.Class is { IsSing: true } single && single.Attached == d.O)
-                single.Frozen = d.O.Frozen;
-            return d;
+            return Clone(s, freeze);
         });
         D0(K, "inspect", s =>
         {
@@ -1744,11 +1757,7 @@ public static partial class RT
             return a[1];
         });
         D1(K, "instance_variable_defined?", (s, a) => IvDef(s, IvName(s, a)));
-        D0(K, "instance_variables", s =>
-        {
-            var names = s.O is RObject o ? o.Shape.Names : OtherIv(s, all => all.Keys.ToArray()) ?? [];
-            return new RArray([.. names.Where(n => n.StartsWith('@') && !n.StartsWith("@__")).Select(n => (Value)RSymbol.Get(n))]);
-        });
+        D0(K, "instance_variables", s => InstanceVariables(s));
         DN(K, "define_singleton_method", (s, b, a) => DefineMethod(Sing(s), b, a));
         DN(K, "extend", (s, b, a) =>
             Mix(s, a, "extend_object", "extended", "Cannot extend object with refinement")

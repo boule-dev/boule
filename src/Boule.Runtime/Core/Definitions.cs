@@ -217,7 +217,7 @@ public static partial class RT
         Tell(c, name, "added");
     }
 
-    static void Undefine(RClass c, string name)
+    internal static void Undefine(RClass c, string name)
     {
         Changing(c);
         if (preludeDone) // it also undefines what Numeric does not have yet

@@ -23,12 +23,18 @@ sealed unsafe class DataObject(RClass c) : RObject(c)
     /// <summary>When C can have used it last, by the clock of Handles.</summary>
     internal long LastSeen;
 
-    /// <summary>dmark and dfree, as C passed them.</summary>
+    /// <summary>When C first saw it, by the clock of Handles.</summary>
+    internal long Born;
+
+    /// <summary>dmark and dfree of its type.</summary>
     internal nint Mark,
         Free;
 
     /// <summary>Mark is no function, but the address of a list: where the struct has its VALUEs, and -1 at the end (RUBY_REFERENCES).</summary>
     internal bool HasPlaces;
+
+    /// <summary>It has no type, as with Data_Wrap_Struct. dmark and dfree are only in its slot, where C can set others.</summary>
+    internal bool Untyped;
 
     /// <summary>The extension that they belong to: the one that made this object.</summary>
     internal readonly ExtensionCode Code = Handles.Code;
@@ -38,7 +44,7 @@ sealed unsafe class DataObject(RClass c) : RObject(c)
     {
         get
         {
-            if (Slot == null || (Api.DataType*)Layout.TypeOf(Slot) is var type && (type == null || type->Size == 0) || Layout.DataOf(Slot) is 0)
+            if (Slot == null || Untyped || (Api.DataType*)Layout.TypeOf(Slot) is var type && (type == null || type->Size == 0) || Layout.DataOf(Slot) is 0)
                 return 0;
             long size = Code.SizeOf(type->Size, Layout.DataOf(Slot));
             GC.KeepAlive(this);

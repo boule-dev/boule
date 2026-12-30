@@ -13,7 +13,11 @@ static unsafe class Layout
     internal const ulong UserFlags = 0xFFFFF000;
     const int EncodingShift = 22; // RUBY_ENCODING_SHIFT
 
-    const int TypeAt = 24, // of struct RTypedData
+    /// <summary>T_DATA with a type (RUBY_TYPED_FL_IS_TYPED_DATA): struct RTypedData and not struct RData.</summary>
+    internal const uint TypedData = 12 | 1 << 6;
+
+    const int MarkAt = 16, // of struct RData
+        TypeAt = 24, // of struct RTypedData. In struct RData dfree is there
         DataAt = 32;
 
     /// <summary>Whether a VALUE is an address, and not an Integer, a Symbol, nil and so on.</summary>
@@ -27,7 +31,7 @@ static unsafe class Layout
             RString s => 5 | (ulong)Encodings.IndexOf(s.Enc) << EncodingShift,
             RArray => 7,
             RHash => 8,
-            DataObject => 12,
+            DataObject d => d.Untyped ? 12 : TypedData,
             RClass c => c.IsMod ? 3u : 2u,
             RBig => 10,
             BoxedFloat => 4,
@@ -47,10 +51,10 @@ static unsafe class Layout
 
     /// <summary>What CRuby writes in C with a struct is T_DATA. In Boule these have a class of C# or are written in Ruby.</summary>
     static ulong OthersOf(RBasic o) =>
-        o is not RObject { IsPlain: true } ? 12u
+        o is not RObject { IsPlain: true } ? TypedData
         : o.Class.Is(rational) ? 15u
         : o.Class.Is(complex) ? 14u
-        : o.Class.Is(enumerator) || o == env ? 12u
+        : o.Class.Is(enumerator) || o == env ? TypedData
         : 1u;
 
     /// <summary>rb_type</summary>
@@ -72,12 +76,21 @@ static unsafe class Layout
 
     internal static nint DataOf(byte* slot) => *(nint*)(slot + DataAt);
 
+    internal static nint MarkOf(byte* slot) => *(nint*)(slot + MarkAt);
+
     internal static nint TypeOf(byte* slot) => *(nint*)(slot + TypeAt);
 
     internal static void SetData(byte* slot, nint type, nint data)
     {
         *(nint*)(slot + TypeAt) = type;
         *(nint*)(slot + DataAt) = data;
+    }
+
+    /// <summary>The same without a type.</summary>
+    internal static void SetData(byte* slot, nint mark, nint free, nint data)
+    {
+        *(nint*)(slot + MarkAt) = mark;
+        SetData(slot, free, data);
     }
 }
 

@@ -113,7 +113,7 @@ public static unsafe partial class Api
 
     public static void rb_check_type(long v, int type)
     {
-        if (Layout.TypeOf((ulong)v) != type)
+        if (Layout.TypeOf((ulong)v) != type || type == 12 && (*(ulong*)v & Layout.TypedData) == Layout.TypedData) // as in Check_Type
             rb_unexpected_type(v, type);
     }
 
@@ -268,8 +268,50 @@ public static unsafe partial class Api
         return fits ? sign : 2 * sign;
     }
 
+    /// <summary>The number that such words stand for.</summary>
+    public static long rb_integer_unpack(long words, long count, long size, long nails, int flags)
+    {
+        const int mostWordFirst = 1,
+            mostByteFirst = 0x10,
+            twosComplement = 0x80,
+            asBignum = 0x100,
+            negative = 0x200;
+        int used = checked((int)(size * 8 - nails));
+        bool bigEndian = (flags & mostByteFirst) != 0,
+            bigWords = (flags & mostWordFirst) != 0;
+        long bits = checked(count * used);
+        if (nails == 0 && size == 1)
+            (count, size, bigEndian) = (Math.Min(count, 1), count, bigWords);
+        var n = System.Numerics.BigInteger.Zero;
+        for (long i = 0; i < count; i++)
+        {
+            var word = new ReadOnlySpan<byte>((byte*)words + (bigWords ? i : count - 1 - i) * size, checked((int)size));
+            var part = new System.Numerics.BigInteger(word, true, bigEndian);
+            n = count == 1 && nails == 0 ? part : n << used | part & (System.Numerics.BigInteger.One << used) - 1;
+        }
+        if ((flags & twosComplement) == 0)
+            n = (flags & negative) != 0 ? -n : n;
+        else if ((flags & negative) != 0 || bits > 0 && !(n >> checked((int)bits - 1)).IsZero)
+            n -= System.Numerics.BigInteger.One << checked((int)bits);
+        return ToC((flags & asBignum) != 0 ? new RBig(n) : Big(n));
+    }
+
+    /// <summary>A Bignum that would fit into a Fixnum becomes one.</summary>
+    public static long rb_big_norm(long v) => ToC(Big(Number(ToRuby(v))));
+
     /// <summary>For numbers that are at least 0.</summary>
     public static long rb_int_positive_pow(long x, long n) => ToC(Big(System.Numerics.BigInteger.Pow(x, checked((int)n))));
+
+    /// <summary>An Integer, through to_int</summary>
+    public static long rb_to_int(long v)
+    {
+        var n = ToRuby(v);
+        if (n.IsNil)
+            throw Err(CTypeError, "no implicit conversion of nil into Integer");
+        using (new Outside())
+            n = ToInteger(n);
+        return ToC(n);
+    }
 
     public static double rb_num2dbl(long v)
     {

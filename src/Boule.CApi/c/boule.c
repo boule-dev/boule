@@ -9,6 +9,7 @@
 #include <ruby/util.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <locale.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -1154,12 +1155,18 @@ int rb_locale_encindex(void) { return rb_enc_to_index(rb_default_external_encodi
 VALUE boule_known_symbol(VALUE s);
 VALUE rb_check_symbol_cstr(const char *p, long n, rb_encoding *e) { return boule_known_symbol(rb_enc_str_new(p, n, e)); }
 
-struct timespec rb_time_timespec(VALUE time)
+static long seconds(VALUE v, int interval)
 {
-  if (RTEST(rb_obj_is_kind_of(time, rb_cTime))) return (struct timespec){NUM2LONG(CALL(time, "to_i", 0)), NUM2LONG(CALL(time, "nsec", 0))};
-  if (RB_INTEGER_TYPE_P(time)) return (struct timespec){NUM2LONG(time), 0};
+  long n = NUM2LONG(v);
+  if (interval && n < 0) rb_raise(rb_eArgError, "time interval must not be negative");
+  return n;
+}
+static struct timespec timespec_of(VALUE time, int interval)
+{
+  if (RB_INTEGER_TYPE_P(time)) return (struct timespec){seconds(time, interval), 0};
   if (RB_FLOAT_TYPE_P(time)) {
     double x = RFLOAT_VALUE(time);
+    if (interval && x < 0) rb_raise(rb_eArgError, "time interval must not be negative");
     if (!(x > -9.2e18 && x < 9.2e18)) rb_raise(rb_eRangeError, "%f out of Time range", x);
     struct timespec t = {(long)x, 0};
     double rest = x - t.tv_sec;
@@ -1169,8 +1176,25 @@ struct timespec rb_time_timespec(VALUE time)
     return t;
   }
   VALUE one = INT2FIX(1), parts = rb_check_funcall(time, rb_intern("divmod"), 1, &one);
-  if (parts == Qundef || NIL_P(parts = rb_check_array_type(parts))) rb_raise(rb_eTypeError, "can't convert %"PRIsVALUE" into time", rb_obj_class(time));
-  return (struct timespec){NUM2LONG(rb_ary_entry(parts, 0)), NUM2LONG(CALL(rb_ary_entry(parts, 1), "*", 1, INT2FIX(1000000000)))};
+  if (parts == Qundef || NIL_P(parts = rb_check_array_type(parts))) rb_raise(rb_eTypeError, "can't convert %"PRIsVALUE" into %s", rb_obj_class(time), interval ? "time interval" : "time");
+  long whole = seconds(rb_ary_entry(parts, 0), interval);
+  return (struct timespec){whole, NUM2LONG(CALL(rb_ary_entry(parts, 1), "*", 1, INT2FIX(1000000000)))};
+}
+struct timespec rb_time_timespec(VALUE time)
+{
+  if (RTEST(rb_obj_is_kind_of(time, rb_cTime))) return (struct timespec){NUM2LONG(CALL(time, "to_i", 0)), NUM2LONG(CALL(time, "nsec", 0))};
+  return timespec_of(time, 0);
+}
+struct timespec rb_time_timespec_interval(VALUE time) { return timespec_of(time, 1); }
+struct timeval rb_time_timeval(VALUE time)
+{
+  struct timespec t = rb_time_timespec(time);
+  return (struct timeval){t.tv_sec, t.tv_nsec / 1000};
+}
+struct timeval rb_time_interval(VALUE time)
+{
+  struct timespec t = timespec_of(time, 1);
+  return (struct timeval){t.tv_sec, t.tv_nsec / 1000};
 }
 
 /* offset: INT_MAX for local time, INT_MAX - 1 for UTC */
@@ -1181,6 +1205,226 @@ VALUE rb_time_timespec_new(const struct timespec *t, int offset)
   if (offset == INT_MAX - 1) return CALL(time, "utc", 0);
   if (offset <= -86400 || offset >= 86400) rb_raise(rb_eArgError, "utc_offset out of range");
   return CALL(time, "localtime", 1, INT2NUM(offset));
+}
+
+VALUE rb_time_nano_new(time_t seconds, long rest)
+{
+  long whole = rest / 1000000000;
+  rest %= 1000000000;
+  if (rest < 0) rest += 1000000000, whole--;
+  return rb_time_timespec_new(&(struct timespec){seconds + whole, rest}, INT_MAX);
+}
+VALUE rb_time_new(time_t seconds, long rest)
+{
+  long whole = rest / 1000000;
+  return rb_time_nano_new(seconds + whole, rest % 1000000 * 1000);
+}
+VALUE rb_time_num_new(VALUE time, VALUE offset)
+{
+  VALUE a[2] = {time, rb_hash_new()};
+  if (NIL_P(offset)) return CALL(rb_cTime, "at", 1, time);
+  rb_hash_aset(a[1], ID2SYM(rb_intern("in")), offset);
+  return rb_funcallv_kw(rb_cTime, rb_intern("at"), 2, a, RB_PASS_KEYWORDS);
+}
+VALUE rb_time_utc_offset(VALUE time) { return CALL(time, "utc_offset", 0); }
+
+VALUE rb_str_to_str(VALUE v) { return rb_convert_type(v, T_STRING, "String", "to_str"); }
+VALUE rb_str_length(VALUE s) { return CALL(s, "length", 0); }
+int rb_str_cmp(VALUE a, VALUE b) { return FIX2INT(CALL(a, "<=>", 1, b)); }
+ID rb_intern_str(VALUE s) { return rb_sym2id(rb_str_intern(s)); }
+VALUE rb_obj_encoding(VALUE v)
+{
+  int i = rb_enc_get_index(v);
+  if (i < 0) rb_raise(rb_eTypeError, "unknown encoding");
+  return rb_enc_from_encoding(encoding(i));
+}
+void rb_must_asciicompat(VALUE s)
+{
+  int i = rb_enc_get_index(s);
+  if (i < 0) rb_raise(rb_eTypeError, "not encoding capable object");
+  if (!rb_enc_asciicompat(encoding(i))) rb_raise(rb_eEncCompatError, "ASCII incompatible encoding: %s", rb_enc_name(encoding(i)));
+}
+
+VALUE rb_ary_to_ary(VALUE v)
+{
+  VALUE a = rb_check_array_type(v);
+  return NIL_P(a) ? rb_ary_new_from_args(1, v) : a;
+}
+VALUE rb_ary_aref(int argc, const VALUE *argv, VALUE a)
+{
+  rb_check_arity(argc, 1, 2);
+  return rb_funcallv(a, rb_intern("[]"), argc, argv);
+}
+VALUE rb_hash_fetch(VALUE h, VALUE k) { return CALL(h, "fetch", 1, k); }
+st_index_t rb_hash_start(st_index_t n) { return rb_memhash("", 0) + n; } /* another one in each process */
+VALUE rb_set_new_capa(size_t n) { return CALL(rb_cSet, "new", 0); }
+VALUE rb_set_new(void) { return rb_set_new_capa(0); }
+bool rb_set_add(VALUE set, VALUE v) { return !NIL_P(CALL(set, "add?", 1, v)); }
+
+VALUE rb_equal(VALUE a, VALUE b) { return a == b || RTEST(CALL(a, "==", 1, b)) ? Qtrue : Qfalse; }
+int rb_eql(VALUE a, VALUE b) { return a == b || RTEST(CALL(a, "eql?", 1, b)); }
+VALUE rb_obj_id(VALUE v) { return CALL(v, "__id__", 0); }
+VALUE rb_obj_init_copy(VALUE v, VALUE from)
+{
+  if (v == from) return v;
+  rb_check_frozen(v);
+  if (TYPE(v) != TYPE(from) || rb_obj_class(v) != rb_obj_class(from)) rb_raise(rb_eTypeError, "initialize_copy should take same class object");
+  return v;
+}
+
+static long to_short(VALUE v, long least, long most, const char *type)
+{
+  unsigned long n = rb_num2ulong(v);
+  int negative = RB_FLOAT_TYPE_P(v) ? RFLOAT_VALUE(v) <= -1 : RB_TYPE_P(v, T_BIGNUM) ? !rb_big_sign(v) : (long)n < 0;
+  if (negative && (long)n < least) rb_raise(rb_eRangeError, "integer %ld too small to convert to '%s'", (long)n, type);
+  if (!negative && n > (unsigned long)most) rb_raise(rb_eRangeError, "integer %lu too big to convert to '%s'", n, type);
+  return (long)n;
+}
+unsigned short rb_num2ushort(VALUE v) { return to_short(v, SHRT_MIN, USHRT_MAX, "unsigned short"); }
+/* Like strtod of C, but without inf and nan, and with a point in every language */
+#undef strtod
+double ruby_strtod(const char *text, char **end)
+{
+  const char *s = text, *point = localeconv()->decimal_point;
+  while (ISSPACE(*s)) s++;
+  const char *number = s + (*s == '-' || *s == '+');
+  int ok = ISDIGIT(number[number[0] == '.']);
+  if (number[0] == '0' && (number[1] | 32) == 'x') {
+    const char *first = number + 2, *p = first;
+    while (ISXDIGIT(*p)) p++;
+    if (*p == '.') while (ISXDIGIT(*++p));
+    ok = p > first;
+    int digits = p - first > (*first == '.');
+    if ((*p | 32) == 'p') { /* without a number after it, nothing counts */
+      p += 1 + (p[1] == '-' || p[1] == '+');
+      if (!ISDIGIT(*p)) ok = 0;
+      while (ISDIGIT(*p)) p++;
+    }
+    if (ok && !digits) { /* "0x." is 0 */
+      if (end) *end = (char *)p;
+      return *s == '-' ? -0.0 : 0;
+    }
+  }
+  if (!ok) {
+    if (end) *end = (char *)text;
+    return 0;
+  }
+  rb_errno_set(0);
+  if (!strcmp(point, ".")) return strtod(s, end);
+
+  long before = strcspn(s, "."), n = strspn(s, "+-.0123456789abcdefABCDEFxXpP"), wide = strlen(point);
+  char *copy = ALLOC_N(char, n + wide + 1), *stop;
+  if (before < n) snprintf(copy, n + wide + 1, "%.*s%s%.*s", (int)before, s, point, (int)(n - before - 1), s + before + 1);
+  else snprintf(copy, n + 1, "%s", s);
+  double d = strtod(copy, &stop);
+  long used = stop - copy;
+  if (end) *end = (char *)s + (before < n && used > before ? used - wide + 1 : used);
+  xfree(copy);
+  return d;
+}
+VALUE rb_fix2str(VALUE v, int base) { return rb_big2str(v, base); }
+VALUE rb_dbl2big(double d) { return CALL(DBL2NUM(d), "to_i", 0); }
+#undef rb_complex_new
+VALUE rb_complex_new(VALUE a, VALUE b) { return CALL(rb_cComplex, "rect", 2, a, b); }
+VALUE rb_range_new(VALUE first, VALUE last, int without_last) { return CALL(rb_cRange, "new", 3, first, last, without_last ? Qtrue : Qfalse); }
+
+void rb_extend_object(VALUE v, VALUE module) { rb_include_module(rb_singleton_class(v), module); }
+void rb_alias(VALUE c, ID name, ID old)
+{
+  if (NIL_P(c)) rb_raise(rb_eTypeError, "no class to make alias");
+  rb_define_alias(c, rb_id2name(name), rb_id2name(old));
+}
+VALUE rb_define_class_id(ID name, VALUE super) { return rb_class_new(super ? super : rb_cObject); } /* C names it later, with rb_const_set */
+VALUE rb_define_module_id(ID name) { return rb_module_new(); }
+VALUE rb_define_class_id_under(VALUE scope, ID name, VALUE super) { return rb_define_class_under(scope, rb_id2name(name), super); }
+VALUE rb_mod_remove_const(VALUE c, VALUE name) { return CALL(c, "remove_const", 1, name); }
+VALUE rb_const_remove(VALUE c, ID name) { return rb_mod_remove_const(c, ID2SYM(name)); }
+
+#undef rb_name_error
+void rb_name_error(ID name, const char *format, ...) { MESSAGE(s, format) rb_exc_raise(CALL(rb_eNameError, "new", 2, s, ID2SYM(name))); }
+static ID class_variable(VALUE c, const char *name)
+{
+  if (name[0] != '@' || name[1] != '@' || !name[2] || (name[2] >= '0' && name[2] <= '9'))
+    rb_name_error(rb_intern(name), "wrong class variable name %s", name);
+  return rb_intern(name);
+}
+VALUE rb_cv_get(VALUE c, const char *name) { return rb_cvar_get(c, class_variable(c, name)); }
+void rb_cv_set(VALUE c, const char *name, VALUE v) { rb_cvar_set(c, class_variable(c, name), v); }
+void rb_define_class_variable(VALUE c, const char *name, VALUE v) { rb_cv_set(c, name, v); }
+
+st_index_t rb_ivar_count(VALUE v) { return RB_SPECIAL_CONST_P(v) ? 0 : RARRAY_LEN(rb_obj_instance_variables(v)); }
+void rb_ivar_foreach(VALUE v, int (*f)(ID name, VALUE value, st_data_t data), st_data_t data)
+{
+  if (RB_SPECIAL_CONST_P(v)) return;
+  VALUE names = rb_obj_instance_variables(v);
+  for (long i = 0; i < RARRAY_LEN(names); i++) {
+    ID name = SYM2ID(rb_ary_entry(names, i));
+    if (RTEST(rb_ivar_defined(v, name)) && f(name, rb_ivar_get(v, name), data) == ST_STOP) return;
+  }
+}
+VALUE rb_struct_s_members(VALUE c) { return rb_obj_freeze(CALL(c, "members", 0)); }
+VALUE rb_struct_alloc_noinit(VALUE c) { return rb_obj_alloc(c); }
+
+VALUE rb_io_get_io(VALUE v) { return rb_convert_type(v, T_FILE, "IO", "to_io"); }
+VALUE rb_io_check_io(VALUE v) { return rb_check_convert_type(v, T_FILE, "IO", "to_io"); }
+VALUE rb_io_close(VALUE io) { CALL(io, "close", 0); return Qnil; }
+void rb_update_max_fd(int file) {} /* CRuby closes files up to that number in a new process. .NET knows its own */
+void rb_glob(const char *pattern, void (*f)(const char *path, VALUE data, void *encoding), VALUE data)
+{
+  VALUE all = CALL(rb_cDir, "glob", 1, rb_str_new_cstr(pattern));
+  for (long i = 0; i < RARRAY_LEN(all); i++) {
+    VALUE path = rb_ary_entry(all, i);
+    f(StringValueCStr(path), data, rb_ascii8bit_encoding());
+  }
+}
+
+#undef rb_gc
+void rb_gc(void) { CALL(rb_mGC, "start", 0); }
+VALUE rb_gc_start(void) { rb_gc(); return Qnil; }
+VALUE rb_gc_enable(void) { return CALL(rb_mGC, "enable", 0); }
+VALUE rb_gc_disable(void) { return CALL(rb_mGC, "disable", 0); }
+
+VALUE rb_mutex_new(void) { return CALL(rb_path2class("Thread::Mutex"), "new", 0); }
+static VALUE mutex(VALUE v)
+{
+  static const rb_data_type_t type = {"mutex"};
+  if (!RTEST(rb_obj_is_kind_of(v, rb_path2class("Thread::Mutex")))) rb_check_typeddata(v, &type);
+  return v;
+}
+VALUE rb_mutex_locked_p(VALUE m) { return CALL(mutex(m), "locked?", 0); }
+VALUE rb_mutex_trylock(VALUE m) { return CALL(mutex(m), "try_lock", 0); }
+VALUE rb_mutex_lock(VALUE m) { return CALL(mutex(m), "lock", 0); }
+VALUE rb_mutex_unlock(VALUE m) { return CALL(mutex(m), "unlock", 0); }
+VALUE rb_mutex_synchronize(VALUE m, VALUE (*f)(VALUE), VALUE v)
+{
+  rb_mutex_lock(m);
+  return rb_ensure(f, v, rb_mutex_unlock, m);
+}
+void rb_thread_schedule(void) { CALL(rb_cThread, "pass", 0); }
+int rb_thread_alone(void) { return RARRAY_LEN(CALL(rb_cThread, "list", 0)) == 1; }
+
+struct at_end { void (*f)(VALUE); VALUE data; };
+static void mark_at_end(void *p) { rb_gc_mark(((struct at_end *)p)->data); }
+static const rb_data_type_t at_end_type = {"at_end", {mark_at_end, RUBY_DEFAULT_FREE}};
+static VALUE run_at_end(RB_BLOCK_CALL_FUNC_ARGLIST(none, v))
+{
+  struct at_end *end = RTYPEDDATA_GET_DATA(v);
+  end->f(end->data);
+  return Qnil;
+}
+void rb_set_end_proc(void (*f)(VALUE), VALUE data)
+{
+  struct at_end *end;
+  VALUE v = TypedData_Make_Struct(0, struct at_end, &at_end_type, end);
+  end->f = f;
+  RB_OBJ_WRITE(v, &end->data, data);
+  rb_block_call(rb_mKernel, rb_intern("at_exit"), 0, NULL, run_at_end, v);
+}
+
+#undef rb_assert_failure
+void rb_assert_failure(const char *file, int line, const char *name, const char *text)
+{
+  rb_bug("Assertion Failed: %s:%d:%s%s%s", file, line, name ? name : "", name ? ":" : "", text);
 }
 
 /* ---- what CRuby has as a macro as well, or as another name */

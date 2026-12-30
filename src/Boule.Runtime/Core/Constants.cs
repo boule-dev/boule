@@ -516,12 +516,12 @@ public static partial class RT
         return front;
     }
 
-    static Value CvRead(RClass c, string n) =>
+    internal static Value CvRead(RClass c, string n) =>
         CvHolder(c, n)?.K.TryGetValue(n, out var v) == true
             ? v
             : throw NameErr($"uninitialized class variable {n} in {c.Label}", c, RSymbol.Get(n));
 
-    static void CvWrite(RClass c, string n, Value v)
+    internal static void CvWrite(RClass c, string n, Value v)
     {
         var at = CvHolder(c, n);
         Changing(at ?? c);

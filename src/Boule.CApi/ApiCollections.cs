@@ -268,6 +268,20 @@ public static unsafe partial class Api
         return rb_obj_freeze(copy);
     }
 
+    public static long rb_str_inspect(long v)
+    {
+        var s = String(v);
+        using (new Outside())
+            return ToC(InspectStr(s));
+    }
+
+    /// <summary>With the class and encoding of another String.</summary>
+    public static long rb_str_new_with_class(long like, long p, long n)
+    {
+        var s = String(like);
+        return ToC(new RString([.. Bytes(p, n), 0], checked((int)n)) { Class = s.Class.Real(), Enc = s.Enc });
+    }
+
     public static long rb_string_value(long v)
     {
         if (IsObject(*(long*)v) && Peek(*(long*)v) is RString)
@@ -414,6 +428,56 @@ public static unsafe partial class Api
     }
 
     public static long rb_ary_pop(long a) => Writable(Array(a)).TryPop(out var v) ? ToC(v) : Qnil;
+
+    public static long rb_ary_shift(long a) => Writable(Array(a)).TryRemoveAt(0, out var v) ? ToC(v) : Qnil;
+
+    public static long rb_ary_unshift(long a, long v)
+    {
+        Writable(Array(a)).Insert(0, [ToRuby(v)]);
+        return a;
+    }
+
+    public static long rb_ary_cat(long a, long values, long n)
+    {
+        Writable(Array(a)).Push(ToRuby(checked((int)n), (long*)values));
+        return a;
+    }
+
+    public static long rb_ary_clear(long a)
+    {
+        Writable(Array(a)).Replace([]);
+        return a;
+    }
+
+    public static long rb_ary_replace(long a, long by)
+    {
+        Writable(Array(a));
+        RArray all;
+        using (new Outside())
+            all = ToAry(ToRuby(by));
+        if (all != Array(a))
+            Writable(Array(a)).Replace(all.ToArray());
+        return a;
+    }
+
+    public static long rb_ary_reverse(long a)
+    {
+        Writable(Array(a)).Reverse();
+        return a;
+    }
+
+    /// <summary>New elements are nil.</summary>
+    public static long rb_ary_resize(long v, long n)
+    {
+        var a = Writable(Array(v));
+        if (n > long.MaxValue / 8)
+            throw Err(CIndexError, $"index {n} too big");
+        if (n > a.Count)
+            a.Set(n - 1, Nil);
+        else if (n < a.Count)
+            a.Cut(n, a.Count - n);
+        return v;
+    }
 
     public static long rb_ary_subseq(long v, long at, long n)
     {

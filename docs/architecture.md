@@ -770,7 +770,7 @@ C sees an object as a `VALUE`, an address. .NET moves objects and does not look 
 the mark functions of the extensions. Boule can do the second, but not the first.
 
 - **Slots.** A `VALUE` is the address of a slot, 64 bytes of native memory that begin like `struct RBasic` and, for a `T_DATA`, like
-  `struct RTypedData`, because macros of `ruby.h` read those fields. The slot has a weak `GCHandle` to the object. A hash table by identity
+  `struct RTypedData` or `struct RData`, because macros of `ruby.h` read those fields. The slot has a weak `GCHandle` to the object. A hash table by identity
   finds the slot of an object; a field in `RBasic` would make every String and Array larger, also in programs without extensions.
 - **An object keeps its slot until .NET has collected it**, also when only Ruby refers to it. C keeps `VALUE`s that it knows to be alive for another
   reason, such as those of a constant or an instance variable.
@@ -885,6 +885,7 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
 - **A file that cannot be loaded**, or needs a function that this Boule does not have, is a LoadError, because gems then use their Ruby code.
 - **`T_DATA`** is a `DataObject`. Its class creates it through `RClass.Allocator`, as `dup` and `allocate` do as well. Other objects with a class of C#, such as a Proc, are
   also `T_DATA` for C, but have no struct.
+  One without a type (`Data_Wrap_Struct`) has `dmark` and `dfree` only in its slot, so C can read and change them as in CRuby.
 - **C in a Fiber.** C has no async variant, so what it calls cannot leave its stack to let other Fibers run. If the thread has a Fiber scheduler, a Fiber that is not a blocking one therefore
   goes to the stack of another .NET thread before it calls C (`FiberStack` in `Core/FiberStacks.cs`), and the thread that runs the Fibers waits meanwhile. So only one of the two ever runs, and for Ruby they are the same
   Thread. What Ruby code below C does with `Fiber.yield`, `sleep` or a pipe then works as elsewhere: the function of C waits on that stack, and the others go on.
