@@ -4,6 +4,7 @@
 #include <ruby/thread.h>
 #include <errno.h>
 #include <poll.h>
+#include <sys/select.h>
 
 static int waits; /* whether a function has started */
 
@@ -22,6 +23,21 @@ static VALUE poll_twice(VALUE self, VALUE ms)
   rb_thread_check_ints();
   return rb_ary_new_from_args(2, LONG2NUM(first), LONG2NUM(second));
 }
+/* rb_fd_select is only the function of the system. Its numbers of files are those of Ruby in machine code */
+static VALUE select_file(VALUE self, VALUE file)
+{
+  int n = NUM2INT(file);
+  struct timeval now = {0};
+  rb_fdset_t set, writes;
+  rb_fd_init(&set);
+  rb_fd_init(&writes);
+  rb_fd_set(n, &set);
+  int result = rb_fd_select(n + 1, &set, &writes, NULL, &now);
+  VALUE v = rb_ary_new_from_args(3, INT2NUM(result), rb_fd_isset(n, &set) ? Qtrue : Qfalse, rb_fd_max(&writes) == n + 1 ? Qtrue : Qfalse);
+  rb_fd_term(&set);
+  rb_fd_term(&writes);
+  return v;
+}
 static VALUE has_started(VALUE self) { return waits ? Qtrue : Qfalse; }
 
 static VALUE variable(VALUE self, VALUE name) { char *p = getenv(StringValueCStr(name)); return p ? rb_utf8_str_new_cstr(p) : Qnil; }
@@ -30,5 +46,5 @@ void Init_signals_test(void)
 {
   VALUE m = rb_define_module("SignalsTest");
 #define F(name, n) rb_define_module_function(m, #name, name, n);
-  F(wait_with_signal, 1) F(poll_twice, 1) F(has_started, 0) F(variable, 1)
+  F(wait_with_signal, 1) F(poll_twice, 1) F(has_started, 0) F(select_file, 1) F(variable, 1)
 }

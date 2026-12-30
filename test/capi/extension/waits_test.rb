@@ -106,8 +106,90 @@ end
 t(:no_event) { T.wait_for(IO.pipe[0], 0, 0) }
 # CRuby on macOS does not notice that 987 is not open, and waits
 t(:bad_descriptor) { [(T.wait_for_number(987, 1, 10) unless RUBY_PLATFORM.include?("darwin")), T.wait_for_number(-1, 1, 1)] }
+t(:ends_of_files) do
+  r, w = IO.pipe
+  x, y = IO.pipe
+  w.close
+  x.close
+  number = w.fileno rescue nil
+  [T.wait_for_number(r.fileno, 1, 9), T.wait_for_number(r.fileno, 3, 9), T.wait_for_number(y.fileno, 4, 9), T.wait_for_number(y.fileno, 1, 9), number]
+end unless RUBY_PLATFORM.include?("darwin") # there, CRuby uses select
+t(:closed_number) { r, = IO.pipe; n = r.fileno; r.close; T.wait_for_number(n, 1, 10) } unless RUBY_PLATFORM.include?("darwin")
 t { T.wait_for_descriptor(5, 1, 1) }
 t(:closed) { r, w = IO.pipe; r.close; w.close; T.wait_for(r, IO::READABLE, 1) }
+
+# select. Files are named by where they are in the list, as their numbers differ
+def select_of(files, r, w, e, ms)
+  numbers = files.map(&:fileno)
+  n, *sets = T.select_files(*[r, w, e].map { |x| x&.map { |i| numbers[i] } }, ms)
+  n < 0 ? [n, *sets] : [n, *sets.map { |s| s&.map { |x| numbers.index(x) }&.sort }]
+end
+def took(range)
+  start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  [yield, range.cover?(Process.clock_gettime(Process::CLOCK_MONOTONIC) - start)]
+end
+require "socket"
+t(:sets) { T.all_sets }
+t(:select) do
+  files = [*IO.pipe, *IO.pipe, *UNIXSocket.pair]
+  puts "nothing #{took(0.04..2) { select_of(files, [0, 2, 4], nil, nil, 50) }}"
+  puts "now #{took(0..1) { select_of(files, [0, 2, 4], nil, nil, 0) }}"
+  puts "write #{select_of(files, [0, 2, 4, 5], [1, 3, 4], [0, 4], nil)}"
+  files[1] << "a"
+  puts "read #{select_of(files, [0, 2, 4], [], nil, nil)}"
+  files[4] << "b"
+  puts "two #{select_of(files, [0, 2, 5], [5], [5], nil)}"
+  files[3].close
+  puts "end #{select_of(files.values_at(0, 2), [0, 1], nil, [1], nil)}"
+  puts "end nobody asked for #{took(0.04..2) { select_of(files.values_at(0, 2), nil, nil, [1], 50) }}"
+  files[0].close
+  puts "nobody reads #{select_of([files[1]], nil, [0], nil, nil)}"
+  puts "closed #{(number = files[2].fileno; files[2].close; T.select_files([number], nil, nil, 100))}"
+  files[4].close
+  puts "socket ends #{(files[5].read; select_of([files[5]], [0], [0], nil, nil))}"
+end
+t(:urgent) do
+  server = TCPServer.new("127.0.0.1", 0)
+  a = TCPSocket.new("127.0.0.1", server.addr[1])
+  b = server.accept
+  a.send("!", Socket::MSG_OOB)
+  select_of([b], nil, nil, [0], nil)
+end
+t(:late) do
+  r, w = IO.pipe
+  Thread.new { sleep 0.05; w << "a" }
+  took(0.03..2) { select_of([r], [0], nil, nil, 5000) }
+end
+t(:many) do
+  # after FD_SETSIZE
+  Process.setrlimit(:NOFILE, 3000)
+  r, w = IO.pipe
+  high = IO.for_fd(r.fcntl(0, 2500)) # F_DUPFD
+  puts [high.fileno >= 2500, select_of([high], [0], nil, nil, 10)].inspect
+  w << "a"
+  select_of([high], [0], nil, nil, nil)
+end
+t(:no_files) { [T.select_none(0), T.select_none(-1), took(0.01..1) { T.select_files(nil, nil, nil, 20) }] }
+quiet = IO.pipe
+$act = ->(x) { x.raise("stop"); nil }
+interrupted("raise select") { T.select_files([quiet[0].fileno], nil, nil, nil) }
+interrupted("raise select of nothing") { T.select_files(nil, nil, nil, nil) }
+interrupted("raise wait") { T.wait_seconds(8) }
+$act = ->(x) { x.kill }
+interrupted("kill select") { T.select_files([quiet[0].fileno], nil, nil, 8000) }
+$act = ->(x) { sleep 0.05; [x.status, x.wakeup] && nil }
+interrupted("wake") { T.sleep_forever }
+interrupted("wake wait") { T.wait_seconds(8) }
+10.times { |i| t([:timeout, i]) { Timeout.timeout(0.002 * i + 0.001) { T.select_files([quiet[0].fileno], nil, nil, 8000) } } }
+t(:trapped) do
+  before = trap("USR2") { puts "trapped"; quiet[1] << "a" }
+  Thread.new { sleep 0.05; Process.kill("USR2", $$) }
+  select_of([quiet[0]], [0], nil, nil, 8000)
+ensure
+  trap("USR2", before || "DEFAULT")
+end
+t(:others_run) { n = 0; x = Thread.new { loop { n += 1; sleep 0.001 } }; quiet[0].getc; T.select_files([quiet[0].fileno], nil, nil, 100); x.kill; n > 3 }
+t(:waits) { [took(0.02..1) { T.wait_seconds(0.02) }, T.sleep_seconds(0)] }
 
 c = Class.new { private; T.attributes(self) }
 t { [c.public_instance_methods(false).sort, c.private_instance_methods(false)] }

@@ -103,6 +103,90 @@ static VALUE wait_for_number(VALUE self, VALUE file, VALUE events, VALUE ms)
   return rb_ary_new_from_args(2, INT2NUM(result), INT2NUM(result < 0 ? errno : 0));
 }
 
+/* ---- select. The numbers of files in three arrays or nil, and milliseconds or nil */
+
+static int fill(rb_fdset_t *set, VALUE files, int max)
+{
+  rb_fd_init(set);
+  for (long i = 0; !NIL_P(files) && i < RARRAY_LEN(files); i++) {
+    int file = NUM2INT(rb_ary_entry(files, i));
+    rb_fd_set(file, set);
+    if (file >= max) max = file + 1;
+  }
+  return max;
+}
+static VALUE left(rb_fdset_t *set, VALUE files, int max)
+{
+  if (NIL_P(files)) return Qnil;
+  VALUE a = rb_ary_new();
+  for (int i = 0; i < max + 100; i++) if (rb_fd_isset(i, set)) rb_ary_push(a, INT2NUM(i));
+  return a;
+}
+struct selecting { rb_fdset_t r, w, e; VALUE files[3]; int max; struct timeval t, *timeout; };
+static VALUE selects(VALUE p)
+{
+  struct selecting *s = (struct selecting *)p;
+  waits = 1;
+  errno = 0;
+  int n = rb_thread_fd_select(s->max, NIL_P(s->files[0]) ? NULL : &s->r, NIL_P(s->files[1]) ? NULL : &s->w, NIL_P(s->files[2]) ? NULL : &s->e, s->timeout);
+  if (n < 0) return rb_ary_new_from_args(2, INT2NUM(n), INT2NUM(errno));
+  return rb_ary_new_from_args(4, INT2NUM(n), left(&s->r, s->files[0], s->max), left(&s->w, s->files[1], s->max), left(&s->e, s->files[2], s->max));
+}
+static VALUE select_ends(VALUE p)
+{
+  struct selecting *s = (struct selecting *)p;
+  rb_fd_term(&s->r);
+  rb_fd_term(&s->w);
+  rb_fd_term(&s->e);
+  return Qnil;
+}
+static VALUE select_files(VALUE self, VALUE r, VALUE w, VALUE e, VALUE ms)
+{
+  struct selecting s = {.files = {r, w, e}};
+  waits = 0;
+  s.max = fill(&s.e, e, fill(&s.w, w, fill(&s.r, r, 0)));
+  if (!NIL_P(ms)) {
+    s.t.tv_sec = NUM2LONG(ms) / 1000;
+    s.t.tv_usec = NUM2LONG(ms) % 1000 * 1000;
+    s.timeout = &s.t;
+  }
+  return rb_ensure(selects, (VALUE)&s, select_ends, (VALUE)&s);
+}
+/* What the functions for sets do, without waiting */
+static VALUE all_sets(VALUE self)
+{
+  static const int some[] = {0, 1, 31, 32, 63, 64, 1000, 1023, 1024, 1025, 5000, 70000};
+  enum { count = sizeof(some) / sizeof(*some) };
+  VALUE all = rb_ary_new();
+  rb_fdset_t a, b;
+  rb_fd_init(&a);
+  rb_fd_init(&b);
+#define SEE(set) rb_ary_push(all, rb_ary_new_from_args(2, INT2NUM(rb_fd_max(&set)), left(&set, Qtrue, 70100)))
+  SEE(a);
+  for (int i = 0; i < count; i++) rb_fd_set(some[i], &a);
+  SEE(a);
+  rb_fd_dup(&b, &a);
+  for (int i = 0; i < count; i += 2) rb_fd_clr(some[i], &a);
+  rb_fd_clr(100000, &a);
+  SEE(a);
+  SEE(b);
+  rb_fd_copy(&b, rb_fd_ptr(&a), 1024);
+  SEE(b);
+  rb_fd_set(2000, &b);
+  SEE(b);
+  rb_fd_zero(&a);
+  SEE(a);
+  rb_fd_term(&a);
+  rb_ary_push(all, INT2NUM(rb_fd_max(&a)));
+  rb_ary_push(all, rb_fd_ptr(&a) ? Qfalse : Qtrue);
+  rb_fd_term(&b);
+  return all;
+}
+static VALUE select_none(VALUE self, VALUE n) { errno = 0; rb_fdset_t r; rb_fd_init(&r); struct timeval t = {0, 1000}; int v = rb_thread_fd_select(NUM2INT(n), &r, NULL, NULL, &t); int e = errno; rb_fd_term(&r); return rb_ary_new_from_args(2, INT2NUM(v), INT2NUM(v < 0 ? e : 0)); }
+static VALUE wait_seconds(VALUE self, VALUE s) { waits = 1; rb_thread_wait_for(rb_time_timeval(s)); return Qnil; }
+static VALUE sleep_seconds(VALUE self, VALUE s) { waits = 1; rb_thread_sleep(NUM2INT(s)); return Qnil; }
+static VALUE sleep_forever(VALUE self) { waits = 1; rb_thread_sleep_forever(); return Qtrue; }
+
 /* ---- the others */
 
 static VALUE attributes(VALUE self, VALUE c) { rb_define_attr(c, "both", 1, 1); rb_define_attr(c, "reads", 1, 0); rb_define_attr(c, "writes", 0, 1); return c; }
@@ -144,6 +228,7 @@ void Init_waits_test(void)
 #define F(name, n) rb_define_module_function(m, #name, name, n);
   F(wait_with_function, 0) F(wait_without_check, 0) F(has_started, 0) F(nested, 1) F(keeps_errno, 0) F(busy, 0) F(hold, 1) F(start_over, 0) F(until_run, 0)
   F(wait_for, 3) F(wait_for_descriptor, 3) F(wait_for_number, 3)
+  F(select_files, 4) F(all_sets, 0) F(select_none, 1) F(wait_seconds, 1) F(sleep_seconds, 1) F(sleep_forever, 0)
   F(attributes, 1) F(eval_string, 1) F(each_of, 1) F(concat, 2) F(ancestors, 1) F(copy, 1) F(method_of, 2) F(sym_to_s, 1) F(big_cmp, 2) F(single_bit, 1)
   F(known_symbol, 1) F(locale, 0) F(fiber, 0) F(memory, 0) F(capacity, 2) F(timespec_of, 1) F(time_of, 3) F(error_of, 1)
 }
