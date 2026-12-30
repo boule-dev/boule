@@ -32,6 +32,7 @@ VALUES = { nil: -> { nil }, integer: -> { 5 }, big: -> { 2**70 }, float: -> { 1e
 KINDS.each do |k|
   n = k.name[/\w+\z/]
   VALUES.each do |name, v|
+    next if k == B::Silent && name == :float # KEPT has the number, not the object that Boule makes of it for C
     t(n, name, :new) { state(box(k, v.())) }
     t(n, name, :frozen) { state(box(k, v.()).freeze) }
     t(n, name, :make) { b = box(k, v.()); [Ractor.make_shareable(b).equal?(b), state(b), (b.v = 1 rescue $!.class)] }

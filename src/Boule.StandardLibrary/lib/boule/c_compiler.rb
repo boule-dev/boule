@@ -136,16 +136,16 @@ module Boule
 
     # The packages by the program that installs them, of the first that is there
     PACKAGES = {
-      "apt-get" => ["sudo apt-get install", { "cc" => "gcc libc6-dev", "c++" => "g++", "xz" => "xz-utils", "tclsh" => "tcl" }],
-      "dnf" => ["sudo dnf install", { "cc" => "gcc", "c++" => "gcc-c++", "tclsh" => "tcl", "pkg-config" => "pkgconf-pkg-config" }],
-      "zypper" => ["sudo zypper install", { "cc" => "gcc", "c++" => "gcc-c++", "tclsh" => "tcl" }],
-      "pacman" => ["sudo pacman -S", { "cc" => "gcc", "c++" => "gcc", "tclsh" => "tcl", "pkg-config" => "pkgconf" }],
+      "apt-get" => ["sudo apt-get install", { "cc" => "gcc libc6-dev", "c++" => "g++", "xz" => "xz-utils", "tclsh" => "tcl", "libclang" => "libclang-dev" }],
+      "dnf" => ["sudo dnf install", { "cc" => "gcc", "c++" => "gcc-c++", "tclsh" => "tcl", "pkg-config" => "pkgconf-pkg-config", "libclang" => "clang-libs" }],
+      "zypper" => ["sudo zypper install", { "cc" => "gcc", "c++" => "gcc-c++", "tclsh" => "tcl", "libclang" => "clang-devel" }],
+      "pacman" => ["sudo pacman -S", { "cc" => "gcc", "c++" => "gcc", "tclsh" => "tcl", "pkg-config" => "pkgconf", "libclang" => "clang" }],
       "apk" => ["apk add", { "cc" => "gcc musl-dev", "c++" => "g++", "tclsh" => "tcl", "pkg-config" => "pkgconf" }]
     }
 
     # In brackets, for the end of a message. Nothing if it is not known, as for a name that the user has given
     def how_to_install(*programs)
-      return unless (programs - %w[clang make sh cc c++ tar xz patch tclsh pkg-config]).empty?
+      return unless (programs - %w[clang libclang make sh cc c++ tar xz patch tclsh pkg-config]).empty?
       return from_msys2(programs) if windows?
       command =
         if macos?
@@ -153,7 +153,7 @@ module Boule
           brew.empty? ? "xcode-select --install" : "brew install #{brew.join(" ")}"
         else
           _, (install, names) = PACKAGES.find { |x, _| find(x) }
-          names = { "clang" => alpine_clang, **names } if install == "apk add"
+          names = { "clang" => alpine_clang, "libclang" => "#{alpine_clang}-dev", **names } if install == "apk add"
           "#{install} #{programs.map { |x| names[x] || x }.join(" ")}" if install
         end
       " (`#{command}` installs #{programs.size == 1 ? "it" : "them"})" if command
@@ -300,6 +300,11 @@ module Boule
 
     def link = "#{RbConfig.ruby} --disable-gems #{File.join(__dir__, "link_extension.rb")}"
 
+    # What NativeExtension.cs looks for in an extension, besides Init_x
+    NATIVE_EXPORTS = %w[boule_functions boule_start boule_let_wait boule_enter_method boule_enter_block boule_enter_any boule_enter_data]
+
+    singleton_class.attr_reader :api # the file of compile_api
+
     # Boule's part of an extension that is machine code: what it calls instead of a library of CRuby. It is linked into each, and into the programs that
     # have_func and the like try. Makes the file in the current directory, where the makefile will be.
     def compile_api
@@ -307,7 +312,7 @@ module Boule
       sources = %w[boule native native_api].map { |x| "#{OWN}/#{x}.c" }
       command = [*cc.split, "-r", "-nostdlib", "-fPIC", "-O2", "-w", "-DBOULE_NATIVE", *include_options, *sources, "-o", file]
       system(*command) or raise Error, "#{cc} cannot compile Boule's part of an extension"
-      file
+      @api = file
     end
 
     def include_options = ["-I#{OWN}/include", "-I#{directory}/ruby", "-I#{native_headers}"]

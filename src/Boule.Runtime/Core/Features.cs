@@ -757,6 +757,7 @@ public static partial class RT
         ("/skiptrace.rb", "boule/bindex.rb"),
         ("/bootsnap/cli.rb", "boule/bootsnap_cli.rb"),
         ("/mini_racer/version.rb", "boule/mini_racer.rb"),
+        ("/rb_sys/mkmf.rb", "boule/rb_sys.rb"),
     ];
 
     /// <summary>What a require does next.</summary>

@@ -12,8 +12,11 @@ public static unsafe partial class Api
     public static long boule_constant(long path)
     {
         Value v = CObject;
-        foreach (var name in Text(path).Split("::"))
-            v = ConstIn((RClass)v.O, name);
+        if (Text(path) is var all && all == "fatal")
+            v = CFatal; // it has no constant
+        else
+            foreach (var name in all.Split("::"))
+                v = ConstIn((RClass)v.O, name);
         Handles.KeepForever(v.O); // C has it in a variable
         return ToC(v);
     }
@@ -530,7 +533,7 @@ public static unsafe partial class Api
         ToInteger(ToRuby(v)) is var n && (n.O is RBig big ? System.Numerics.BigInteger.Abs(big.V).IsPowerOfTwo : System.Numerics.BitOperations.IsPow2(unchecked((ulong)(n.N < 0 ? -n.N : n.N)))) ? 1 : 0;
 
     /// <summary>The Symbol if there is one of that name already.</summary>
-    public static long boule_known_symbol(long s) => RSymbol.Known(NameText.Name(String(s))) is { } known ? ToC(known) : ToC(Nil);
+    public static long boule_known_symbol(long s) => String(s) is { Valid: false } bad ? ToC(SymOf(bad)) : RSymbol.Known(NameText.Name(String(s))) is { } known ? ToC(known) : ToC(Nil);
 
     /// <summary>Whether a dfree runs, which must not use Ruby objects.</summary>
     public static int rb_during_gc() => Handles.Frees ? 1 : 0;

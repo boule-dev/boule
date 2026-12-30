@@ -114,6 +114,34 @@ static VALUE const_from(VALUE self, VALUE k, VALUE name)
 static VALUE finalizer(VALUE self, VALUE v, VALUE block) { return rb_define_finalizer(v, block); }
 static VALUE no_finalizer(VALUE self, VALUE v) { return rb_undefine_finalizer(v); }
 
+/* what the crates for Rust use */
+static VALUE known(VALUE self, VALUE name)
+{
+  VALUE a = name, b = name;
+  ID id = rb_check_id(&a);
+  VALUE s = rb_check_symbol(&b);
+  ID other = RB_TYPE_P(b, T_STRING) ? rb_check_id_cstr(RSTRING_PTR(b), RSTRING_LEN(b), rb_enc_get(b)) : id;
+  return rb_ary_new_from_args(5, id ? ID2SYM(id) : Qfalse, s, id == other ? Qtrue : Qfalse, a, b);
+}
+static VALUE twice(VALUE self, VALUE v) { return rb_funcall(v, '*', 1, INT2FIX(2)); }
+static VALUE define_id(VALUE self, VALUE k, VALUE name)
+{
+  VALUE m = rb_define_module_id_under(k, rb_intern("Crate"));
+  rb_define_method_id(m, SYM2ID(name), twice, 1);
+  return m;
+}
+static VALUE eval_protect(VALUE self, VALUE code)
+{
+  int state = 0;
+  VALUE v = rb_eval_string_protect(StringValueCStr(code), &state);
+  VALUE error = rb_errinfo();
+  rb_set_errinfo(Qnil);
+  return rb_ary_new_from_args(3, v, state ? Qtrue : Qfalse, error);
+}
+static VALUE call_kw(VALUE self, VALUE block, VALUE all, VALUE keywords) { return rb_proc_call_kw(block, all, RTEST(keywords) ? RB_PASS_KEYWORDS : RB_NO_KEYWORDS); }
+static VALUE fatal(VALUE self) { return rb_ary_new_from_args(2, rb_class_name(rb_eFatal), rb_class_superclass(rb_eFatal)); }
+static VALUE exc_fatal(VALUE self, VALUE e) { rb_exc_fatal(e); }
+
 void Init_gems_test(void)
 {
   VALUE t = rb_define_module("GemsTest");
@@ -124,4 +152,5 @@ void Init_gems_test(void)
   F(recursive, 2) F(recursive_other, 1) F(recursive_block, 1) F(paired, 2)
   rb_define_const(t, "SHOWN", rb_exec_recursive(show, rb_ary_new_from_args(1, INT2FIX(1)), Qnil)); /* outside of a method */
   F(const_from, 2) F(finalizer, 2) F(no_finalizer, 1)
+  F(known, 1) F(define_id, 2) F(eval_protect, 1) F(call_kw, 3) F(fatal, 0) F(exc_fatal, 1)
 }

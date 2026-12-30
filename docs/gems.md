@@ -45,14 +45,14 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 ## C extensions
 
 Extensions that were compiled for CRuby cannot be loaded. `boule gem install` and `boule bundle install` compile the C files to IL instead.
-If that fails, because of C++, assembly, a library of the system, or file numbers of the system in C (`rb_io_descriptor`, `rb_thread_fd_select`), they start again and compile to machine code.
+If that fails, because of C++, Rust, assembly, a library of the system, or file numbers of the system in C (`rb_io_descriptor`, `rb_thread_fd_select`), they start again and compile to machine code.
 
 - **Needed on Linux** with glibc: version 2.38 or newer and the `libstdc++` of GCC 13.2 or newer, clang (up to version 22) and `make`.
-  For machine code also `cc`, for C++ `c++`, and the development packages of the libraries that the gem needs.
+  For machine code also `cc`, for C++ `c++`, for Rust [`cargo`](https://rustup.rs) and `libclang` (`libclang-dev`; without `cargo`, the gem `rb_sys` downloads Rust for itself), and the development packages of the libraries that the gem needs.
 - **Needed on Alpine Linux**: clang (up to version 22) and `make`: `apk add clang22 make`. In version 3.25 the package `clang` is newer; Boule finds the other one next to it. For machine code also `gcc` or `g++`, and `musl-dev`.
 - **Needed on macOS**: a Mac with Apple silicon and Apple's command line tools (`xcode-select --install`). Libraries come from Homebrew, for example. The clang of Homebrew may be too new: `BOULE_CLANG=/usr/bin/clang` then takes that of Apple.
 - **Needed on Windows**: x64, and [MSYS2](https://www.msys2.org), which RubyInstaller comes with: `winget install MSYS2.MSYS2`, then `C:\msys64\usr\bin\bash -lc "pacman -S --needed make patch tcl mingw-w64-ucrt-x86_64-pkgconf"`. It need not be in `PATH`. No compiler is
-  needed. Only IL is possible there so far, so gems with C++, assembly, libraries or file numbers of the system do not work: all that are listed below "with machine code", and so `thin` and `puma`.
+  needed. Only IL is possible there so far, so gems with C++, Rust, assembly, libraries or file numbers of the system do not work: all that are listed below "with machine code", and so `thin` and `puma`.
 - **An archive with the rest**, 35 to 75 MB, is downloaded the first time.
 - **If a program is missing**, `boule gem install` names all that are, with the command that installs them. The gem is installed without its extension, since some can do without.
 - **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs`, `sqlite3`, `nokogiri`, `oj`, `ox`, `bson`, `cbor`, `RedCloth`, `strptime`, `extlz4` and `syck`. With machine code also `pg`, `mysql2`, `snappy`, `openssl`, `hiredis`,
