@@ -203,6 +203,8 @@ Every method and block becomes a sealed class that overrides `Raw0..3/RawN` **an
   the names. Compiled methods with keywords override `Code.TakesNames` and read them with `RT.KwGet`. All others, such as blocks, methods in C# and what stands in
   front of a method (`method_missing`, `ruby2_keywords`, TracePoint), get a Hash from `RT.Named`, as with `**` in the call. A C# method that only passes its arguments on,
   as `new` and `send` do, can say `TakesNames` and use `RT.NamedFor` for the next one.
+- A method with `...` keeps what it was given as two hidden locals: the array (`*fwd`) and the keywords (`**fwd`), see `ForwardedArguments`. `RT.Forward` makes the arguments for each call
+  that passes them on. It copies the array and a Hash, because a method can change what it gets, and a body can use `...` more than once.
 - A method with one to three parameters of which some have default values, and nothing else, gets them one by one like a method without defaults: it derives from
   `MOpt1` to `MOpt3`, and gets `RT.Absent` for what the call does not give. No Ruby code can see that value. Others get an array and use `RT.Bind`.
 - What `super` has found is kept in the method that it is in (`SuperCache`), for up to 64 classes of `self` and one `RT.MethodEpoch`. Not where refinements are active.
