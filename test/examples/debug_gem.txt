@@ -1,16 +1,16 @@
-[12, 21] in examples/debug_gem.rb
-    12| DEBUGGER__.start(nonstop: true, no_reline: true)
-    13| 
-    14| def total(prices)
-    15|   sum = 0
-    16|   prices.each do |price|
-=>  17|     debugger(do: "info locals ;; next ;; p sum ;; continue") if price > 10
-    18|     sum += price
-    19|   end
-    20|   sum
-    21| end
-=>#0	block {|price=20|} in Object#total at examples/debug_gem.rb:17
-  #1	[C] Array#each at examples/debug_gem.rb:16
+[6, 15] in examples/debug_gem.rb
+     6| DEBUGGER__.start(nonstop: true, no_reline: true)
+     7| 
+     8| def total(prices)
+     9|   sum = 0
+    10|   prices.each do |price|
+=>  11|     debugger(do: "info locals ;; next ;; p sum ;; continue") if price > 10
+    12|     sum += price
+    13|   end
+    14|   sum
+    15| end
+=>#0	block {|price=20|} in Object#total at examples/debug_gem.rb:11
+  #1	[C] Array#each at examples/debug_gem.rb:10
   # and 2 frames (use `bt' command for all frames)
 (rdbg:#debugger) info locals
 %self = main
@@ -18,19 +18,19 @@ price = 20
 prices = [5, 20, 7]
 sum = 5
 (rdbg:#debugger) next
-[13, 22] in examples/debug_gem.rb
-    13| 
-    14| def total(prices)
-    15|   sum = 0
-    16|   prices.each do |price|
-    17|     debugger(do: "info locals ;; next ;; p sum ;; continue") if price > 10
-=>  18|     sum += price
-    19|   end
-    20|   sum
-    21| end
-    22| 
-=>#0	block {|price=20|} in Object#total at examples/debug_gem.rb:18
-  #1	[C] Array#each at examples/debug_gem.rb:16
+[7, 16] in examples/debug_gem.rb
+     7| 
+     8| def total(prices)
+     9|   sum = 0
+    10|   prices.each do |price|
+    11|     debugger(do: "info locals ;; next ;; p sum ;; continue") if price > 10
+=>  12|     sum += price
+    13|   end
+    14|   sum
+    15| end
+    16| 
+=>#0	block {|price=20|} in Object#total at examples/debug_gem.rb:12
+  #1	[C] Array#each at examples/debug_gem.rb:10
   # and 2 frames (use `bt' command for all frames)
 (rdbg:#debugger) p sum
 => 5

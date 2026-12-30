@@ -134,7 +134,7 @@ have = %w[date delegate did_you_mean digest english erb error_highlight etc fcnt
 have.each { |n| puts "#{n} #{Gem::Specification.find_all_by_name(n).map(&:version).min}" }
 ### gem_bundled_libraries
 # those that CRuby installs as gems, and Boule, too
-%w[abbrev base64 benchmark csv drb getoptlong irb matrix minitest mutex_m net-ftp net-imap net-pop net-smtp observer power_assert prime rake rdoc readline reline resolv-replace rexml rinda rss test-unit].each do |n|
+%w[abbrev base64 benchmark csv debug drb getoptlong irb matrix minitest mutex_m net-ftp net-imap net-pop net-smtp observer power_assert prime rake rdoc readline reline resolv-replace rexml rinda rss test-unit].each do |n|
   spec = Gem::Specification.find_by_name(n)
   puts "#{spec.full_name} #{spec.default_gem?} #{spec.executables} #{spec.runtime_dependencies.map(&:to_s)} #{File.directory?(File.join(spec.gem_dir, "lib"))}"
 end

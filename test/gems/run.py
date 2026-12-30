@@ -27,6 +27,9 @@ FILES = {
     "rbs/lib/rbs.rb": "require 'rbs_extension'\n",
     "rbs/ext/extconf.rb": "raise 'must not run'\n",
     "rbs/Gemfile": "gem 'rbs', '3.10.0'\ngem 'typeprof'\n",
+    "debug/debug.gemspec": GEMSPEC.format(name="debug", version="99.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "debug/lib/debug.rb": "DEBUGGER__ = 99\n",
+    "debug/ext/extconf.rb": "raise 'must not run'\n",
     "shipped/Rakefile": "task(:default) { require 'csv'; begin; require 'matrix'; rescue LoadError => e; puts \"rake #{Rake::VERSION}, csv #{CSV::VERSION}, #{e.inspect}\"; end }\n",
     "shipped/csv.gemspec": GEMSPEC.format(name="csv", version="99.0", more=""),
     "shipped/lib/csv.rb": "class CSV\n  VERSION = '99.0'\nend\n",
@@ -718,6 +721,10 @@ STEPS = [
     (".", "PATH=/usr/bin:/bin:$(dirname $(command -v boule)); boule -S rake --version && boule -S rdoc --version && boule -S ri --version", 0, ["rake, version 13.3.1\n7.0.4\n"]),
     ("shipped", "boule bundle install --local && boule bundle exec rake", 0, ["Bundle complete!", 'rake 13.3.1, csv 3.3.5, #<LoadError: cannot load such file -- matrix>']),
     ("shipped", "boule -rbundler/setup -e 'require \"csv\"; p CSV.parse_line(\"1,2\")'", 0, ['["1", "2"]']),
+    # the debugger, also from irb, and a newer version of it, which has no extension either
+    (".", "printf 'x = 1\\ny = 2\\np x + y\\n' > stop.rb && printf 'n\\nn\\np [x, y]\\nc\\n' | NO_COLOR=1 RUBY_DEBUG_NO_RELINE=1 boule -S rdbg stop.rb", 0, ["=> [1, 2]\n", "(rdbg) 3\n"]),
+    (".", "printf 'def f(a)\\n  binding.irb\\n  b = a * 2\\n  b\\nend\\np f(4)\\n' > irb_stop.rb && printf 'next\\nnext\\nc\\n' | NO_COLOR=1 boule irb_stop.rb", 0, ["=>   4|   b\n", "\n8\n"]),
+    ("debug", "boule gem build debug.gemspec && boule gem install --local debug-99.0.gem && boule -e 'require \"debug\"; p DEBUGGER__' && boule gem uninstall debug --version 99.0", 0, ["\n99\n", "Successfully uninstalled debug-99.0"]),
     # not the shell script of rbenv in PATH, but a project's own program
     (".", "mkdir -p shims && for x in rake hello; do printf '#!/bin/sh\\necho wrong\\n' > shims/$x; chmod +x shims/$x; done; PATH=$PWD/shims:$PATH boule -S rake --version", 0, ["rake, version 13.3.1", "!no Ruby script"]),
     (".", "mkdir -p own && printf '#!/usr/bin/env ruby\nputs :mine\n' > own/rake; PATH=$PWD/shims:$PWD/own:$PATH boule -S rake --version", 0, ["mine\n", "!13.3.1"]),

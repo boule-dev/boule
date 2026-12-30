@@ -224,3 +224,21 @@ Encoding.default_external = "IBM437"
 print "> "
 key = $stdin.getch
 p key.encoding, key.unpack("U*")
+### debugger_steps
+#! rdbg --no-color snippet.rb
+#> "(rdbg)", "n\r"
+#> "(rdbg)", "a + 4{LEFT}1\r"
+#> "(rdbg)", "c\r"
+a = 1
+p a
+### debugger_stops
+#! rdbg --nonstop --no-color snippet.rb
+#> "(rdbg)", "info\r"
+#> "(rdbg)", "x + y\r"
+#> "(rdbg)", "c\r"
+def twice(x)
+  y = x * 2
+  debugger
+  y
+end
+p twice(4)

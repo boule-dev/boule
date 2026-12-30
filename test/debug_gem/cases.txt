@@ -679,3 +679,59 @@ end
 counter = Counter.new
 counter.go
 p counter.a
+###gems in_a_gem
+#> n
+#> b CSV.parse_line
+#> c
+#> bt
+#> n
+#> c
+require "csv"
+p CSV.parse_line("a,b")
+p :end
+### enumerators
+#> b 7
+#> b 15
+#> c
+#> n
+#> n
+#> n
+#> c
+#> n
+#> n
+#> n
+#> n
+def numbers
+  return to_enum(__method__) unless block_given?
+  yield 1
+  yield 2
+end
+def of_method
+  e = numbers
+  a = e.next
+  b = e.next
+  [a, b]
+end
+def of_block
+  e = Enumerator.new { |y|
+    y << 1 }
+  e.next
+end
+of_method
+of_block
+a = Enumerator.new { |y|
+  y << 1 }
+p a.next
+p numbers.next
+###gems marked_by_ruby2_keywords
+#> n
+#> b Delegator#method_missing
+#> c
+#> bt
+#> n
+#> del 0
+#> c
+require "delegate"
+list = SimpleDelegator.new([1, 2])
+p list.size
+p :end

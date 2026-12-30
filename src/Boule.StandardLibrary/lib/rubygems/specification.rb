@@ -137,7 +137,8 @@ class Gem::Specification
   def to_spec = self
   def ignored? = false
   def missing_extensions? = false
-  def __lacks_extension? = !extensions.empty? && Dir.glob(full_require_paths.map { |x| File.join(x, "**/*.so.dll") }).empty?
+  # Boule has what the extension of the gem debug does, see boule/debug_gem.rb
+  def __lacks_extension? = name != "debug" && !extensions.empty? && Dir.glob(full_require_paths.map { |x| File.join(x, "**/*.so.dll") }).empty?
   def installed? = File.directory?(full_gem_path)
   def prerelease? = version.prerelease?
   def activated? = Gem.loaded_specs[name].equal?(self)

@@ -133,6 +133,9 @@ public sealed class Compiler
     /// <summary>The file mentions TracePoint because it is the debugger, whose own methods are none of the frames that it looks at.</summary>
     internal bool OfDebugger => RT.IsDebugger(File);
 
+    /// <summary>The file is one of the gem debug that Boule comes with, while the library is compiled. Its debug/prelude calls `debugger`.</summary>
+    bool IsBundledDebugger => File.StartsWith(RT.BundledGemsPrefix + "gems/debug-", StringComparison.Ordinal);
+
     /// <summary>Whether a method in the file has probes from the start. The others get them when they are looked up, if something asks for that.</summary>
     /// <remarks>The debugger's own `debugger` stops by a breakpoint in its next line.</remarks>
     internal bool NeedsProbes(DefNode d) => Probes && (OfDebugger ? d.name is "debugger" or "setup_initial_suspend" : NotesFrames || Fn.NeedsProbesAtOnce(d));
@@ -1070,7 +1073,7 @@ public sealed class Compiler
             KeepsAll = true;
         if (root is ProgramNode { MentionsTracePoint: var mentions } && !InPrelude && !library && (mentions || RT.WantsProbes))
             Probes = true;
-        if (root is ProgramNode { CallsDebugger: var stops, LoadsDebugger: var loads } && !InPrelude && !library && (stops || loads || RT.WantsProbesIn(File)))
+        if (root is ProgramNode { CallsDebugger: var stops, LoadsDebugger: var loads } && !InPrelude && (!library || stops && IsBundledDebugger) && (stops || loads || RT.WantsProbesIn(File)))
         {
             NotesFrames |= loads || RT.WantsProbesIn(File) && RT.HasDebugger;
             onlyWhereItStops = !NotesFrames && !Probes && !KeepsAll;

@@ -682,11 +682,14 @@ they are loaded with `load(file, module)`, so the rest of the program sees none.
 
 - `CodeSequence` stands in for `RubyVM::InstructionSequence`. Boule has no instructions; the gem only needs to know which methods, blocks and classes a file has, their lines with events and the names of variables.
   `SourceParts` reads that from the syntax tree when the gem asks, so nothing is kept for it otherwise.
-- The gem needs `self`, the binding and the callee of every frame, and .NET's stack has none of them. Once the gem is loaded (`RT.HasDebugger`), files that belong neither to Boule nor to a gem are compiled with [probes](#lines-and-blocks),
+- The gem needs `self`, the binding and the callee of every frame, and .NET's stack has none of them. Once the gem is loaded (`RT.HasDebugger`), files that do not come with Boule are compiled with [probes](#lines-and-blocks),
   which also keep a list of the frames of each Fiber (`EnterFrame`, `LeaveFrame`, `DebugFrame`). The other frames come from the backtrace, without variables.
 - `traced` then always has a flag for these frames, so call sites look methods up again, and methods that were compiled before get probes when they are called next. Without the gem nothing of this is in the code.
+- The gem comes with Boule as one that [counts as installed](#gems-of-the-standard-library), so its files and those of `irb` are in a DLL without probes. The methods in which the gem stops itself (`debugger`, `setup_initial_suspend`) are compiled again
+  from their source when they are called. So are those of the library with a breakpoint (`NeedsProbes`, `TraceTarget.IsIn`), which `debug` in irb needs, as it stops in `IRB::Irb#debug_break`. `debug/prelude.rb` has its probes from the build, since its `debugger` runs before the gem is loaded.
 - A method that contains `debugger` or `binding.break` has probes from the beginning (`MayStop`), because it is often running already when the gem is loaded. The code outside of methods has them, too, if it is anywhere in the file, so that `next` finds its way there. Other methods are as fast as before.
 - The gem compares `frame_depth` between events to know when `next` and `finish` are done. Only differences count, so it is the number of noted frames, plus those the gem's own code adds (`more_frames`).
+- A Fiber that `Enumerator#next` makes counts the frames that CRuby has in C at its beginning (`FramesOfEnumerator`), otherwise `next` would stop in there.
 - For a breakpoint at a line, the gem looks through all code there is (`ObjectSpace.each_iseq`). `ObjectSpace.in_file` limits that to the file of the breakpoint, so no other file is parsed.
 - A `call` event has the line of the first statement of the body in the gem and in backtraces, not that of the `def`.
 - The body of a class that has probes tells of its own `end` (`LeaveFrame`), so the frame is still there when a breakpoint stops at that line.

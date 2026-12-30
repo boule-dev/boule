@@ -920,3 +920,49 @@ TracePoint.new(:line) { }.enable do
   p catch(:x) { deep_yield { deep_yield { throw :x, 4 } } }
 end
 p $deep
+
+### trace_methods_marked_by_ruby2_keywords
+class Marked
+  ruby2_keywords def rest(*a, &b)
+    x = 1
+    a
+  end
+  alias other rest
+  ruby2_keywords define_method(:made) { |*a|
+    a.each { |y| y }
+  }
+  alias made2 made
+  ruby2_keywords def method_missing(n, *a) = rest(*a)
+  ruby2_keywords def up(*a) = a
+end
+class MarkedToo < Marked
+  ruby2_keywords def up(*a) = super
+end
+def calls
+  m = MarkedToo.new
+  m.rest(1, k: 2)
+  m.other(k: 2)
+  m.made(1, k: 2)
+  m.made2(3)
+  m.missing(1, k: 2)
+  m.up(1, k: 2)
+  m.method(:other).call(3)
+  m.send(:other, 1, k: 1)
+end
+def events(*names, **where)
+  all = []
+  TracePoint.new(*names) { |t|
+    next unless t.path == __FILE__ && t.defined_class.to_s.start_with?("Marked")
+    all << [t.event, t.lineno, t.method_id, t.callee_id, t.defined_class, t.event.end_with?("call") ? t.parameters : nil]
+  }.enable(**where) { calls }
+  puts all.map(&:inspect), "-"
+end
+events(:call, :return)
+events(:call, :return, :line, :b_call)
+rest = Marked.instance_method(:rest)
+events(:line, target: rest)
+events(:call, :return, :line, target: rest)
+events(:line, target: rest, target_line: rest.source_location[1] + 2)
+events(:line, :call, target: Marked.instance_method(:made))
+events(:return, target: MarkedToo.new.method(:other))
+p(*%i[rest made up].map { |name| Marked.instance_method(name).parameters })

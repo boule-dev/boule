@@ -936,6 +936,9 @@ public abstract class Code
 
     /// <summary>Set if alias made it.</summary>
     internal AliasInfo Alias;
+
+    /// <summary>For a TracePoint: the method inside a KeepKw.</summary>
+    internal bool KeepsKw;
     public RClass Owner;
 
     /// <summary>Where the method was defined, if private, public or protected copied it to Owner. super goes on from there.</summary>
@@ -2464,9 +2467,17 @@ public sealed class Missing : MN
 [StackTraceHidden]
 public sealed class KeepKw : MN
 {
-    readonly Code m;
+    Code m;
 
     internal Code Method => m;
+
+    /// <summary>The same with other compiled code of the method.</summary>
+    internal KeepKw With(Code method)
+    {
+        var copy = (KeepKw)Clone();
+        copy.m = method;
+        return copy;
+    }
 
     public KeepKw(Code m)
     {

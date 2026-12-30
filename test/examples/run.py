@@ -91,9 +91,7 @@ def check(name, path):
                 raise Failed(out + err)
             code, out, err = run("dotnet", "run", "--no-build", "-c", "Release", "--project", programs[0])
     else:
-        # not the user's directory for a gem from rubygems.org
-        gems = {"GEM_HOME": str(ROOT / "artifacts/debug-example")} if name == "debug_gem" else {}
-        code, out, err = run(*BOULE, path.relative_to(ROOT), **gems)
+        code, out, err = run(*BOULE, path.relative_to(ROOT))
     if code or err:
         raise Failed(f"exit code {code}\n{out}{err}")
     expected = HERE / f"{name}.txt"

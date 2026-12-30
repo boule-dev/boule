@@ -73,6 +73,20 @@ sealed record TraceTarget(object Method, Type Block, Signature Place, int Line, 
 
     internal bool Has(Code method) => Method != null && method?.Origin == Method;
 
+    /// <summary>Whether a debugger has found it in the source. Only the probes of a method tell that it is the one.</summary>
+    internal bool IsPlace => Around != null;
+
+    /// <summary>Whether a method has some of the code, which a debugger only knows by its place.</summary>
+    internal bool IsIn(Code method)
+    {
+        if (!IsPlace)
+            return Has(method);
+        if (RT.SignatureOf(method) is not { } at || at.File != Place.File)
+            return false;
+        var (first, last) = Line != 0 ? (Line, Line) : (Place.Line, Math.Max(Place.Line, Place.LastLine));
+        return at.Line <= last && first <= Math.Max(at.Line, at.LastLine);
+    }
+
     /// <param name="body">The Code or Proc with a probe.</param>
     internal bool HasBody(object body) => body is Code method && Has(method) || Has(body.GetType());
 
@@ -515,6 +529,17 @@ public static partial class RT
     /// <summary>The method with probes, if some TracePoint needs them and there is source for it.</summary>
     static Code Probed(Code m)
     {
+        if (m is KeepKw { Method: var marked } k)
+        {
+            var probed = Probed(marked);
+            if (SignatureOf(probed).Events == null)
+                return m;
+            // The method inside sends the events, so it has to know what only the one around it knows
+            if (probed == marked)
+                probed = marked.Clone();
+            (probed.Alias, probed.KeepsKw) = (k.Alias, true);
+            return k.With(probed);
+        }
         if (m.Source is not { } unit || !NeedsProbes(m, unit) || withProbes.GetValue(unit, u => u.ForTracePoint() ?? u) is var other && other == unit)
             return m;
         return m.CompiledFrom(other);
@@ -530,10 +555,15 @@ public static partial class RT
             if (IsDebugged(file))
                 return true;
             ofDebugger = IsDebugger(file) || file == DebuggerHelper;
+            // These stop by a breakpoint in their next line. When the gem comes from a DLL of the library they were compiled without probes
+            if (ofDebugger && m.Name is ("debugger" or "setup_initial_suspend"))
+                return true;
         }
         // the compiler has left them out in the debugger's files, also in those from the cache, which do not say that they mention TracePoint
-        var wanted = unit.WantsProbes || ofDebugger ? TraceEvents.OfProbes | TraceEvents.OfMethods : TraceEvents.OfProbes;
-        return tracePoints.Any(t => (t.Events & wanted) != 0 && (t.Target == null ? !ofDebugger || (t.Events & TraceEvents.call) != 0 : t.Target.Has(m)));
+        const TraceEvents All = TraceEvents.OfProbes | TraceEvents.OfMethods;
+        var wanted = unit.WantsProbes || ofDebugger ? All : TraceEvents.OfProbes;
+        // a debugger needs the frame of a method that it stops in
+        return tracePoints.Any(t => t.Target == null ? (t.Events & wanted) != 0 && (!ofDebugger || (t.Events & TraceEvents.call) != 0) : (t.Events & (HasDebugger ? All : wanted)) != 0 && t.Target.IsIn(m));
     }
 
     /// <summary>Whether a method counts as one in C, whose calls are c_call: it is C# or from prelude.rb, or attr_reader and the like made it.</summary>
@@ -742,6 +772,8 @@ public static partial class RT
         if (of.O is CodeSequence s)
             return new(null, null, new(s.File, s.Part.Line, "", s.Part.LastLine), (int)(line ?? 0), s.Part.Depth - 1);
         var code = (of.O as MethodObj)?.Code;
+        if (code is KeepKw { Method: var marked })
+            code = marked;
         var block = of.O as Proc ?? (code as ProcMethod)?.Block;
         if (code != null ? IsBuiltIn(code) : block is null or CodeProc)
             throw Err(CArgumentError, "specified target is not supported");
@@ -895,8 +927,13 @@ public static partial class RT
         );
         D0(c, "binding", s => BindingOf(TraceNow));
         D0(c, "parameters", s =>
-            TraceOf(TraceEvents.OfMethods | TraceEvents.OfBuiltIns | TraceEvents.OfBlocks) is { Body: Proc p } ? Pairs(ParametersOf(p, p.Lambda)) : Pairs(ParametersOf(TraceNow.Method))
-        );
+        {
+            var now = TraceOf(TraceEvents.OfMethods | TraceEvents.OfBuiltIns | TraceEvents.OfBlocks);
+            return Pairs(
+                now.Method is { KeepsKw: true } marked && (now.Body is not Proc || IsMethod(now.Body)) ? ParametersOf(new KeepKw(marked))
+                : now.Body is Proc p ? ParametersOf(p, p.Lambda)
+                : ParametersOf(now.Method));
+        });
         D0(c, "return_value", s => TraceOf(TraceEvents.@return | TraceEvents.c_return | TraceEvents.b_return).Result);
         D0(c, "raised_exception", s => TraceOf(TraceEvents.raise | TraceEvents.rescue).Error);
         D0(c, "eval_script", s => TraceOf(TraceEvents.script_compiled).Script is { } script ? script : Nil);

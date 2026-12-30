@@ -6,7 +6,7 @@ usage: windows.py [--show] [--cases file] [name ...]
 
 A snippet in windows.txt begins with ### and its name. A line `#> "wait", "keys"` types the second string once the screen shows the first
 one, without spaces at its end (after what the steps before it waited for). {UP}, {LEFT}, {F1}... stand for keys, and {BREAK} is Ctrl+C. A line
-`#! irb` names a program of a gem to start instead of the snippet.
+`#! irb` names a program of a gem to start instead of the snippet, which is in snippet.rb.
 """
 import argparse, ast, concurrent.futures as cf, difflib, json, os, pathlib, re, signal, subprocess, sys, tempfile, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
@@ -81,7 +81,7 @@ def inside(file):
                     key, shifts = (0, 0) if found & 0xFFFF == 0xFFFF else (found & 255, found >> 8 & 255)
                     press(key, char, (shifts & 1 and 0x10) | (shifts & 2 and 8) | (shifts & 4 and 2))
 
-    program = subprocess.Popen(job["command"], env={**os.environ, **job["env"]}, cwd=job["cwd"])
+    program = subprocess.Popen(job["command"], env={**{k: v for k, v in os.environ.items() if k != "RUBY"}, **job["env"]}, cwd=job["cwd"])
     steps, seen, end, status = job["steps"], 0, time.time() + LIMIT, None
     while status is None:
         try:

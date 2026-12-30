@@ -61,6 +61,10 @@ public sealed record Signature(string File, int Line, string Parameters, int Las
             _ => throw new ArgumentException($"no kind of parameter: {letter}"),
         };
 
+    /// <summary>What a method marked by ruby2_keywords shows: `**` after its splat.</summary>
+    internal Signature WithFlaggedKeywords() =>
+        Parameters == null ? this : this with { Parameters = string.Join(' ', Parameters.Split(' ').Select(x => x is ['s', ..] ? x + " S**" : x)) };
+
     /// <summary>Whether ruby2_keywords has an effect: there is a splat, nothing after it, and no keywords.</summary>
     internal bool TakesFlaggedKeywords
     {
@@ -348,7 +352,7 @@ public static partial class RT
     internal static Signature SignatureOf(Code m) =>
         m switch
         {
-            KeepKw k => SignatureOf(k.Method) is { Parameters: not null } s ? s with { Parameters = s.Parameters + " S**" } : SignatureOf(k.Method),
+            KeepKw k => SignatureOf(k.Method)?.WithFlaggedKeywords(),
             ProcMethod p => SignatureOf(p.Block),
             TracedCode t => SignatureOf(t.Real),
             AttrR { Place: { File: not null } at } => new(at.File, at.Line, ""),
