@@ -57,3 +57,16 @@ class A; def method_missing(n, *) = [n]; end
 p [A.new, A.new].inject(:pv)
 def z = [1, nil].inject(:+)
 z rescue p $!.message, $!.backtrace.size
+### defined_super_and_refinements
+class A; end
+class B < A; end
+class C; def a = 1; end
+class D < C; end
+module R
+  refine(A) { def a = [:ref, defined?(super)] }
+  refine(C) { def a = [:ref, defined?(super), super] }
+end
+using R
+class B; def a = [defined?(super), super]; end
+class D; def a = [defined?(super), super]; end
+p A.new.a, B.new.a, C.new.a, D.new.a

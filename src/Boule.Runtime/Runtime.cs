@@ -5653,8 +5653,13 @@ public static partial class RT
     public static void NoRedo() => throw Err(CSyntaxError, "unexpected redo");
 
     [CompiledCode(1)]
-    public static bool SuperDef(Value self, Code home) =>
-        KnownSuper(self, home) != null || FindSuper(self, home) != null;
+    public static bool SuperDef(Value self, Code home)
+    {
+        if (home.Refs == null || home.Owner is Refinement)
+            return KnownSuper(self, home) != null || FindSuper(self, home) != null;
+        // as in CRuby, a method that only a refinement has does not count, although super would call it
+        return Refinements.Super(ClassOf(self), home, false) != null;
+    }
 
     [ThreadStatic]
     static int context;

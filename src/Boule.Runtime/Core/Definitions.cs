@@ -616,9 +616,9 @@ public static partial class RT
     static void DefineCopying()
     {
         D1(CKernel, "initialize_dup", (s, a) => Send(s, "initialize_copy", a));
-        DN(CKernel, "initialize_clone", (s, b, a) =>
+        DK(CKernel, "initialize_clone", (s, b, a) =>
         {
-            var options = Options(ref a);
+            var options = Keywords(ref a); // the other object can be a Hash, too
             if (a.Length != 1)
                 throw ArgErr(a.Length, 1);
             if (options != null && options.Try(RSymbol.Get("freeze"), out var freeze) && !freeze.IsNil && freeze.O != TrueO && freeze.O != FalseO)

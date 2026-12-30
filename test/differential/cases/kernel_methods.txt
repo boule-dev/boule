@@ -210,3 +210,13 @@ p d == e, e == d, SystemCallError === d, Errno::ENOENT === d
 o = Object.new
 def o.exception = raise("no")
 p e == o, e == 1, e == e.dup, ArgumentError.new("a") == ArgumentError.new("a"), ArgumentError.new("a") == ArgumentError.new("b")
+### initialize_clone_with_freeze
+[String, Array, Hash, Object, Set, Struct.new(:a)].each do |c|
+  k = Class.new(c) { def initialize_clone(o, freeze: nil) = (print freeze.inspect, " "; super(o)) }
+  o = k.new
+  [{}, { freeze: true }, { freeze: false }, { freeze: nil }].each { |q| o.clone(**q).then { p [_1.frozen?, _1.class == k] } }
+  k = Class.new(c) { def initialize_clone(o, freeze: nil) = super(o, freeze: freeze) }
+  o = k.new
+  p o.clone(freeze: false).frozen?, o.clone(freeze: true).frozen?
+  p((o.send(:initialize_clone, k.new, freeze: 5) rescue $!.message), (o.send(:initialize_clone, o, foo: 5) rescue $!.message), (o.send(:initialize_clone) rescue $!.message))
+end
