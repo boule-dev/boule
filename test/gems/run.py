@@ -34,6 +34,9 @@ FILES = {
     "debug/debug.gemspec": GEMSPEC.format(name="debug", version="99.0", more='s.extensions = ["ext/extconf.rb"]'),
     "debug/lib/debug.rb": "DEBUGGER__ = 99\n",
     "debug/ext/extconf.rb": "raise 'must not run'\n",
+    "bootsnap/bootsnap.gemspec": GEMSPEC.format(name="bootsnap", version="99.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "bootsnap/lib/bootsnap.rb": "p require('bootsnap/bootsnap')\n",
+    "bootsnap/ext/extconf.rb": "raise 'must not run'\n",
     "shipped/Rakefile": "task(:default) { require 'csv'; begin; require 'matrix'; rescue LoadError => e; puts \"rake #{Rake::VERSION}, csv #{CSV::VERSION}, #{e.inspect}\"; end }\n",
     "shipped/csv.gemspec": GEMSPEC.format(name="csv", version="99.0", more=""),
     "shipped/lib/csv.rb": "class CSV\n  VERSION = '99.0'\nend\n",
@@ -731,6 +734,10 @@ STEPS = [
     (".", "printf 'x = 1\\ny = 2\\np x + y\\n' > stop.rb && printf 'n\\nn\\np [x, y]\\nc\\n' | NO_COLOR=1 RUBY_DEBUG_NO_RELINE=1 boule -S rdbg stop.rb", 0, ["=> [1, 2]\n", "(rdbg) 3\n"]),
     (".", "printf 'def f(a)\\n  binding.irb\\n  b = a * 2\\n  b\\nend\\np f(4)\\n' > irb_stop.rb && printf 'next\\nnext\\nc\\n' | NO_COLOR=1 boule irb_stop.rb", 0, ["=>   4|   b\n", "\n8\n"]),
     ("debug", "boule gem build debug.gemspec && boule gem install --local debug-99.0.gem && boule -e 'require \"debug\"; p DEBUGGER__' && boule gem uninstall debug --version 99.0", 0, ["\n99\n", "Successfully uninstalled debug-99.0"]),
+    ("bootsnap", "boule gem build bootsnap.gemspec && boule gem install --local bootsnap-99.0.gem && boule -e 'require \"bootsnap\"' && boule gem uninstall bootsnap", 0, ["\ntrue\n", "Successfully uninstalled bootsnap-99.0", "!without its C extension"]),
+    # as `rails new` does it, and the same under Bundler
+    (".", "boule -e 'p system(Gem.ruby, Gem.bin_path(\"bundler\", \"bundle\"), \"version\"), Gem::Specification.find_by_name(\"bundler\").default_gem?, gem(\"bundler\")'", 0, ["\ntrue\ntrue\nfalse\n"]),
+    (".", "boule -e 'gem \"bundler\", \"< 3\"'", 1, ["did find: [bundler-4.0."]),
     # not the shell script of rbenv in PATH, but a project's own program
     (".", "mkdir -p shims && for x in rake hello; do printf '#!/bin/sh\\necho wrong\\n' > shims/$x; chmod +x shims/$x; done; PATH=$PWD/shims:$PATH boule -S rake --version", 0, ["rake, version 13.3.1", "!no Ruby script"]),
     (".", "mkdir -p own && printf '#!/usr/bin/env ruby\nputs :mine\n' > own/rake; PATH=$PWD/shims:$PWD/own:$PATH boule -S rake --version", 0, ["mine\n", "!13.3.1"]),
@@ -887,6 +894,7 @@ STEPS = [
      ["JSON::Ext::ParserConfig\nJSON::Ext::Generator\n"]),
     ("path", "boule bundle install --local", 0, ["Bundle complete! 2 Gemfile dependencies"]),
     ("path", "boule app.rb", 0, ['{"hello":"path"}\ntrue\n']),
+    ("path", "boule -rbundler/setup -e 'gem \"bundler\"; p system(Gem.ruby, Gem.bin_path(\"bundler\", \"bundle\"), \"check\"), Gem.loaded_specs[\"bundler\"].version.to_s == Bundler::VERSION'", 0, ["dependencies are satisfied\ntrue\ntrue\n"]),
     # bundled gems have to be in the Gemfile, default gems do not
     ("path", "boule -rbundler/setup -e 'require \"optparse\"; begin; require \"logger\"; rescue LoadError => e; puts e.message; end'", 0,
         ["-e:1: warning: logger used to be loaded from the standard library", "You can add logger to your Gemfile", "cannot load such file -- logger"]),

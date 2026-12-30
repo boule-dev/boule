@@ -84,7 +84,7 @@ class Bundler::Runtime
       spec.full_require_paths
     end
     Gem.add_to_load_path(*(paths - $LOAD_PATH))
-    Gem.loaded_specs["bundler"] ||= Gem::Specification.new("bundler", Bundler::VERSION).__own!
+    Gem.loaded_specs["bundler"] ||= Gem::Specification.__bundler || Gem::Specification.new("bundler", Bundler::VERSION).__own!
     ENV["BUNDLE_GEMFILE"] = gemfile
     ENV["BUNDLE_LOCKFILE"] ||= lockfile if lockfile != Bundler.__lockfile_for(gemfile)
     self

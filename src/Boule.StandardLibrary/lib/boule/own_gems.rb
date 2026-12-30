@@ -20,6 +20,9 @@ module Boule
   # The version of each library that Boule has itself, from eng/gems/gems.json, and whether it wins
   OWN_GEMS = GEM_VERSIONS.to_h { |name, version| [name, [version, WINNERS.fetch(name, false)]] }.freeze
 
+  # Boule has something in the place of the C extensions of these gems, bootsnap/bootsnap.so.rb and debug/debug.so.rb. Their Ruby files are used
+  EXTENSION_NOT_NEEDED = %w[bootsnap debug].freeze
+
   # What `require` gives a warning about under Bundler if the Gemfile does not name it: it is a bundled gem from Ruby 4.1 on
   SOON_BUNDLED_GEMS = %w[tsort].freeze
   private_constant :SOON_BUNDLED_GEMS
