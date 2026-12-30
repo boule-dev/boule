@@ -6,20 +6,56 @@ namespace Boule.Runtime;
 /// <summary>ObjectSpace.define_finalizer. The blocks run on a thread of their own, because .NET's finalizer thread must never wait.</summary>
 static class Finalizers
 {
-    sealed class Watch(long id)
+    /// <summary>The blocks of one object, which also know its id once it is gone.</summary>
+    sealed class Task(long id)
     {
+        public readonly long Id = id;
         public readonly List<Value> Blocks = [];
 
-        ~Watch()
+        /// <summary>One of the blocks is running. What it defines for its own object is dropped, or the program might never end.</summary>
+        public volatile bool Runs;
+
+        /// <summary>Whoever takes them runs them, and nobody else.</summary>
+        public Value[] Take()
         {
             lock (Blocks)
-                foreach (var block in Blocks)
-                    due.Add((block, id));
+            {
+                Value[] blocks = [.. Blocks];
+                Blocks.Clear();
+                return blocks;
+            }
         }
     }
 
+    sealed class Watch
+    {
+        public readonly Task Task;
+        long number;
+
+        public Watch(long id)
+        {
+            Task = new(id);
+            Open();
+        }
+
+        /// <summary>So that the end runs its blocks, also if it has already been at this object.</summary>
+        public void Open()
+        {
+            lock (Task)
+                if (!Task.Runs && !open.ContainsKey(number)) // they count from 1
+                    open[number = Interlocked.Increment(ref last)] = Task;
+        }
+
+        ~Watch() => due.Add(number);
+    }
+
     static readonly ConditionalWeakTable<RBasic, Watch> watched = new();
-    static readonly BlockingCollection<(Value Block, long Id)> due = [];
+
+    /// <summary>What has not run yet, by the order of the objects. The keys of `watched` do not tell: a dead object is no longer there.</summary>
+    static readonly ConcurrentDictionary<long, Task> open = new();
+    static readonly BlockingCollection<long> due = [];
+    static readonly Lock running = new();
+    static long last;
     static int started;
 
     /// <returns>The one that is there, if it is equal.</returns>
@@ -28,7 +64,8 @@ static class Finalizers
         RT.Threads = true;
         if (Interlocked.Exchange(ref started, 1) == 0)
             new Thread(Run) { IsBackground = true, Name = "Ruby finalizers" }.Start();
-        var blocks = watched.GetValue(o, static o => new(RT.IdOf(o))).Blocks;
+        var watch = watched.GetValue(o, static o => new(RT.IdOf(o)));
+        var blocks = watch.Task.Blocks;
         Value[] before;
         lock (blocks)
             before = [.. blocks];
@@ -37,6 +74,7 @@ static class Finalizers
                 return known;
         lock (blocks)
             blocks.Add(block);
+        watch.Open();
         return block;
     }
 
@@ -46,8 +84,8 @@ static class Finalizers
         if (started == 0 || !watched.TryGetValue(from, out var watch))
             return;
         Value[] blocks;
-        lock (watch.Blocks)
-            blocks = [.. watch.Blocks];
+        lock (watch.Task.Blocks)
+            blocks = [.. watch.Task.Blocks];
         foreach (var block in blocks)
             Add(to, block);
     }
@@ -55,22 +93,54 @@ static class Finalizers
     public static void Remove(RBasic o)
     {
         if (watched.TryGetValue(o, out var watch))
-            lock (watch.Blocks)
-                watch.Blocks.Clear();
+            watch.Task.Take();
+    }
+
+    /// <summary>Runs those of the objects that are left when the program ends, the oldest first. Their blocks can define others.</summary>
+    internal static void RunAtEnd()
+    {
+        if (started == 0)
+            return;
+        Signals.EndByInterrupt();
+        // One that the other thread is in the middle of may delete a file. One that never returns must not hold up the end
+        bool alone = running.TryEnter(1000);
+        try
+        {
+            while (!open.IsEmpty)
+                foreach (long number in open.Keys.Order())
+                    RunOne(number);
+        }
+        finally
+        {
+            if (alone)
+                running.Exit();
+        }
     }
 
     static void Run()
     {
         RT.EnterFromHost();
-        foreach (var (block, id) in due.GetConsumingEnumerable())
+        foreach (long number in due.GetConsumingEnumerable())
+            lock (running)
+                RunOne(number);
+    }
+
+    static void RunOne(long number)
+    {
+        if (!open.TryRemove(number, out var task))
+            return;
+        task.Runs = true;
+        foreach (var block in task.Take())
             try
             {
-                RT.Un(RT.Send(block, "call", id));
+                RT.Un(RT.Send(block, "call", task.Id));
             }
             catch (Exception e)
             {
-                RT.ReportUncaught(e);
+                RT.ReportFinalizer(block, e);
             }
+        task.Take();
+        task.Runs = false;
     }
 }
 
@@ -78,6 +148,20 @@ public static partial class RT
 {
     /// <summary>Prints an error that nobody can rescue, because the code runs for .NET or C. The program goes on.</summary>
     internal static void ReportUncaught(Exception e) => WriteError(ErrorOf(e) != null ? e : new RubyError((RObject)ExcVal(e).O));
+
+    internal static void ReportFinalizer(Value block, Exception e)
+    {
+        if (Verbose.IsNil)
+            return;
+        string place = ProgramPlace(); // none at the end of the program
+        if (place == "" && Backtrace.MainFile is { } file)
+            place = file + ": ";
+        SendWarning($"{place}warning: Exception in finalizer {Inspect(block)}\n");
+        if (ErrorOf(e) is { } error && IsSignal(error)) // which ReportUncaught leaves out, since it ends a program
+            ReportError(Backtrace.Report(error));
+        else
+            ReportUncaught(e);
+    }
 
     static void DefineFinalizers(RClass space)
     {

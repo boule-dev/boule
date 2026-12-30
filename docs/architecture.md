@@ -1150,6 +1150,9 @@ last error or `exit`, also one inside a block. After a `SignalException` that no
 that a shell sees it. In a `Thread`, an `exit` that nobody rescues does the same from that thread. `RubyEngine` hooks
 `AppDomain.ProcessExit` instead and leaves the exit code alone.
 
+After all that come the finalizers of the objects that are left (`Finalizers.RunAtEnd`), on the thread that ends the program. This is how the file of a `Tempfile`
+goes away. `open` has their blocks, but not the objects, so it keeps none of them alive. While they run, Ctrl-C ends the process at once, as in CRuby. Before the end, the finalizers of dead objects run on a thread of their own.
+
 `END { }` is compiled like a block, but has no variables of its own: `Scope.Shares` makes lookups by depth skip it.
 
 ### Process.daemon

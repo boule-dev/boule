@@ -279,6 +279,18 @@ static class Signals
         }
     }
 
+    /// <summary>From here on Ctrl-C ends the process at once, whatever the program wanted, as CRuby has it while the last finalizers run. Not if it is ignored.</summary>
+    internal static void EndByInterrupt()
+    {
+        if (!Unix || Embedded)
+            return;
+        Out.TryFlush();
+        IoFile.FlushAll();
+        lock (reactions)
+            if (!IsIgnored(Interrupt))
+                Replace(Interrupt, ByDefault);
+    }
+
     /// <summary>Ends the process as the signal does by default, so that whoever started it can see that. Returns if that is not possible.</summary>
     internal static void DieOf(int signal)
     {
