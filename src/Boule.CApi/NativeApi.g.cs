@@ -53,6 +53,9 @@ static unsafe class NativeApi
         ["boule_search"] = (nint)(delegate* unmanaged<long, long, long, int, long>)&boule_search,
         ["boule_select"] = (nint)(delegate* unmanaged<int, long, long, long, double, int>)&boule_select,
         ["boule_sleep"] = (nint)(delegate* unmanaged<double, void>)&boule_sleep,
+        ["boule_socket_forget"] = (nint)(delegate* unmanaged<int, int>)&boule_socket_forget,
+        ["boule_socket_number"] = (nint)(delegate* unmanaged<long, int>)&boule_socket_number,
+        ["boule_socket_of"] = (nint)(delegate* unmanaged<int, long>)&boule_socket_of,
         ["boule_str_add"] = (nint)(delegate* unmanaged<long, long, long, long, void>)&boule_str_add,
         ["boule_str_convert"] = (nint)(delegate* unmanaged<long, int, int, long>)&boule_str_convert,
         ["boule_str_len"] = (nint)(delegate* unmanaged<long, long>)&boule_str_len,
@@ -697,6 +700,27 @@ static unsafe class NativeApi
     {
         try { Api.boule_sleep(a); }
         catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_socket_forget(int a)
+    {
+        try { return Api.boule_socket_forget(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_socket_number(long a)
+    {
+        try { return Api.boule_socket_number(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long boule_socket_of(int a)
+    {
+        try { return Api.boule_socket_of(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
     [UnmanagedCallersOnly]

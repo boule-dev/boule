@@ -1,6 +1,8 @@
 /* Compiled into every extension: what C# cannot provide, because it has a variable number of arguments, calls a function of C or is a variable. */
+#ifndef _WIN32 /* where the linker takes the first of several functions, and exports only what it is told */
 #include "weak.h"
-#ifdef BOULE_NATIVE
+#endif
+#if defined(BOULE_NATIVE) && !defined(_WIN32)
 /* Hidden: macOS otherwise uses one copy of a weak function for all extensions, that of the first. The headers of Ruby include errno.h in between, which is not theirs */
 #include <ruby/config.h> /* first: it defines _GNU_SOURCE */
 #include <errno.h>
@@ -124,8 +126,14 @@ VALUE boule_constant(const char *path);
 void boule_follow(const char *name, VALUE *variable);
 static void flush(ruby_vm_t *vm) { fflush(0); }
 
+#ifdef _WIN32
+static void start_windows(void);
+#else
+static void start_windows(void) {}
+#endif
 void boule_start(void)
 {
+  start_windows();
 #define LOOK_UP(name, constant) name = boule_constant(constant);
   CLASSES(LOOK_UP)
   boule_follow("$stdin", &rb_stdin);
@@ -321,7 +329,7 @@ VALUE rb_str_vcatf(VALUE s, const char *format, va_list l)
       continue;
     }
     char spec[64], small[128];
-    int n = 0, longs = 0;
+    int n = 0, longs = 0; /* 1 for a long, 2 for what has 64 bits everywhere */
     spec[n++] = *p++;
     while (*p && strchr("-+ #0123456789.*'", *p) && n < 40) {
       if (*p == '*')
@@ -330,14 +338,23 @@ VALUE rb_str_vcatf(VALUE s, const char *format, va_list l)
         spec[n++] = *p;
       p++;
     }
-    for (; *p && strchr("hlqjzt", *p); p++) {
-      if (*p != 'h')
-        longs++;
-      else if (p[-1] == 'h')
-        continue; /* hh is the same as h in Ruby */
-      if (n < 60)
-        spec[n++] = *p;
+#ifdef _WIN32
+    if (!strncmp(p, "I64", 3)) {
+      longs = 2;
+      p += 3;
     }
+#endif
+    int half = 0;
+    for (; *p && strchr("hlqjzt", *p); p++) {
+      if (*p == 'h')
+        half = 1; /* hh is the same as h in Ruby */
+      else
+        longs += *p == 'l' ? 1 : 2;
+    }
+    if (longs)
+      n += sprintf(spec + n, "ll");
+    else if (half)
+      spec[n++] = 'h';
     char c = *p;
     if (!c)
       break;
@@ -362,14 +379,16 @@ VALUE rb_str_vcatf(VALUE s, const char *format, va_list l)
     for (;;) {
       switch (c) {
         case 'd': case 'i': case 'u': case 'x': case 'X': case 'o': case 'c':
-          size = longs ? snprintf(to, room, spec, va_arg(l, long)) : snprintf(to, room, spec, va_arg(l, int));
+          if (!longs) size = snprintf(to, room, spec, va_arg(l, int));
+          else if (longs > 1) size = snprintf(to, room, spec, va_arg(l, long long));
+          else size = snprintf(to, room, spec, c == 'd' || c == 'i' ? (long long)va_arg(l, long) : (long long)va_arg(l, unsigned long));
           break;
         case 'e': case 'E': case 'f': case 'F': case 'g': case 'G': case 'a': case 'A':
           size = boule_float(to, room, spec, va_arg(l, double));
           break;
         case 'p': { /* always 16 digits in Ruby */
           char address[19], *dot = strchr(spec, '.');
-          snprintf(address, sizeof address, "0x%016lx", va_arg(l, long));
+          snprintf(address, sizeof address, "0x%016llx", va_arg(l, unsigned long long));
           strcpy(dot ? dot : spec + n - 1, "s");
           size = snprintf(to, room, spec, address);
           break;
@@ -524,7 +543,11 @@ const char *boule_enc_name(int index);
 int boule_enc_lengths(int index);
 static OnigEncodingType encodings[256];
 /* Oniguruma can be part of an extension: commonmarker has it. Its functions then win */
+#ifdef _WIN32
+#define UNLESS_THERE
+#else
 #define UNLESS_THERE HIDDEN __attribute__((weak))
+#endif
 UNLESS_THERE OnigCaseFoldType OnigDefaultCaseFoldFlag = ONIGENC_CASE_FOLD_MIN;
 
 /* The functions of an encoding that macros call */
@@ -771,8 +794,12 @@ void rb_syserr_fail(int number, const char *message) { rb_exc_raise(rb_syserr_ne
 #undef errno /* ruby.h makes it a call of this */
 #ifdef __APPLE__
 #define __errno_location __error
+#elif defined(_WIN32)
+#define __errno_location _errno
 #endif
+#ifndef _WIN32
 extern int *__errno_location(void);
+#endif
 int *rb_errno_ptr(void) { return __errno_location(); }
 int rb_errno(void) { return *rb_errno_ptr(); }
 void rb_errno_set(int number) { *rb_errno_ptr() = number; }
@@ -793,7 +820,13 @@ void rb_notimplement(void)
   rb_raise(rb_eNotImpError, "%"PRIsVALUE"() function is unimplemented on this machine", rb_id2str(rb_frame_this_func()));
 }
 /* As a method: respond_to? says no then */
+#ifdef _WIN32 /* the headers have a pointer to it there */
+#undef rb_f_notimplement
+#endif
 VALUE rb_f_notimplement(int argc, const VALUE *argv, VALUE self, VALUE marker) { rb_notimplement(); }
+#ifdef _WIN32
+VALUE (*const rb_f_notimplement_)(int, const VALUE *, VALUE, VALUE marker) = rb_f_notimplement;
+#endif
 
 /* Only for reading */
 VALUE *rb_ruby_verbose_ptr(void)
@@ -1055,7 +1088,7 @@ void *rb_thread_call_with_gvl(void *(*f)(void *), void *data)
   return result;
 }
 
-long boule_wait_for_file(int file, int events, double seconds);
+long long boule_wait_for_file(int file, int events, double seconds);
 int rb_wait_for_single_fd(int file, int events, struct timeval *t)
 {
   int result = boule_wait_for_file(file, events, t ? t->tv_sec + t->tv_usec / 1e6 : -1);
@@ -1065,6 +1098,31 @@ int rb_wait_for_single_fd(int file, int events, struct timeval *t)
 int rb_thread_wait_fd(int file) { return rb_wait_for_single_fd(file, RUBY_IO_READABLE, NULL); }
 int rb_thread_fd_writable(int file) { return rb_wait_for_single_fd(file, RUBY_IO_WRITABLE, NULL); }
 
+#ifdef _WIN32
+/* Sets of sockets, as Windows has them */
+void rb_fd_init(rb_fdset_t *set) { set->capa = 0; set->fdset = xcalloc(1, sizeof(fd_set)); }
+void rb_fd_term(rb_fdset_t *set) { xfree(set->fdset); set->fdset = NULL; set->capa = 0; }
+static void set_resize(rb_fdset_t *set, int count)
+{
+  if (count <= FD_SETSIZE || count <= set->capa) return;
+  set->capa = (count + FD_SETSIZE - 1) / FD_SETSIZE * FD_SETSIZE;
+  set->fdset = xrealloc(set->fdset, offsetof(fd_set, fd_array) + set->capa * sizeof(SOCKET));
+}
+void rb_fd_set(int file, rb_fdset_t *set)
+{
+  SOCKET s = rb_w32_get_osfhandle(file);
+  for (unsigned i = 0; i < set->fdset->fd_count; i++)
+    if (set->fdset->fd_array[i] == s) return;
+  set_resize(set, set->fdset->fd_count + 1);
+  set->fdset->fd_array[set->fdset->fd_count++] = s;
+}
+void rb_w32_fd_copy(rb_fdset_t *to, const fd_set *from, int files)
+{
+  set_resize(to, from->fd_count);
+  memcpy(to->fdset, from, offsetof(fd_set, fd_array) + from->fd_count * sizeof(SOCKET));
+}
+void rb_w32_fd_dup(rb_fdset_t *to, const rb_fdset_t *from) { rb_w32_fd_copy(to, from->fdset, 0); }
+#else
 /* Sets of files, which grow. They are arrays of bits. The macros of the C library refuse files after FD_SETSIZE, if it is told to check */
 #define SET_BITS (8 * (int)sizeof(uint64_t))
 static size_t set_size(int files)
@@ -1108,6 +1166,7 @@ int rb_fd_select(int files, rb_fdset_t *r, rb_fdset_t *w, rb_fdset_t *e, struct 
   if (e) set_resize(e, files);
   return select(files, r ? r->fdset : NULL, w ? w->fdset : NULL, e ? e->fdset : NULL, timeout);
 }
+#endif
 
 void boule_sleep(double seconds);
 int boule_select(int files, void *r, void *w, void *e, double seconds);
@@ -1122,9 +1181,11 @@ int rb_thread_fd_select(int files, rb_fdset_t *r, rb_fdset_t *w, rb_fdset_t *e, 
     boule_sleep(seconds_of(timeout));
     return 0;
   }
+#ifndef _WIN32
   if (r) set_resize(r, files);
   if (w) set_resize(w, files);
   if (e) set_resize(e, files);
+#endif
   int result = files < 0 ? -1 : boule_select(files, r ? r->fdset : NULL, w ? w->fdset : NULL, e ? e->fdset : NULL, seconds_of(timeout));
   if (result < 0) rb_errno_set(files < 0 ? EINVAL : EBADF);
   return result;
@@ -1196,6 +1257,9 @@ FILE *rb_io_stdio_file(struct rb_io *file)
   if (file->stdio_file) return file->stdio_file;
   if (file->fd >= 0 && file->fd <= 2) return file->stdio_file = file->fd == 0 ? stdin : file->fd == 1 ? stdout : stderr;
   int reads = file->mode & FMODE_READABLE, writes = file->mode & FMODE_WRITABLE, number = fcntl(file->fd, F_DUPFD_CLOEXEC, 3);
+#ifdef _WIN32 /* Ruby changes the ends of lines itself, and C has to do that for its own */
+  if (number >= 0) _setmode(number, file->mode & FMODE_BINMODE ? _O_BINARY : _O_TEXT);
+#endif
   FILE *f = number < 0 ? NULL : fdopen(number, !writes ? "r" : reads ? "r+" : file->mode & FMODE_APPEND ? "a" : "w");
   if (!f) {
     int error = rb_errno();
@@ -1261,7 +1325,7 @@ static rb_ractor_local_key_t local_key(const struct rb_ractor_local_storage_type
 {
   struct rb_ractor_local_key_struct *key = ZALLOC(struct rb_ractor_local_key_struct);
   char name[40];
-  snprintf(name, sizeof name, " extension %lx", (unsigned long)key);
+  snprintf(name, sizeof name, " extension %llx", (unsigned long long)(uintptr_t)key);
   key->name = ID2SYM(rb_intern(name));
   key->type.wrap_struct_name = "ractor_local";
   if (type) { key->type.function.dmark = type->mark; key->type.function.dfree = type->free; }
@@ -1380,9 +1444,9 @@ ID rb_check_id_cstr(const char *p, long n, rb_encoding *e)
 }
 VALUE rb_check_symbol_cstr(const char *p, long n, rb_encoding *e) { return boule_known_symbol(rb_enc_str_new(p, n, e)); }
 
-static long seconds(VALUE v, int interval)
+static long long seconds(VALUE v, int interval)
 {
-  long n = NUM2LONG(v);
+  long long n = NUM2TIMET(v);
   if (interval && n < 0) rb_raise(rb_eArgError, "time interval must not be negative");
   return n;
 }
@@ -1393,7 +1457,7 @@ static struct timespec timespec_of(VALUE time, int interval)
     double x = RFLOAT_VALUE(time);
     if (interval && x < 0) rb_raise(rb_eArgError, "time interval must not be negative");
     if (!(x > -9.2e18 && x < 9.2e18)) rb_raise(rb_eRangeError, "%f out of Time range", x);
-    struct timespec t = {(long)x, 0};
+    struct timespec t = {(time_t)x, 0};
     double rest = x - t.tv_sec;
     t.tv_nsec = rest * 1e9 + (rest < 0 ? -0.5 : 0.5);
     if (t.tv_nsec < 0) t.tv_nsec += 1000000000, t.tv_sec--;
@@ -1402,12 +1466,12 @@ static struct timespec timespec_of(VALUE time, int interval)
   }
   VALUE one = INT2FIX(1), parts = rb_check_funcall(time, rb_intern("divmod"), 1, &one);
   if (parts == Qundef || NIL_P(parts = rb_check_array_type(parts))) rb_raise(rb_eTypeError, "can't convert %"PRIsVALUE" into %s", rb_obj_class(time), interval ? "time interval" : "time");
-  long whole = seconds(rb_ary_entry(parts, 0), interval);
+  long long whole = seconds(rb_ary_entry(parts, 0), interval);
   return (struct timespec){whole, NUM2LONG(CALL(rb_ary_entry(parts, 1), "*", 1, INT2FIX(1000000000)))};
 }
 struct timespec rb_time_timespec(VALUE time)
 {
-  if (RTEST(rb_obj_is_kind_of(time, rb_cTime))) return (struct timespec){NUM2LONG(CALL(time, "to_i", 0)), NUM2LONG(CALL(time, "nsec", 0))};
+  if (RTEST(rb_obj_is_kind_of(time, rb_cTime))) return (struct timespec){NUM2TIMET(CALL(time, "to_i", 0)), NUM2LONG(CALL(time, "nsec", 0))};
   return timespec_of(time, 0);
 }
 struct timespec rb_time_timespec_interval(VALUE time) { return timespec_of(time, 1); }
@@ -1422,7 +1486,7 @@ struct timeval rb_time_interval(VALUE time)
   return (struct timeval){t.tv_sec, t.tv_nsec / 1000};
 }
 
-VALUE boule_time(long seconds, long nanoseconds);
+VALUE boule_time(long long seconds, long long nanoseconds);
 /* offset: INT_MAX for local time, INT_MAX - 1 for UTC */
 VALUE rb_time_timespec_new(const struct timespec *t, int offset)
 {
@@ -1841,6 +1905,15 @@ static VALUE object_space(void) { return rb_path2class("ObjectSpace"); }
 VALUE rb_define_finalizer(VALUE v, VALUE block) { return CALL(object_space(), "define_finalizer", 2, v, block); }
 VALUE rb_undefine_finalizer(VALUE v) { return CALL(object_space(), "undefine_finalizer", 1, v); }
 
+#ifdef _WIN32
+/* Boule itself gives no files to programs that it starts, except for those that it is told */
+void rb_fd_fix_cloexec(int file) {}
+int rb_cloexec_open(const char *path, int flags, mode_t mode) { return rb_w32_uopen(path, flags | O_NOINHERIT, mode); }
+int rb_cloexec_dup(int file) { return dup(file); }
+int rb_cloexec_dup2(int file, int to) { return file == to ? to : dup2(file, to) < 0 ? -1 : to; }
+int rb_cloexec_fcntl_dupfd(int file, int from) { return fcntl(file, F_DUPFD_CLOEXEC, from); }
+int rb_cloexec_pipe(int files[2]) { return rb_w32_pipe(files); }
+#else
 /* Files that programs started later do not get, except for those with the numbers 0 to 2 */
 static int fix_cloexec(int file)
 {
@@ -1869,6 +1942,7 @@ int rb_cloexec_pipe(int files[2])
   return 0;
 #endif
 }
+#endif
 int rb_pipe(int *files) { return rb_cloexec_pipe(files); }
 int rb_reserved_fd_p(int file) { return 0; } /* .NET does not say which ones it uses */
 
@@ -1886,4 +1960,7 @@ const signed char ruby_digit36_to_number_table[] = {
 };
 
 #include "methods.c"
+#ifdef _WIN32
+#include "windows.c"
+#endif
 #include "trace.c"

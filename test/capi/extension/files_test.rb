@@ -125,8 +125,8 @@ Dir.mktmpdir do |d|
     t { T.closed_meanwhile(File.open("a")) }
     t { f = File.open("/dev/full", "w"); T.print(f, "x", false); f.close } if File.exist?("/dev/full")
 
-    t { T.cloexec("a") }
+    t { T.cloexec("a") } unless RUBY_PLATFORM.include?("mingw") # CRuby ends there
     t { T.threads }
     t { Thread.new { T.threads }.value }
   end
-end
+end rescue RUBY_PLATFORM.include?("mingw") || raise # files are still open, which Windows does not delete

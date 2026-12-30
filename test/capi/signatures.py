@@ -43,14 +43,17 @@ def declared():
 names = dict.fromkeys(["VALUE", "ID", "size_t", "st_index_t", "rb_event_flag_t"], "long") | {"unsigned long long": "long"}
 
 
+ON_WINDOWS = {"boule_socket_of", "boule_socket_number", "boule_socket_forget"}  # only c/windows.c calls these
+
+
 def main():
     have = {}
     for source in sorted((ROOT / "src/Boule.CApi").glob("Api*.cs")):
-        for result, name, arguments in re.findall(r"public static (\w+) (\w+)\(([^)]*)\)", source.read_text()):
+        for result, name, arguments in re.findall(r"public static (\w+) (\w+)\(([^)]*)\)", source.read_text().replace("c_long", "long")):  # that is what C calls long, also on Windows
             have[name] = (result, [a.split()[0] for a in arguments.split(",") if a.strip()])
     known, wrong, checked = declared(), 0, 0
     for name, types in have.items():
-        if name.startswith("__rilica"):
+        if name.startswith("__rilica") or name in ON_WINDOWS:
             continue
         if name not in known:
             print(f"FAIL {name} is in no header")

@@ -23,8 +23,33 @@ static unsafe partial class NativeEnvironment
     [DllImport("libc", EntryPoint = "_NSGetEnviron")]
     static extern byte*** AllInMacOS();
 
+    // On Windows the C library has them in UTF-16
+
+    const string WindowsC = "ucrtbase";
+
+    [LibraryImport(WindowsC, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int _wputenv_s(string name, string value);
+
+    [LibraryImport(WindowsC, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial char* _wgetenv(string name);
+
+    [LibraryImport(WindowsC)]
+    private static partial char*** __p__wenviron();
+
+    static string Get(string name) => OperatingSystem.IsWindows() ? _wgetenv(name) is var p && p != null ? new(p) : null : RawText.Of(GetInC(name));
+
+    static void Put(string name, string value)
+    {
+        if (OperatingSystem.IsWindows())
+            _wputenv_s(name, value ?? ""); // which removes it
+        else if (value == null)
+            RemoveInC(name);
+        else
+            SetInC(name, value, 1);
+    }
+
     /// <summary>What C had when Boule last looked or changed it. Anything else is a change made by C, and otherwise .NET's copy is right.</summary>
-    static readonly Dictionary<string, string> seen = [];
+    static readonly Dictionary<string, string> seen = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
     /// <summary>Takes over what C has changed with setenv and the like.</summary>
     internal static void Look(string name)
@@ -39,7 +64,7 @@ static unsafe partial class NativeEnvironment
 
     static void LookAt(string name)
     {
-        var now = RawText.Of(GetInC(name));
+        var now = Get(name);
         if (now == seen.GetValueOrDefault(name))
             return;
         Note(name, now);
@@ -58,17 +83,9 @@ static unsafe partial class NativeEnvironment
     {
         lock (seen)
         {
-            Change(name, value);
+            Put(name, value);
             Note(name, value);
         }
-    }
-
-    static void Change(string name, string value)
-    {
-        if (value == null)
-            RemoveInC(name);
-        else
-            SetInC(name, value, 1);
     }
 
     /// <summary>Tells C what has changed before the first extension was loaded.</summary>
@@ -77,17 +94,25 @@ static unsafe partial class NativeEnvironment
         var now = EnvironmentVariables.All().ToDictionary(v => v.Name, v => v.Value);
         foreach (var name in Names())
             if (!now.ContainsKey(name))
-                RemoveInC(name);
+                Put(name, null);
         foreach (var (name, value) in now)
-            if (RawText.Of(GetInC(name)) != value)
-                SetInC(name, value, 1);
+            if (Get(name) != value)
+                Put(name, value);
         foreach (var name in Names())
-            Note(name, RawText.Of(GetInC(name)));
+            Note(name, Get(name));
     }
 
     static List<string> Names()
     {
         var names = new List<string>();
+        if (OperatingSystem.IsWindows())
+        {
+            _wgetenv("PATH"); // Without this the C library may not have made its list yet
+            for (var p = *__p__wenviron(); p != null && *p != null; p++)
+                if (new string(*p) is var text && text.IndexOf('=') is > 0 and var end)
+                    names.Add(text[..end]);
+            return names;
+        }
         var at = OperatingSystem.IsMacOS() ? AllInMacOS()
             : NativeLibrary.TryGetExport(NativeLibrary.GetMainProgramHandle(), "environ", out nint found) ? (byte***)found
             : null;

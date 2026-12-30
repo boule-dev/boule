@@ -485,7 +485,7 @@ public static unsafe partial class Api
     static readonly ulong hashSeed = (ulong)Random.Shared.NextInt64();
 
     /// <summary>A number for some bytes, another one in each process.</summary>
-    public static long rb_memhash(long p, long n)
+    public static long rb_memhash(long p, c_long n)
     {
         ulong Mix(ulong h) => (h ^ h >> 32) * 0x9E3779B97F4A7C15;
         var b = Bytes(p, n);
@@ -747,7 +747,7 @@ public static unsafe partial class Api
     // ---- $~ and $_, and regexps
 
     /// <summary>For rb_reg_search: the place in bytes. Sets $~.</summary>
-    public static long boule_search(long r, long s, long from, int reverse) => Invoke(s, reverse != 0 ? "byterindex" : "byteindex", r, ToC(from));
+    public static long boule_search(long r, long s, c_long from, int reverse) => Invoke(s, reverse != 0 ? "byterindex" : "byteindex", r, ToC(from));
 
     public static long rb_backref_get() => ToC(CallFrame.Current.Cell.Match is { } m ? m : Nil);
 

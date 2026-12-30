@@ -92,12 +92,13 @@ t { T.groups(nil) }
 # modes
 modes = [nil, "r", "w", "a", "r+", "w+", "a+", "rb", "rt", "wb", "wx", "rx", "x", "", "rbt", "r+b", "rb+", "r:utf-8", "rb:utf-8", "r:utf-8:euc-jp", "r:utf-8:-", "r:utf-8:utf-8", "r:bom|utf-8",
   "w:binary:utf-8", "r:utf-16le", "rb:utf-16le", 0, 1, 2, File::WRONLY | File::CREAT | File::TRUNC, File::RDWR | File::CREAT | File::APPEND]
+modes = [] if RUBY_PLATFORM.include?("mingw") # CRuby has other defaults for the ends of lines there
 options = [nil, {}, { mode: "w" }, { binmode: true }, { textmode: true }, { binmode: true, textmode: true }, { external_encoding: "euc-jp" }, { internal_encoding: "euc-jp" }, { encoding: "euc-jp:utf-8" },
   { encoding: Encoding::EUC_JP }, { external_encoding: "utf-8", internal_encoding: "utf-8" }, { universal_newline: true }, { crlf_newline: true }, { newline: :lf }, { newline: :universal }, { newline: :no },
   { newline: "lf" }, { invalid: :replace, undef: :replace }, { invalid: :no }, { undef: 1 }, { replace: "?" }, { xml: :text }, { xml: :attr }, { xml: :no }, { xml: 1 }, { flags: File::TRUNC }, { perm: 0644 }]
 modes.product(options).each { |m, o| t([m, o]) { T.mode(m, o) } unless m.to_s.include?("bom") && o&.key?(:encoding) }
 Encoding.default_internal, internal = "EUC-JP", Encoding.default_internal
-[nil, "r", "rb", "r:utf-8", "r:utf-8:-", "r:binary", "r:euc-jp"].each { |m| [nil, {}, { encoding: "iso-8859-1" }].each { |o| t([m, o]) { T.mode(m, o) } } }
+[nil, "r", "rb", "r:utf-8", "r:utf-8:-", "r:binary", "r:euc-jp"].each { |m| next if modes.empty?; [nil, {}, { encoding: "iso-8859-1" }].each { |o| t([m, o]) { T.mode(m, o) } } }
 Encoding.default_internal = internal
 
 # IO, for any object with write
@@ -190,7 +191,8 @@ class Hashed
   def initialize(h) = @h = h
   def hash = @h
 end
-[1, 2**61, 2**62 - 1, -1, 2.0, "x"].each { |v| t { T.hashes(Hashed.new(v)) } }
+# CRuby cuts them there, as it has only small Integers of 31 bits
+[1, *([2**61, 2**62 - 1] unless RUBY_PLATFORM.include?("mingw")), -1, 2.0, "x"].each { |v| t { T.hashes(Hashed.new(v)) } }
 t { [T.hashes("a") == "a".hash, T.hashes("a") == T.hashes("a"), T.hashes("a") == T.hashes("b")] }
 t { [["a", "a"], ["abcdefgh12", "abcdefgh12"], ["abcdefgh12", "abcdefgh13"], ["", ""], ["a", "a\0"], ["abcdefgh", "hgfedcba"]].map { |a, b| T.same_hash(a, b) } }
 

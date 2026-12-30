@@ -39,7 +39,7 @@ public static unsafe partial class Api
     public static long rb_syserr_new_str(int number, long message)
     {
         var text = ToRuby(message);
-        bool native = Handles.Depth > 0 ? Handles.Code is NativeExtension : NativeExtension.IsRunning; // a free function runs after the method
+        bool native = NativeExtension.IsCode;
         using (new Outside())
             text = native ? Send(CObject.K["SystemCallError"], "new", text, number) : LinuxError(number, text);
         return ToC(text);

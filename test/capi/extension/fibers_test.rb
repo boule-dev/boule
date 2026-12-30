@@ -68,6 +68,7 @@ p order
 t("queue") { q = Queue.new; order = two { F.call(->(x) { q.pop + x }, 1) }; Fiber.schedule { q << 4 }; nil }
 p order
 t("pipe") do
+  next if RUBY_PLATFORM.include?("mingw") # there, CRuby waits for ever
   order = []
   r, w = IO.pipe
   Fiber.schedule { F.times(3) { order << r.gets } }
