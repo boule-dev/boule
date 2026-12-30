@@ -131,3 +131,274 @@ CODE
 f = Fiber.new { outer(2) }
 f.resume
 puts f.resume
+
+### large_methods_ordinary
+# bodies of more IL than the JIT optimises are divided outside of a Fiber, too
+def many(n) = (0...n).map { |i| yield i }.join("\n")
+eval <<~CODE
+  def branches(x)
+    case x
+    #{many(400) { |i| "when #{i} then a = [x, #{i}, yield(#{i})]; a << x.succ; return a if x == 7; a" }}
+    when 400, "a", :b then [:literals, x]
+    #{many(400) { |i| "when #{i + 300}, 's#{i}' then [:second, x, #{i}]" }}
+    when Integer, *["c", :d] then [:other, x]
+    #{many(400) { |i| "when :y#{i}, #{i + 900} then [:third, x, #{i}]" }}
+    else yield(:none)
+    end
+  end
+  def jumps(kind)
+    log = []
+    i = again = 0
+    result = while true
+      i += 1
+      #{fill = many(200) { |i| "log << [i, #{i}, log.size].sum if i > 1000" }}
+      next if i == 1
+      begin
+        #{fill}
+        log << [kind, i]
+        case kind
+        when :return then return [:returned, log]
+        when :break then break [:broken, i]
+        when :next then (kind = :break; next)
+        when :redo then (kind = :break; redo) if (again += 1) == 1
+        when :raise then raise "error \#{again += 1}"
+        when :integer then Integer("x\#{again += 1}")
+        when :throw then throw :out, [:thrown, log.size]
+        when :block then [1, 2].each { |x| #{fill}; return [:from_block, x] if x == 2 }
+        when :proc then kind = [3, 4].each { |x| break x if x == 4 }
+        end
+        #{fill}
+      rescue RuntimeError, ArgumentError => e
+        #{fill}
+        log << [e.message, $!.message]
+        retry if again < 3
+        kind = :break
+      else
+        log << :else
+      ensure
+        #{fill}
+        log << [:ensure, $!]
+      end
+      break [:end, kind] if i > 5
+    end
+    [result, i, again, $!, log]
+  end
+CODE
+[3, 7, 399, 400, 500, "s399", 700, :y399, 1299, 5000, "a", :b, "c", :d, "s400", nil].each { |x| p branches(x) { |y| [x, y] } }
+%i[return break next redo raise integer throw block proc].each { |kind| p catch(:out) { jumps(kind) } }
+class Integer
+  def ===(other) = other == 5000
+end
+p branches(3) { 1 }, branches(5000) { 2 }
+
+### large_methods_lists
+# long arguments, Arrays, Hashes and Strings with calls in them, also in a Fiber
+def many(n, by = ", ") = (0...n).map { |i| yield i }.join(by)
+class Key
+  attr_reader :n
+  def initialize(n) = @n = n
+  def hash = @n
+  def eql?(other) = other.n == n
+end
+def all(*args, last: nil, **more, &block) = [args.size, args.sum { it.is_a?(Integer) ? it : 0 }, args.last, last, more.size, block&.call]
+def wait(x) = Fiber[:waits] ? Fiber.yield(x) : x
+ruby2_keywords def flagged(*args) = args
+eval <<~CODE
+  def arguments(x, *rest, **keys)
+    [all(#{many(1500) { |i| i % 500 == 7 ? "wait(#{i})" : "x.succ" }}),
+     all(*rest, #{many(1500) { |i| "x.succ" }}, *rest, last: wait(1), **keys) { x },
+     all(#{many(1500) { |i| "x.succ" }}, k: 1, "s" => 2, &nil),
+     all(#{many(1500) { |i| "x.succ" }}, *flagged(1, last: 2)),
+     all(#{many(1500) { |i| "x.succ" }}, flagged(1, last: 2)[-1]),
+     all(#{many(1500) { |i| "x.succ" }}, {last: 3})]
+  end
+  def array(x) = [#{many(1500) { |i| i == 700 ? "*[wait(5), 6]" : i.even? ? "x.succ" : "#{i}" }}, k: x]
+  def hash(x, more) = {#{many(1500) { |i| i == 700 ? "**more, x => wait(7)" : i.even? ? "k#{i}: x.succ" : "'s#{i}' => [x, #{i}]" }}, **more}
+  def keys = {#{many(1200) { |i| "Key.new(#{i % 1000}) => #{i}" }}}
+  def string(x) = "#{many(3000, "") { |i| i == 1700 ? "ü\#{wait(8)}" : "a\#{x.succ}" }}"
+  def symbol(x) = :"#{many(3000, "") { |i| "b\#{x.succ}" }}"
+  def regexp(x) = /#{many(3000, "") { |i| "[#{(97 + i % 26).chr}]\#{x.succ}" }}/i
+  def table = {#{many(5000) { |i| "'k#{i}' => [#{i}, :v, 's', {a: 1.5, b: nil}]" }}}
+CODE
+def lists
+  h = hash(1, {z: 1, k0: 0})
+  t = table
+  [arguments(1, 2, 3, q: 4), array(1).then { [it.size, it[700, 3], it.last] }, h.size, h.first(3), h.to_a.last(2), h[1], h.keys.index("s1"), h["s1"],
+   keys.then { [it.size, it.keys.first.n, it.values.first] }, string(1).then { [it.size, it.encoding, it[/ü./], it.frozen?] }, symbol(1).size,
+   regexp(1).then { [it.source.size, it.options] }, t.size, t["k4999"], t["k0"], t["k1"][2].frozen?, t["k3"].equal?(table["k3"])]
+end
+p lists
+f = Fiber.new { Fiber[:waits] = true; lists }
+waited = []
+x = f.resume
+while f.alive?
+  waited << x
+  x = f.resume(x)
+end
+p x, waited.tally
+
+### large_methods_arguments
+# long arguments that are written out, so that saved DLLs have such a call (what `eval` compiles is not in one)
+def counted(*args, **more) = [args.size, args.sum, more]
+def long(x, *rest)
+  counted(*rest,
+    -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x,
+    -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x,
+    -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x,
+    -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x,
+    -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x,
+    -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x,
+    -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x,
+    -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x,
+    -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x,
+    -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x, -x,
+    *rest, last: x)
+end
+def plain(x)
+  [
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs, x.abs,
+    x]
+end
+p long(3, 1, 2), plain(-2).then { [it.size, it.sum] }
+
+### large_methods_variables
+# more variables than a method of .NET can have, and more constants than a class of .NET
+eval "def variables(x)\n#{(0...70_000).map { |i| "v#{i} = x" }.join("\n")}\n[v0, v69999]\nend"
+p variables(5)
+eval "def constants(x) = [#{(0...70_000).map { |i| "'#{i}'" }.join(",")}, x, :last]"
+p constants(1).then { [it.size, it[0], it[50_000], it[69_999], it.last(2)] }
+
+### large_methods_errors
+# an error from a piece, or from a body that a Fiber cannot divide, has one line for the method and comes to every rescue
+eval <<~CODE, binding, "large.rb", 1
+  def outer(n)
+    #{(0...700).map { |i| "x = [n, #{i}].sum" }.join("\n  ")}
+    case n
+    when 0 then raise "here"
+    when 1 then Integer("z")
+    when 2 then begin; outer(0); ensure; x = [n].sum; end
+    when 3 then begin; outer(1); rescue TypeError; end
+    when 4 then nil.nope
+    when 5 then return caller_locations(0, 2).map { |l| [l.lineno, l.base_label] }
+    else
+      outer(n -
+        6)
+    end
+  end
+CODE
+def seen(n) = begin; outer(n); rescue => e; [e.class, e.message, e.backtrace.grep(/large/).map { |l| l[/\d+/].to_i }]; end
+(0..10).each { |n| a = seen(n); b = Fiber.new { seen(n) }.resume; p a, a == b }
+eval "def undivided(x)\nraise ArgumentError, 'in it' if x == 1\ncase x\nwhen #{(0...1500).map { |i| "[x, #{i}].size" }.join(", ")} then x + 1\nend\nend"
+Fiber.new { begin; undivided(1); rescue ArgumentError => e; p e; end; p undivided(2) }.resume
+
+### large_methods_loops
+# loops with typed variables in a large method, small ones and ones that are most of it; the values do not always keep their types
+def much(n) = (0...n).map { |i| yield i }.join("\n")
+rest = much(300) { |i| "s = [a, b, #{i}].size.to_s; t += s.size" }
+eval <<~CODE
+  def small(a, b, n, stop = nil)
+    i = t = 0
+    while i < n
+      i += 1
+      next if i == 3
+      a = a * 3 + i
+      b = b * 0.5 + a
+      break a if i == stop
+      return [:returned, a, b, i, t] if b == 12.5
+    end
+    #{rest}
+    case t
+    when 0 then 1
+    #{much(100) { |i| "when #{i + 1} then t += #{i}; b = b * 2.0 + t - #{i}" }}
+    when 300
+      until i == 0
+        i -= 1
+        a += i * 2
+        b -= i / 2.0
+      end
+    end
+    3.times { |j| t += j }
+    [a, b, i, t]
+  end
+  def large(a, b, n)
+    c = i = 0
+    d = nil
+    while i < n
+      #{much(150) { |i| "a = (a * #{i + 3} + i) & 0xffff; b = b * 0.5 + a; c += a ^ #{i}" }}
+      d = i * 1.5
+      a = 1 << 70 if i == 5
+      b = 7 if i == 8
+      i += 1
+      redo if (c += 1) == 1000
+    end
+    [a, b, c, d, i]
+  end
+  def branches(a, b, n)
+    i = 0
+    while i < n
+      case i % 100
+      #{much(200) { |i| "when #{i} then a += i * #{i}; b = b * 0.5 + a; a = a & 0xffff" }}
+      end
+      i += 1
+    end
+    [a, b, i]
+  end
+  def failing(a, n)
+    b = 1.5
+    i = 0
+    #{much(400) { |i| "s = [a, b, #{i}].size.to_s" }}
+    begin
+      while i < n
+        i += 1
+        b += a * i
+        a = nil if i == 4
+      end
+    rescue TypeError, NoMethodError
+      [$!.class, a, b, i]
+    ensure
+      a = 1
+    end
+  end
+CODE
+p small(1, 2.0, 10), small(1, 2, 50), small(1, 2.0, 10, 4), small(1.5, 2.0, 10), small(1, 17.0, 10), small(0, 0.0, 0), small(2**62, 1.0, 9)
+p large(1, 2.0, 5), large(1, 2.0, 20), large(1.0.to_i, 2, 3), (large(1.5, 2.0, 3) rescue $!.class)
+p branches(1, 2.0, 1000), branches(2**70, 2, 300), failing(2, 9), failing(2.5, 3)
+p Fiber.new { [small(1, 2.0, 10), large(1, 2.0, 20), branches(1, 2.0, 1000), failing(2, 9)] }.resume
+
+### large_methods_nested
+# too deep for the stack while it is compiled
+def deep(code)
+  eval(code).to_s.size
+rescue SystemStackError => e
+  [e.class, e.message]
+end
+p deep("1" + ".itself" * 3000), deep("[1]" + ".itself" * 200_000), deep("1" + " + 1.succ" * 200_000)

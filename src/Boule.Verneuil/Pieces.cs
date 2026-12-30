@@ -7,17 +7,23 @@ using static System.Reflection.Emit.OpCodes;
 namespace Boule.Verneuil;
 
 /// <summary>
-/// The async body of a large method, divided into methods that the JIT can compile. See "Large methods in a Fiber" in docs/architecture.md.
+/// The body of a large method, divided into methods that the JIT can compile. See "Large methods" in docs/architecture.md.
 /// </summary>
 /// <param name="type">Gets the methods.</param>
 /// <param name="label">Of the Ruby method.</param>
-sealed class Pieces(TypeBuilder type, string label)
+/// <param name="async">Whether it is the body for Fibers.</param>
+/// <param name="ordinary">For that, those of the ordinary body, if it is divided.</param>
+/// <param name="keepsLoops">Typed loops are not divided. See Keeps.</param>
+sealed class Pieces(TypeBuilder type, string label, bool async, Pieces ordinary = null, bool keepsLoops = true)
 {
     /// <summary>For tests: with BOULE_PIECES=1, every body is divided, into pieces that are as small as possible.</summary>
     static readonly bool all = Environment.GetEnvironmentVariable("BOULE_PIECES") == "1";
 
-    // In bytes of IL. With more in one piece the JIT takes longer for all of them, with less there are more calls.
-    static readonly int target = all ? 0 : 6_000;
+    /// <summary>In bytes of IL. With more in one piece the JIT takes longer for all of them and makes slower code, with less there are more calls.</summary>
+    const int Target = 6_000;
+
+    // the same, but more if there would be too many pieces
+    int target;
 
     // About what the call of a piece takes. It is not worth it for less than a few times that.
     const int Call = 100;
@@ -25,6 +31,32 @@ sealed class Pieces(TypeBuilder type, string label)
 
     /// <summary>In bytes of IL: the ordinary body for which the async one is divided.</summary>
     public static readonly int Limit = all ? 0 : Compiler.LargeMethod;
+
+    /// <summary>In bytes of IL: the ordinary body is divided if it is larger. The JIT does not optimise a method of more than 60,000.</summary>
+    static readonly int syncLimit = all ? 0 : 60_000;
+
+    // The most that one is in IL is about 80 bytes. So a body with fewer cannot be too large, and is not worth measuring.
+    public const int FewNodes = 700;
+
+    /// <summary>
+    /// Whether a body has so much code that it is measured before it is emitted, which takes as long again. It also has no place in the code of
+    /// another one, even if it consists of literals and calls nothing.
+    /// </summary>
+    public static bool MayBeLarge(Node body)
+    {
+        int nodes = 0;
+        void Count(Node n)
+        {
+            if (n == null || ++nodes > FewNodes || n is DefNode or ClassNode or ModuleNode or SingletonClassNode or BlockNode or LambdaNode)
+                return;
+            n.Kids(Count);
+        }
+        Count(body);
+        return nodes > FewNodes;
+    }
+
+    /// <summary>Whether to measure the ordinary body.</summary>
+    public static bool Measures(Node body) => all || MayBeLarge(body);
 
     /// <summary>With so few calls, an async method can be larger than Compiler.LargeMethod.</summary>
     const int FewCalls = 40;
@@ -43,7 +75,7 @@ sealed class Pieces(TypeBuilder type, string label)
     Part whole;
 
     /// <summary>The variables that are not in an Env, and where they are in the array that all pieces share. The first place is for jumps.</summary>
-    readonly Dictionary<object, int> places = [];
+    readonly Dictionary<object, int> places = ordinary == null ? [] : new(ordinary.places);
     readonly HashSet<Node> cut = [];
     readonly Dictionary<Node, Node[]> divided = [];
 
@@ -73,17 +105,17 @@ sealed class Pieces(TypeBuilder type, string label)
     {
         count++;
         var method = type.DefineMethod(
-            label + FrameInfo.PieceSuffix(count),
+            label + FrameInfo.PieceSuffix(count, async),
             MethodAttributes.Private | MethodAttributes.HideBySig,
-            typeof(Task<Value>),
+            async ? typeof(Task<Value>) : typeof(Value),
             env == null ? [typeof(Value), typeof(Proc), typeof(Value[])] : [typeof(Value), typeof(Proc), typeof(Value[]), env]
         );
-        method.SetImplementationFlags(MethodImplAttributes.IL | MethodImplAttributes.NoInlining | MethodImplAttributes.Async);
+        method.SetImplementationFlags(MethodImplAttributes.IL | MethodImplAttributes.NoInlining | (async ? MethodImplAttributes.Async : 0));
         return (method, count);
     }
 
     /// <summary>Whether a node has a method of its own.</summary>
-    public bool IsCut(Node n) => cut.Contains(n);
+    public bool IsCut(Node n) => cut.Contains(n) || SharedMethod(n) != null;
 
     /// <summary>
     /// For statements or the elements of an Array, these or groups of them. For a case, groups of its branches, each in a case that has only
@@ -106,21 +138,87 @@ sealed class Pieces(TypeBuilder type, string label)
             whole = p;
     }
 
-    /// <summary>Counts the constants of the body, each a field, while it is measured.</summary>
-    public int Constants;
-
-    /// <summary>Decides what becomes a piece. False if one would still be too large.</summary>
+    /// <summary>
+    /// Decides what becomes a piece. False if one would still be too large or nothing has to be divided: the ordinary body is small enough, or the
+    /// async one never waits and can call the ordinary one.
+    /// </summary>
     public bool Divide()
     {
+        // a table of literals has nothing to wait for, and need not be there twice
+        if (async ? whole.Calls == 0 && !all : whole.Size <= syncLimit)
+            return false;
+        // CallPiece can come to the same node more than once, and what is around the pieces grows with their number
+        const int most = FrameInfo.MaxPieces / 4;
+        target = all ? 0 : Math.Clamp(whole.Size / (most / 2), Target, async ? Compiler.LargeMethod / 2 : FrameInfo.MaxPieceSize / 4);
         fits = true;
         Reduce(whole);
         Check(whole.Rest, whole);
-        return fits && cut.Count < FrameInfo.MaxPieces / 4; // code can be there more than once
+        return fits && cut.Count < most;
     }
+
+    /// <summary>What is known about the loops, see Fn.Twice.</summary>
+    public readonly Dictionary<Node, TypePlan> TypePlans = [];
+
+    /// <summary>In bytes of IL: a body with a typed loop that is too large for a piece stays whole up to here. It is slow to compile, but the loop is fast.</summary>
+    public const int MostWithLoop = 2_500_000;
+
+    /// <summary>
+    /// Whether a loop stays typed. It is not divided then, as its variables are locals, and as fast as in a small method if it is not too large to be
+    /// optimised. If it is, that is still better than dividing it if most of it computes in each round. If most is in branches or calls, it is not.
+    /// </summary>
+    public bool Keeps(Node loop, TypePlan plan)
+    {
+        if (plan == null || !keepsLoops)
+            return false;
+        if (Pieces.all) // test both
+            return loop.Id % 2 == 0;
+        int all = 0;
+        CountAll(loop);
+        if (all <= FewNodes)
+            return true;
+        int always = 0;
+        CountAlways(loop);
+        return 2 * always > all && Few * plan.Direct > all;
+
+        void CountAll(Node n)
+        {
+            all++;
+            n.Kids(CountAll);
+        }
+        void CountAlways(Node n)
+        {
+            always++;
+            switch (n)
+            {
+                case IfNode x:
+                    CountAlways(x.predicate);
+                    break;
+                case UnlessNode x:
+                    CountAlways(x.predicate);
+                    break;
+                case CaseNode or CaseMatchNode or BlockNode or LambdaNode:
+                    break;
+                default:
+                    n.Kids(CountAlways);
+                    break;
+            }
+        }
+    }
+
+    // nodes for each operation
+    const int Few = 8;
+
+    public int Size => whole.Size;
+
+    /// <summary>One of the loops that stay typed is too large for a piece.</summary>
+    public bool HasHugeLoop => !async && HugeLoop(whole);
+
+    bool HugeLoop(Part p) =>
+        p.Size >= FrameInfo.MaxPieceSize && (TypePlans.GetValueOrDefault(p.Node) != null || p.Inner.Any(HugeLoop));
 
     bool fits;
 
-    void Check(int size, Part of) => fits &= size <= Compiler.LargeMethod || of.Calls <= FewCalls && size < FrameInfo.MaxPieceSize;
+    void Check(int size, Part of) => fits &= size < FrameInfo.MaxPieceSize && (!async || size <= Compiler.LargeMethod || of.Calls <= FewCalls);
 
     void Reduce(Part p)
     {
@@ -132,13 +230,13 @@ sealed class Pieces(TypeBuilder type, string label)
         }
         if (p.Rest <= target)
             return;
-        if (p.Node is StatementsNode or CaseNode or CaseMatchNode or ArrayNode)
+        if (p.Node is StatementsNode or CaseNode or CaseMatchNode or ListNode)
             Group(p);
         foreach (var x in p.Inner.OrderByDescending(x => x.Rest))
         {
             if (p.Rest <= target || x.Rest < least)
                 break;
-            if (x.Node is WhenNode or InNode || cut.Contains(x.Node) || grouped.Contains(x) || Holds(x.Node))
+            if (x.Node is WhenNode or InNode or ListNode or AssocNode or AssocSplatNode || cut.Contains(x.Node) || grouped.Contains(x) || Holds(x.Node))
                 continue;
             cut.Add(x.Node);
             Check(x.Rest, x);
@@ -156,16 +254,19 @@ sealed class Pieces(TypeBuilder type, string label)
             StatementsNode x => x.body,
             CaseNode x => x.conditions,
             CaseMatchNode x => x.conditions,
-            ArrayNode x => x.elements,
+            ListNode x => x.Elements,
             _ => [],
         };
-        // not in the order of the code, which begins with the other elements of an Array before it stores literals
+        // the keywords of a call stay the last argument
+        Node[] last = all is [.., KeywordHashNode keywords] ? [keywords] : [];
+        all = all[..^last.Length];
+        // not in the order of the code, which begins with the other elements of a list before it stores literals
         var inner = p.Inner.DistinctBy(x => x.Node).ToDictionary(x => x.Node);
         var parts = all.Select(x => (x is SplatNode splat ? splat.expression : x) is { } n ? inner.GetValueOrDefault(n) : null).ToArray();
         if (inner.Count != p.Inner.Count || parts.Contains(null) || Holds(p.Node))
             return;
-        // what storing each element of an Array takes
-        int more = p.Node is ArrayNode ? (p.Size - p.Inner.Sum(x => x.Size)) / Math.Max(all.Length, 1) : 0;
+        // what storing each element of a list takes
+        int more = p.Node is ListNode ? (p.Size - p.Inner.Sum(x => x.Size)) / Math.Max(all.Length, 1) : 0;
         List<Part[]> groups = [];
         for (int i = 0; i < parts.Length; )
         {
@@ -201,7 +302,7 @@ sealed class Pieces(TypeBuilder type, string label)
             p.Rest -= (nodes.Count - (nodes.Count + many - 1) / many) * Call;
             nodes = [.. nodes.Chunk(many).Select(some => Piece(p.Node, some, true))];
         }
-        Divide(p.Node, [.. nodes]);
+        Divide(p.Node, [.. nodes, .. last]);
     }
 
     void Divide(Node n, Node[] parts)
@@ -212,6 +313,8 @@ sealed class Pieces(TypeBuilder type, string label)
             PlaceFor(n, "value");
             PlaceFor(n, "deconstructed");
         }
+        else if (n is ListNode list)
+            PlaceFor(list.Whole, "value");
     }
 
     /// <param name="of">What the members are from.</param>
@@ -222,14 +325,50 @@ sealed class Pieces(TypeBuilder type, string label)
         {
             CaseNode => new CaseNode { conditions = members },
             CaseMatchNode => new CaseMatchNode { conditions = members },
-            ArrayNode => new ArrayNode { elements = members },
+            ListNode x => new ListNode(x.Kind, members, x.Whole),
             _ => new StatementsNode { body = members },
         };
         At(members[0], piece);
         cut.Add(piece);
         if (hasPieces)
             Divide(piece, members);
-        return piece is ArrayNode ? At(piece, new SplatNode { expression = piece }) : piece;
+        return piece;
+    }
+
+    readonly Dictionary<(Node First, ListNode.Of Kind), ListNode> lists = ordinary?.lists ?? [];
+
+    /// <summary>The node for some elements. It is the same when they are measured and when they are emitted.</summary>
+    public ListNode ListOf(Node[] elements, ListNode.Of kind)
+    {
+        if (Measuring)
+            lists.TryAdd((elements[0], kind), new(kind, elements));
+        return lists.TryGetValue((elements[0], kind), out var known) && known.Elements.AsSpan().SequenceEqual(elements) ? known : new(kind, elements);
+    }
+
+    /// <summary>The methods of the pieces.</summary>
+    public readonly Dictionary<Node, MethodBuilder> Methods = [];
+
+    /// <summary>
+    /// Whether the ordinary body has pieces for a list that has nothing but literals. The async one calls these, so that large tables are not
+    /// there twice.
+    /// </summary>
+    public bool Shares(ListNode list)
+    {
+        if (ordinary?.Divided(list) is not { } parts || !IsLiteral(list))
+            return false;
+        divided[list] = parts;
+        return true;
+    }
+
+    /// <summary>The method of the ordinary body for a piece that both have.</summary>
+    public MethodBuilder SharedMethod(Node n) => n is ListNode ? ordinary?.Methods.GetValueOrDefault(n) : null;
+
+    static bool IsLiteral(Node n)
+    {
+        bool only = n is ListNode or ArrayNode or HashNode or AssocNode or StringNode or SymbolNode or IntegerNode or FloatNode or NilNode or TrueNode or FalseNode;
+        if (only)
+            n.Kids(k => only = only && IsLiteral(k));
+        return only;
     }
 
     /// <summary>Gives a new node the place of another one.</summary>
@@ -261,6 +400,37 @@ sealed class NoBranchNode : Node
     public override void Kids(Action<Node> f) { }
 }
 
+/// <summary>The arguments of a call, the elements of an Array or a Hash or the parts of a String, or some of them that are a piece. Not a node of Prism.</summary>
+sealed class ListNode : Node
+{
+    public enum Of
+    {
+        Arguments, // and the elements of an Array
+        Pairs,
+        Strings, // for Interp
+        RegexpParts,
+    }
+
+    public readonly Of Kind;
+    public readonly Node[] Elements;
+
+    /// <summary>The list that the piece is from.</summary>
+    public readonly ListNode Whole;
+
+    /// <summary>Of a whole list: no splat or keywords, so that the place of each element is known.</summary>
+    public readonly bool IsPlain;
+
+    /// <summary>How many elements a piece has, also in the pieces it is divided into.</summary>
+    public int Count => Elements.Sum(x => x is ListNode piece ? piece.Count : 1);
+
+    /// <summary>Of a piece: the place of its first element.</summary>
+    public int Start;
+
+    public ListNode(Of kind, Node[] elements, ListNode whole = null) => (Kind, Elements, Whole, IsPlain) = (kind, elements, whole ?? this, !elements.Any(x => x is SplatNode or KeywordHashNode));
+
+    public override void Kids(Action<Node> f) => Array.ForEach(Elements, f);
+}
+
 /// <summary>A value that is kept in the array of the variables, see Pieces.PlaceOf. Not a node of Prism.</summary>
 sealed class PlaceNode : Node
 {
@@ -271,23 +441,26 @@ sealed class PlaceNode : Node
 
 sealed partial class Fn
 {
-    readonly Pieces pieces; // null unless this is the async body of a large method, or a piece of one
+    readonly Pieces pieces; // null unless this is the body of a large method, or a piece of one
     LocalBuilder shared; // the variables, see Pieces.PlaceOf
+    static readonly MethodInfo fill = typeof(Array).GetMethods().First(m => m.Name == nameof(Array.Fill) && m.GetParameters().Length == 2).MakeGenericMethod(typeof(Value));
 
     // for a piece:
     readonly int around; // how much of cx is in the methods that call it
     readonly Label pieceEnd;
+    readonly int index; // from 1
 
     /// <summary>The jumps to places in the method that calls the piece. The number of one, from 1, goes to the first place in shared.</summary>
     readonly List<(int Depth, Label To, LocalBuilder Error)> exits;
 
     /// <summary>For a piece of another method.</summary>
-    Fn(Fn caller, MethodBuilder method)
+    Fn(Fn caller, MethodBuilder method, int index)
     {
+        this.index = index;
         C = caller.C;
         ownFile = caller.ownFile;
         g = new(method.GetILGenerator());
-        A = true;
+        A = caller.A;
         s = root = caller.root;
         ef = caller.ef;
         pieces = caller.pieces;
@@ -297,13 +470,14 @@ sealed partial class Fn
         redoL = caller.redoL;
         redoAt = caller.redoAt;
         around = caller.cx.Count;
-        pieceEnd = g.DefineLabel();
+        failL = pieceEnd = g.DefineLabel();
         exits = [];
         foreach (var c in caller.cx)
             cx.Add(
                 new()
                 {
                     Loop = c.Loop,
+                    OfBranches = c.OfBranches,
                     Rty = c.Rty,
                     Brk = c.Brk,
                     Nxt = c.Nxt,
@@ -325,10 +499,62 @@ sealed partial class Fn
         }
     }
 
-    bool Measures => pieces is { Measuring: true };
+    // not in a typed loop, which is not divided
+    bool Measures => pieces is { Measuring: true } && typed == null;
 
     /// <summary>The code of the statements or, if there is too much of it, calls of pieces.</summary>
     Node[] Parts(StatementsNode x) => pieces?.Divided(x) ?? x.body;
+
+    /// <summary>Emits a list that can be long. The code gets the elements or, if it is divided, pieces with groups of them.</summary>
+    void Listed(Node[] elements, ListNode.Of kind, Action<Node[], ListNode> emit)
+    {
+        if (pieces == null || elements.Length < 2)
+        {
+            emit(elements, null);
+            return;
+        }
+        var list = pieces.ListOf(elements, kind);
+        if (pieces.Shares(list))
+        {
+            emit(pieces.Divided(list), list);
+            return;
+        }
+        Measure(list, () => emit(pieces.Divided(list) ?? elements, list));
+    }
+
+    /// <summary>
+    /// What a piece with some elements of a list does. It puts them where the whole list is made, but if that has a splat, nobody knows how many come
+    /// before it, and its value is an Array of them.
+    /// </summary>
+    void ListPiece(ListNode x)
+    {
+        var elements = pieces.Divided(x) ?? x.Elements;
+        if (x.Kind == ListNode.Of.Pairs)
+        {
+            var h = T();
+            LoadPlace(pieces.PlaceFor(x.Whole, "value"));
+            St(h);
+            Pairs(elements, h);
+            Fr(h);
+            Nl();
+            return;
+        }
+        if (!x.Whole.IsPlain)
+        {
+            SomeArgs(elements, x.Whole);
+            R("ArrLit");
+            return;
+        }
+        var to = g.DeclareLocal(typeof(Value[]));
+        LoadPlace(pieces.PlaceFor(x.Whole, "value"));
+        R("ElementsOf");
+        St(to);
+        if (x.Kind == ListNode.Of.Arguments)
+            Fill(elements, x.Start, to, (n, _) => E(n), IsLit);
+        else
+            SomeParts(elements, x.Kind, x, to);
+        Nl();
+    }
 
     /// <summary>Emits a node that is not a piece of its own, and measures it when that is still to be decided.</summary>
     void Measure(Node n, Action emit)
@@ -344,24 +570,28 @@ sealed partial class Fn
     /// <summary>Calls the piece with the code of a node, and leaves its value on the stack.</summary>
     void CallPiece(Node n)
     {
+        if (pieces.SharedMethod(n) is { } known)
+        {
+            CallMethodOf(known);
+            return;
+        }
         var (method, index) = pieces.Next(root.Env);
-        var piece = new Fn(this, method);
+        var piece = new Fn(this, method, index);
         piece.Value(n);
         piece.St(piece.ret);
         piece.g.MarkLabel(piece.pieceEnd);
         piece.L(piece.ret);
         piece.g.Emit(Ret);
+        piece.LeaveWithError();
+        pieces.Methods[n] = method;
         pieces.Lines[index] = piece.Lines;
         pieces.Nodes[index] = piece.Nodes;
 
-        g.Emit(Ldarg_0);
-        g.Emit(Ldarg_1);
-        g.Emit(Ldarg_2);
-        L(shared);
-        if (own.Env != null)
-            L(own.Env);
-        g.EmitCall(method, own.Env != null ? 5 : 4);
-        g.Emit(Call, Aw);
+        CallMethodOf(method);
+        if (A)
+            g.Emit(Call, Aw);
+        else if (!ThrowsErrors)
+            CheckFailedPiece();
         if (piece.exits.Count == 0)
             return;
         var v = T();
@@ -393,6 +623,33 @@ sealed partial class Fn
             g.MarkLabel(next);
         }
         g.MarkLabel(end);
+        L(v);
+        Fr(v);
+    }
+
+    void CallMethodOf(MethodBuilder piece)
+    {
+        g.Emit(Ldarg_0);
+        g.Emit(Ldarg_1);
+        g.Emit(Ldarg_2);
+        L(shared);
+        if (own.Env != null)
+            L(own.Env);
+        g.EmitCall(piece, own.Env != null ? 5 : 4);
+    }
+
+    /// <summary>An error that the piece returned goes on in this method. The piece has noted the place.</summary>
+    void CheckFailedPiece()
+    {
+        var v = T();
+        St(v);
+        var ok = g.DefineLabel();
+        L(v);
+        R("Failed");
+        g.Emit(Brfalse, ok);
+        L(v);
+        GoOnWithError();
+        g.MarkLabel(ok);
         L(v);
         Fr(v);
     }
@@ -440,7 +697,7 @@ sealed partial class Fn
     {
         var next = g.DefineLabel();
         var value = Pieces.At(group, new PlaceNode { Place = pieces.PlaceFor(of, "value") });
-        cx.Add(new Ctx()); // a jump to this depth is one in this method, even if that is a piece
+        cx.Add(new Ctx { OfBranches = true }); // a jump to this depth is one in this method, even if that is a piece
         var none = new NoBranchNode { Depth = cx.Count, Next = next };
         if (group is CaseNode x)
         {

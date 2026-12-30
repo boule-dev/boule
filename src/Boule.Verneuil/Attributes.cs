@@ -102,7 +102,7 @@ sealed partial class Fn
     {
         Label other = g.DefineLabel(),
             end = g.DefineLabel();
-        var site = C.Const(found);
+        var site = Measures ? null : C.Const(found);
         var i = Spare(typeof(int));
         g.Emit(Ldsfld, site);
         L(r);
