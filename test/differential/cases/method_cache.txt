@@ -116,6 +116,10 @@ v = V.new
 [1, "a", :b, nil, 2.0, [], {}, 1..2, v, V, t, Object.new].cycle(3) { |x| r << [x.respond_to?(:size), x.respond_to?(:zork), x.send(:class), x.public_send(:nil?), x.class.name] }
 p r.uniq.size, r[0, 12]
 o = Object.new; 3.times { |i| p o.respond_to?(:sing), (o.send(:sing) rescue 0); def o.sing = 7 if i == 0; o.singleton_class.undef_method(:sing) if i == 1 }
+### backtraces_of_respond_to
+class Q; def respond_to_missing?(n, all) = n == :zork ? raise("no") : (puts caller(0, 3); false); end
+def ask(o, n) = o.respond_to?(n)
+[[Q.new, :zork], [Q.new, "zork"], [Q.new, :other], [5, 1], [5, nil]].each { |o, n| 2.times { begin; ask(o, n); rescue => e; puts e.message, e.backtrace[0, 3]; end } }
 ### many_classes_at_one_call
 KS = Array.new(20) { |i| Class.new { define_method(:pm) { i }; class_eval "def x = #{i}; attr_accessor :at; def ==(o) = #{i.even?}; def each; yield #{i}; end; include Enumerable; def hash = #{i}; def to_s = 'k#{i}'" } }
 O = KS.map(&:new) + [1, nil, "s", :a, 2.0]

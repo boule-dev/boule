@@ -4414,8 +4414,9 @@ public static partial class RT
                 return aware.For(active, caller);
             t = aware.For(active, null);
         }
-        if (t is Boule.Runtime.Send send)
-            t = send.ForSite();
+        t = t is Boule.Runtime.Send send ? send.ForSite()
+            : t is RespondTo asks ? asks.ForSite()
+            : t;
         t = WithTrace(t, !s.Core);
         lock (sites)
         {
