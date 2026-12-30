@@ -1274,7 +1274,11 @@ the cache of compiled code. `Counting.cs` emits these, `CoveragePlan` says where
   build lists files that cannot be saved, now none. Changing a file in `rubylib` has no effect
   otherwise, so change it in `src` and build.
 - The files of `prism` are in a DLL of their own, `boule.syntax.dll`, and those of RubyGems and Bundler in `boule.rubygems.dll`. The gems that count as installed are in `boule.bundled.dll`.
-  Publishing makes no native code for these three, which would be many times as large, so loading them takes longer.
+  Native code for all of these three would be many times as large, so publishing makes none, except for what `irb` uses, see below.
+- **Native code for irb.** Publishing starts the Boule that was just built with `irb` in a terminal, types a few lines and presses Tab (`eng/irb-profile.rb`). `StartupHook` in `eng/StartProfile` notes which methods
+  .NET compiles meanwhile, and its program makes a profile of the list, with which crossgen2 compiles only these (`--partial --mibc`): 5,300 methods and 14 MB instead of 220. `irb` shows its prompt after 0.6 s instead of 1.6.
+  The DLLs are IL, so the profile is right for every platform. What irb does beyond that is compiled when it runs, as before: add a line to the script if something common is slow the first time. If the terminal session fails, the
+  build gives a warning and irb only starts slower.
 - More than half of the time for `puts 1` is .NET loading types. Generic types over tuples are the worst, because .NET has no precompiled code for
   them, so code that runs at every start should avoid them.
 - Precompiled code needs more calls than JIT-compiled code before it reaches its best tier.

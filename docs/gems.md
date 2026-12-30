@@ -12,7 +12,7 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
   `net-pop`, `net-smtp`, `observer`, `power_assert`, `prime`, `rake`, `rbs`, `rdoc`, `readline`, `reline`, `repl_type_completor`, `resolv-replace`, `rexml`, `rinda`, `rss`, `test-unit`, `typeprof`. `boule irb` starts irb, and `boule -S rake` the programs of the others: `rake`, `rbs`, `rdbg`, `rdoc`, `ri`,
   `minitest`, `test-unit`, `typeprof`. `-S` looks for a program in `RUBYPATH` and `PATH`, as in CRuby,
   so a project's own `bin/rake` works, but skips the shell scripts of rbenv. Then come the programs of the gems that Boule has installed, and these. Under Bundler, `boule bundle exec` finds them, too. A newer version that Boule has installed goes first, but not one of a CRuby, and not one whose C extension could not be compiled.
-- As in CRuby, `irb` completes with `repl_type_completor`, which knows the types of expressions. Loading it takes about half a second. With `IRB_COMPLETOR=regexp` in the environment `irb` starts faster and completes by names only.
+- As in CRuby, `irb` completes with `repl_type_completor`, which knows the types of expressions. With `IRB_COMPLETOR=regexp` in the environment it completes by names only.
 - `rbs prototype runtime` works. `rbs prototype rb` and `rbi` say `Not supported on this interpreter (boule).`, because they need `RubyVM::AbstractSyntaxTree`, which Boule does not have.
 - Not included, because they have C files: `nkf`, `racc`, `syslog`, `win32ole`.
 - In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does.

@@ -8,7 +8,8 @@
           "Boule.Verneuil.dll": {},
           "Boule.Runtime.dll": {},
           "Boule.Loupe.dll": {},
-          "Boule.StandardLibrary.dll": {}
+          "Boule.StandardLibrary.dll": {},
+          "Boule.CApi.dll": {}
         }
       }
     }
