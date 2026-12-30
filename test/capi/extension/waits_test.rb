@@ -169,7 +169,8 @@ t(:many) do
   w << "a"
   select_of([high], [0], nil, nil, nil)
 end
-t(:no_files) { [T.select_none(0), T.select_none(-1), took(0.01..1) { T.select_files(nil, nil, nil, 20) }] }
+t(:no_files) { [T.select_none(0), took(0.01..1) { T.select_files(nil, nil, nil, 20) }] }
+t(:less_than_none) { T.select_none(-1) } unless RUBY_PLATFORM.include?("darwin") # there, CRuby raises a NoMemoryError
 quiet = IO.pipe
 $act = ->(x) { x.raise("stop"); nil }
 interrupted("raise select") { T.select_files([quiet[0].fileno], nil, nil, nil) }
