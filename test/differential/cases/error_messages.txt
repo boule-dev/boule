@@ -277,3 +277,28 @@ t = Thread.new {}.join.freeze
 rescue FrozenError => e
   p e.message, e.receiver == t
 end
+### line_of_no_matching_pattern
+def line
+  yield
+rescue NoMatchingPatternError => e
+  p e.backtrace_locations[0].lineno, e.message
+end
+line do
+  case 5
+  in 1
+    1
+  in String |
+    Symbol
+    2
+  end
+end
+line do
+  x = case [1,
+    2]
+  in [a,
+    3]
+    1
+  end
+end
+line { [5] =>
+  [String] }
