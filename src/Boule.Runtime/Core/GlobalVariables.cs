@@ -239,6 +239,7 @@ public static partial class RT
     [CompiledCode(19)]
     public static void SetErrorOrRestore(Exception e, Value outer)
     {
+        NoteFreeStack();
         if (e is Unwind)
             RestoreError(outer);
         else

@@ -49,6 +49,115 @@ rescue SystemStackError => e
   puts e.backtrace.last(5).map { |line| line[/\d+:in .*/] }
 end
 
+### deep_recursion_as_deep_as_cruby
+# Close to the end of CRuby's stack. The same programs have to work, also where .NET needs much more of its stack for a method.
+def plain(n) = n == 0 ? 0 : 1 + plain(n - 1)
+def by_each(n) = n == 0 ? 0 : [n].each { |x| by_each(x - 1) }.size
+def by_gsub(n) = n == 0 ? "" : "a".gsub(/a/) { by_gsub(n - 1) + "b" }
+def by_sort(n) = n == 0 ? 0 : [2, 1].sort { by_sort(n - 1); 1 }.first
+def by_two(n) = n == 0 ? 0 : [n].map { |x| [x].each_with_index { |y, _| by_two(y - 1) } }.size
+eval "def large(n)\n#{(0...150).map { |i| "v#{i} = n + #{i}" }.join("\n")}\nn == 0 ? 0 : large(n - 1) + #{(0...150).map { |i| "v#{i}" }.join(" + ")}\nend"
+def two(a, b, c, k: 0) = nil
+eval "def long(n)\n#{"two(n + 1, n - 1, \"a\#{n}\", k: n.to_s)\n" * 40}n == 0 ? 0 : 1 + long(n - 1)\nend"
+p plain(9000), by_each(3200), by_gsub(3000).size, by_sort(2500), by_two(1300), large(600), long(9000)
+
+### deep_recursion_again
+# What comes after a full stack finds the whole stack again
+def two(a, b, c, k: 0) = nil
+eval "def long(n)\n#{"two(n + 1, n - 1, \"a\#{n}\", k: n.to_s)\n" * 40}n == 0 ? 0 : 1 + long(n - 1)\nend"
+def forever(n) = forever(n + 1)
+def forever_with(**o) = forever_with(**o)
+def small = 1
+def with_ensure(n)
+  with_ensure(n + 1)
+ensure
+  $calls += small
+end
+def with_rescue(n)
+  with_rescue(n + 1)
+rescue SystemStackError
+  $calls += small
+  raise
+end
+begin
+  forever(0)
+rescue SystemStackError
+  p long(9000)
+  begin
+    forever_with(a: 1)
+  rescue SystemStackError => e
+    p e.message, $!.equal?(e)
+  end
+  p long(9000)
+end
+p $!, long(9000)
+%i[with_ensure with_rescue].each do |name|
+  $calls = 0
+  begin
+    send(name, 0)
+  rescue SystemStackError => e
+    p e.message, $calls > 5000
+  end
+end
+def once(n) = n == 0 ? forever(0) : [n].each { |x| once(x - 1) }
+3.times { begin; once(3000); rescue SystemStackError => e; p e.class; end }
+begin
+  begin
+    forever(0)
+  ensure
+    p $!.class, long(9000)
+    begin; forever_with(a: 1); rescue SystemStackError => e; p e.class; end
+    p long(9000)
+  end
+rescue SystemStackError => e
+  p e.class
+end
+at_exit { p $!.class, long(9000) }
+at_exit { begin; forever(0); rescue SystemStackError => e; p e.class; end }
+$stderr = File.open(IO::NULL, "w")
+forever(0)
+
+### deep_recursion_after_large_one
+# Long methods needed much of the stack. Small ones must not get a million deep there afterwards, or take long to count
+def two(a, b, c, k: 0) = nil
+eval "def long(n)\n#{"two(n + 1, n - 1, \"a\#{n}\", k: n.to_s)\n" * 40}n == 0 ? 0 : 1 + long(n - 1)\nend"
+def forever(n) = ($depth = n; forever(n + 1))
+start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+5.times do
+  p long(9000)
+  forever(0)
+rescue SystemStackError => e
+  p e.class
+end
+p Process.clock_gettime(Process::CLOCK_MONOTONIC) - start < 10
+p long(9000)
+GC.start
+sleep 0.2
+begin
+  forever(0)
+rescue SystemStackError
+  p $depth < 150_000
+end
+
+# What .NET has optimised needs less of the stack, but there are not more methods, whichever came before
+def by_ensure(n)
+  by_ensure(n + 1)
+ensure
+  $depth = n if n > $depth
+end
+def by_sort(n) = [2, 1].sort { $depth = n; by_sort(n + 1) }
+def by_each(n) = [n].each { |x| $depth = n; by_each(x + 1) }
+%i[by_ensure by_sort forever by_each by_sort by_ensure].each do |name|
+  p name, Array.new(5) {
+    $depth = 0
+    begin
+      send(name, 0)
+    rescue SystemStackError
+      $depth < 150_000
+    end
+  }
+end
+
 ### deep_recursion_in_thread
 def forever(n) = forever(n + 1)
 def through_sort(n) = [2, 1].sort { through_sort(n + 1) }

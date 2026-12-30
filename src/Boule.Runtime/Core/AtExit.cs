@@ -285,6 +285,7 @@ public static partial class RT
                 if (!atExit.TryPop(out block))
                     return last;
             CurError = endedWith = last == null ? null : ErrorOf(last);
+            NoteFreeStack();
             if (SignalOf(last) != null)
                 ThreadObj.Current.HoldSignals();
             try
