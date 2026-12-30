@@ -333,7 +333,25 @@ public sealed class Trace : RBasic
     internal object Called;
 
     public RArray Array =>
-        result ??= new RArray(Frames().Select(f => (Value)f.ToString()).ToArray());
+        result ??= new RArray(Lines().Select(x => (Value)x).ToArray());
+
+    /// <summary>The lines for a report. They are the ones of the Array as long as no program has seen that.</summary>
+    internal List<string> LinesUnlessSeen() => result == null ? Lines() : null;
+
+    /// <summary>A recursion that came to the end of the stack has the same few lines hundreds of thousands of times.</summary>
+    List<string> Lines()
+    {
+        var known = new Dictionary<RubyFrame, string>();
+        var lines = new List<string>(Frames().Count);
+        foreach (var f in Frames())
+        {
+            if (!known.TryGetValue(f, out var line))
+                known[f] = line = f.ToString();
+            lines.Add(line);
+        }
+        return lines;
+    }
+
     List<RubyFrame> frames;
     RArray locations;
 
@@ -574,6 +592,7 @@ public static class Backtrace
     {
         var r = new List<RubyFrame>();
         var pending = new List<string>(); // prelude frames waiting for the position of their caller
+        var places = new Dictionary<Entry, (int Line, int Node, string Label, InlineBlock[] Blocks)>(); // a deep recursion has few
         bool sorts = false;
         foreach (var e in entries)
         {
@@ -594,8 +613,14 @@ public static class Backtrace
                 sorts = false;
                 continue;
             }
-            int line = e.Info.LineAt(e.Async, e.Offset),
-                node = e.Info.NodeAt(e.Async, e.Offset);
+            if (!places.TryGetValue(e, out var place))
+                places[e] = place = (
+                    e.Info.LineAt(e.Async, e.Offset),
+                    e.Info.NodeAt(e.Async, e.Offset),
+                    InFile(MethodPlaces.Shown(e.Info.Label, e.Info.Place, e.Body?.Assembly), e.Info),
+                    [.. e.Info.BlocksAt(e.Async, e.Offset)]
+                );
+            var (line, node, own, blocks) = place;
             void Add(string label, string file)
             {
                 var info = file == null ? e.Info : null;
@@ -605,14 +630,14 @@ public static class Backtrace
                 pending.Clear();
                 r.Add(new(file, line, label, node, e.Info.InEval) { Info = info });
             }
-            foreach (var b in e.Info.BlocksAt(e.Async, e.Offset))
+            foreach (var b in blocks)
             {
                 if (b.Label != "")
                     Add(InFile(MethodPlaces.Shown(b.Label, e.Body.Assembly), e.Info), b.File);
                 pending.AddRange(LoopsOf(b));
                 (line, node) = (b.Line, b.Node);
             }
-            Add(InFile(MethodPlaces.Shown(e.Info.Label, e.Info.Place, e.Body?.Assembly), e.Info), null);
+            Add(own, null);
             if (e.Info.EvaluatedBy is { } via)
                 pending.Add(via);
         }
@@ -694,7 +719,7 @@ public static class Backtrace
         List<string> trace = null;
         for (var seen = new HashSet<RObject>(); e != null && seen.Add(e); e = RT.CauseOf(e))
         {
-            var known = RT.BacktraceOf(e)?.ToArray().Select(RT.Reported).ToList();
+            var known = RT.LinesOf(e) ?? RT.BacktraceOf(e)?.ToArray().Select(RT.Reported).ToList();
             if (trace != null && known != null && RT.EndsAtRescue(e))
                 Complete(known, trace);
             trace = known;
@@ -891,6 +916,9 @@ public static partial class RT
             RArray a => a,
             _ => null,
         };
+
+    /// <summary>The same for a report, without the Array, if no program has seen that.</summary>
+    internal static List<string> LinesOf(RObject e) => (IvAt(e, TraceVar).O as Trace)?.LinesUnlessSeen();
 
     static void BootBacktrace()
     {
