@@ -157,6 +157,8 @@ public static partial class RT
         F1 push = (s, a) =>
         {
             var str = Mut(s);
+            if (a.O == null && str.TryAppendByte(a.N))
+                return s;
             if (IsI(a))
             {
                 var code = BI(a);
