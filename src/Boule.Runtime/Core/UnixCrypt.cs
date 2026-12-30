@@ -17,6 +17,8 @@ static unsafe class UnixCrypt
 
     static delegate* unmanaged<byte*, byte*, byte*> FindLibrary()
     {
+        if (OperatingSystem.IsWindows())
+            return null;
         foreach (var name in ThisSystem.Musl ? ["libc"] : new[] { "libcrypt.so.1", "libcrypt.so.2" })
             if (NativeLibrary.TryLoad(name, typeof(RT).Assembly, null, out nint found) && NativeLibrary.TryGetExport(found, "crypt", out nint crypt))
                 return (delegate* unmanaged<byte*, byte*, byte*>)crypt;

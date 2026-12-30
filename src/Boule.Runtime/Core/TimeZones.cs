@@ -57,14 +57,14 @@ public abstract class TimeZone
     static TimeZone Load(string name)
     {
         if (name == null)
-            return Read("/etc/localtime") ?? (OperatingSystem.IsWindows() ? new NetZone(TimeZoneInfo.Local) : (TimeZone)Rule.Utc); // the C library takes UTC, too
+            return OperatingSystem.IsWindows() ? new NetZone(TimeZoneInfo.Local) : Read("/etc/localtime") ?? (TimeZone)Rule.Utc; // the C library takes UTC, too
         if (ThisSystem.Musl && Rule.Parse(name) is { } first) // before a file with such a name, as for EST5EDT
             return first;
         name = name.TrimStart(':');
         if (name == "")
             return Rule.Utc;
-        var directory = Environment.GetEnvironmentVariable("TZDIR") ?? "/usr/share/zoneinfo";
-        if (!name.Split('/').Contains("..") && Read(Path.Combine(directory, name)) is { } zone)
+        var directory = Environment.GetEnvironmentVariable("TZDIR") ?? (OperatingSystem.IsWindows() ? null : "/usr/share/zoneinfo");
+        if (directory != null && !name.Split('/').Contains("..") && Read(Path.Combine(directory, name)) is { } zone)
             return zone;
         if (Rule.Parse(name) is { } rule)
             return rule;
