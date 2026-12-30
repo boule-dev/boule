@@ -1,4 +1,4 @@
-# Tests each pull request, and main after a merge: the differential tests against CRuby and those of .NET interop, and a small test on Windows. The complete ruby/spec and the packages for other systems are not part of it.
+# Tests each pull request, and main after a merge: the differential tests against CRuby, DLLs of earlier versions, the tests of .NET interop, and a small test on Windows. The complete ruby/spec and the packages for other systems are not part of it.
 name: tests
 
 on:
@@ -44,6 +44,9 @@ jobs:
         run: eng/build-prism.sh && eng/build-rbs.sh && dotnet build Boule.slnx -c Release
       - name: Compare with CRuby
         run: python3 test/differential/run.py --again
+      - name: Run DLLs that earlier versions made
+        if: ${{ !cancelled() }}
+        run: python3 test/compat/run.py
 
   hosting:
     if: ${{ !github.event.repository.private }}

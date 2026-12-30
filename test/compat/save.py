@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Saves DLLs that this version of Boule makes, and what they print, so that run.py can try them on later versions.
-Do this for every stable release, and commit the new directory. The DLLs are those of the snippets
-of test/differential, and test/compat/library. A snippet is left out if it needs eval or does not always print the same.
+Do this for every release, and commit the new directory. The DLLs are those of the snippets of test/differential, and of
+test/compat/library and test/compat/gems. Of the snippets it takes a few that together use each member of the runtime several
+times. A snippet is left out if it does not always print the same, or reads its own source.
 
 usage: save.py <name of the new directory, such as 1.0>
+To save what a released version makes, take the snippets of its tag, and its command: BOULE="<path>/boule run" save.py ...
 """
-import concurrent.futures as cf, os, subprocess, sys, tarfile, tempfile, pathlib
-from saved import BOULE, HERE, ROOT, build_runner, run_all, snippets
+import collections, concurrent.futures as cf, os, re, shutil, subprocess, sys, tarfile, tempfile, pathlib
+from saved import BOULE, HERE, LIBRARIES, ROOT, RUNNER, TIMEOUT, build_runner, run_all, snippets
+
+TIMES = 3  # that each member is used, if there are as many snippets
 
 if len(sys.argv) != 2:
     sys.exit(__doc__)
@@ -19,15 +23,38 @@ with tempfile.TemporaryDirectory() as work:
     build = [*BOULE[:-1], "build"]
     def compiles(name):
         (work / f"{name}.rb").write_text(cases[name], encoding="utf8")
-        return subprocess.run([*build, f"{name}.rb"], cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0
+        done = subprocess.run([*build, f"{name}.rb"], cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        (work / f"{name}.rb").unlink()  # run.py has only the DLL
+        return done.returncode == 0
     with cf.ThreadPoolExecutor(os.cpu_count()) as pool:
         dlls = [name for name, ok in zip(cases, pool.map(compiles, cases)) if ok]
-    library = HERE / "library"
-    subprocess.run([*build, "--library", "--no-source", "--root", library, "-o", work / "Members.dll", *library.glob("*.rb")], check=True)
+    listed = subprocess.run([*RUNNER, "members", *(work / f"{name}.dll" for name in dlls)], stdout=subprocess.PIPE, text=True, check=True)
+    left = {name: members for name, *members in (line.split("\t") for line in listed.stdout.splitlines())}
+    used, chosen = collections.Counter(), []
+    def worth(name):  # members that are not used often enough yet, for each byte
+        return sum(used[m] < TIMES for m in left[name]) / (work / f"{name}.dll").stat().st_size, name
+    while left and worth(best := max(left, key=worth))[0]:
+        used.update(left.pop(best))
+        chosen.append(best)
+    reference = subprocess.run([*RUNNER, "reference"], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+    for how, name in LIBRARIES.items():
+        source = HERE / how
+        gemfile = ["--gemfile", source / "Gemfile"] if (source / "Gemfile").exists() else []
+        subprocess.run([*build, "--library", "--no-source", "--root", source, "--reference", reference, *gemfile, "-o", work / f"{name}.dll",
+                        *sorted(source.glob("*.rb"))], check=True)
 
-    jobs = [("library", "Members")] + [(how, name) for name in dlls for how in ("run", "fiber")]
-    runs = [run_all([(how, work / f"{name}.dll") for how, name in jobs]) for _ in range(3)]
-    results = {job: outs[0][0] for job, *outs in zip(jobs, *runs) if len({out for out, _ in outs}) == 1}
+    jobs = [*LIBRARIES.items()] + [(how, name) for name in chosen for how in ("run", "fiber")]
+    runs = []
+    for _ in range(3):  # each time elsewhere, since a snippet may print where it is
+        with tempfile.TemporaryDirectory() as place:
+            place = pathlib.Path(place)
+            for name in {name for _, name in jobs}:
+                shutil.copy(work / f"{name}.dll", place)
+            runs.append(run_all([(how, place / f"{name}.dll") for how, name in jobs]))
+    def reads_itself(job, out, err):  # its source is not there, so it only tests that error
+        return re.search(rf"No such file or directory.*\b{re.escape(job[1])}\.rb", out + err) is not None
+    results = {job: outs[0][0] for job, *outs in zip(jobs, *runs)
+               if len({out for out, _ in outs}) == 1 and outs[0][0] != TIMEOUT and not reads_itself(job, *outs[0])}
     # a Fiber has a smaller stack, for example, so not everything is the same in one
     kept = {job: out for job, out in results.items() if job[0] != "fiber" or out == results.get(("run", job[1]))}
     for how, name in jobs:

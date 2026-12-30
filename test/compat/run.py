@@ -5,21 +5,24 @@ If a runtime bug was fixed, so that the new output is right, --accept makes it t
 usage: run.py [--accept] [snippet name ...]
 """
 import difflib, re, sys, tarfile, tempfile, pathlib
-from saved import HERE, build_runner, run_all
+from saved import HERE, build_runner, run, run_all
 
 accept = "--accept" in sys.argv
 selected = [a for a in sys.argv[1:] if a != "--accept"]
 build_runner()
-failed = 0
+failed = ran = 0
 for version in sorted(p.parent for p in HERE.glob("*/expected.txt")):
     expected = version / "expected.txt"
     want = {(how, name): out for how, name, out in re.findall(
-        r"^### (run|fiber|library) (\S+)\n(.*?^exit code \d+\n)(?=### (?:run|fiber|library) |\Z)", expected.read_text(encoding="utf8"), re.M | re.S)}
+        r"^### (\w+) (\S+)\n(.*?^exit code \d+\n)(?=### \w+ |\Z)", expected.read_text(encoding="utf8"), re.M | re.S)}
     jobs = [job for job in want if not selected or job[1] in selected]
     with tempfile.TemporaryDirectory() as work:
         with tarfile.open(version / "dlls.tar.gz") as tar:
             tar.extractall(work, filter="data")
-        got = run_all([(how, pathlib.Path(work) / f"{name}.dll") for how, name in jobs])
+        paths = [(how, pathlib.Path(work) / f"{name}.dll") for how, name in jobs]
+        got = run_all(paths)
+        # once more without others beside it: some use threads and clocks
+        got = [result if result[0] == want[job] else run(*path) for job, path, result in zip(jobs, paths, got)]
     wrong = 0
     for job, (out, err) in zip(jobs, got):
         if out == want[job]:
@@ -33,6 +36,7 @@ for version in sorted(p.parent for p in HERE.glob("*/expected.txt")):
         expected.write_text("".join(f"### {how} {name}\n{out}" for (how, name), out in want.items()), encoding="utf8")
     failed += wrong
     print(f"{version.name}: {len(jobs) - wrong}/{len(jobs)} runs")
-    if not jobs:
-        sys.exit("nothing to run")
+    ran += len(jobs)
+if not ran:
+    sys.exit("nothing to run")
 sys.exit(failed > 0 and not accept)

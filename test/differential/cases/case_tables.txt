@@ -4,9 +4,10 @@ class Num; def initialize(n) = @n = n; def ==(o) = (print("==(#{o.inspect})"); o
 class Txt; def to_str = "ab"; def ==(o) = (print("t==(#{o.inspect})"); o == "ab"); end
 class Sub < String; end
 def f(x) = case x when 1, 2 then :low when 2, :a then :dup when "ab", "é", "" then :text when "ab" then :never when -5, 9223372036854775807, -9223372036854775808 then :far when 9223372036854775808 then :big when 1.5 then :float when nil then :nil when Integer then :int when /b/ then $~[0] when :b, "z", 77 then :late else :none end
-values = [1, 2, 3, 1.0, 2.0, 1.5, 0.0, -0.0, :a, :b, "ab", "ab".b, Sub.new("ab"), "é", "é".b, "é".encode("ISO-8859-1"), "", "".encode("UTF-16LE"), "a\0b\0".dup.force_encoding("UTF-16LE"), "z", -5,
+values = [1, 2, 3, 1.0, 2.0, 1.5, 0.0, -0.0, :a, :b, "ab", "ab".b, Sub.new("ab"), "é", "é".b, "é".encode("ISO-8859-1"), "", "".encode("UTF-16LE"), "z", -5,
   2**63, 2**63 - 1, -2**63, 2**64 + 1, nil, true, false, Num.new(2), Num.new(77), Num.new("é"), Txt.new, Object, [1], {}, 1r, 2i, 1..2, 77, 78, Float::NAN]
 values.each { |v| print v.class, " ", f(v).inspect, "; " }; puts
+begin; f("a\0b\0".dup.force_encoding("UTF-16LE")); rescue => e; p e.class; end # by /b/
 def g(x) = case x when :a then 1 when :b then 2 when :"é" then 3 when :a then 4 end
 [:a, :b, :é, :"é ", nil, 1, "a", Txt.new, Num.new(1)].each { |v| p g(v) }
 def h(x) = case x when *[1, 2], 3 then :s when 4, *[], 5 then :t when 6 then :u when *%w[a b] then :v when "c" then :w end

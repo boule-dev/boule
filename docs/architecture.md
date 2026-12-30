@@ -832,7 +832,7 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   What it asks is whether there is CRuby's C API, so `mkmf.rb` sets `RUBY_ENGINE` to `"ruby"`, in the process of `extconf.rb` only. RubyGems and Bundler keep the real name in `Gem::ENGINE`
   for their directories. `host_cpu` in `RbConfig` is that of the C code, aarch64, on every machine, so gems do not choose files with instructions of x86.
 - **When the C files do not compile**, the gem is installed without them. Nothing says beforehand which functions a gem needs, and many gems have Ruby code to use instead.
-- **Installed extensions stay** when Boule changes. So a function of `Api` keeps its name and types, and what `c/boule.c` exports and calls keeps its form. A new export is missing in the old ones.
+- **Installed extensions stay** when Boule changes. So a function of `Api` keeps its name and types (`InterfaceTests` compares them with `test/compat/extensions.txt`; `UPDATE_INTERFACE` adds new ones), and what `c/boule.c` exports and calls keeps its form. A new export is missing in the old ones.
   `test/capi/signatures.py` compares the types with CRuby's headers, since Rilica only looks at names.
 - **Files.** `x.so.dll` stands for CRuby's `x.so`. `require` looks for it before `x.so`, and `Boule.CApi` is loaded with the first one. The two
   assemblies that it needs, `Rilica.Runtime.dll` and `Rilica.LinuxSyscalls.dll`, are next to Boule, once for all; what an extension uses of the C library, musl, is in the extension. C sees 64-bit Linux on every system.
@@ -1337,11 +1337,14 @@ version; until then the interface may still change.
 - IL refers to the `System.Runtime` that Boule itself was compiled for, not to `System.Private.CoreLib`, whose contents .NET may move.
 - A fix in the runtime reaches old DLLs at once. One in the compiler needs the DLL to be built again.
 
-Two tests guard this. `InterfaceTests` compares the marked members with `test/compat/interface.txt` and `test/compat/interface/*.txt`; after an addition, run it with
-`UPDATE_INTERFACE=<subject>`, which writes `interface/<subject>.txt`, and build again. Every member has to be used by a saved DLL, and a new one by a snippet in `test/differential`, so that
-the next DLLs have it. `test/compat/run.py` runs DLLs saved by earlier versions, also inside a Fiber, and compares what they print.
-Save new ones with `test/compat/save.py` for each stable release. Before 1.0, a change that breaks the interface raises `Oldest`
-and replaces the saved DLLs. What is gone stays in the list and gets a second line, `gone ...`, so that the number still goes up.
+Two tests guard this, and GitHub runs both for each pull request. `InterfaceTests` compares the marked members with `test/compat/interface.txt` and `test/compat/interface/*.txt`; after an addition,
+run it with `UPDATE_INTERFACE=<subject>`, which writes `interface/<subject>.txt`, and build again. Every member has to be used by a saved DLL, and a new one by a snippet in `test/differential`, so that
+the next DLLs have it. `test/compat/run.py` runs DLLs saved by earlier versions, also inside a Fiber, and compares what they print. It notices what no list of members shows: that a member means something else,
+or that its strings and numbers are written in another way. It can only do that for members that a saved DLL uses, so save new ones with `test/compat/save.py` for each release, previews too. Among
+them are two libraries for C#, one with a gem (`test/compat/gems`), because what such a DLL has beside its IL must stay readable too. Before 1.0, a change that breaks the interface raises `Oldest` and replaces
+the saved DLLs that are older. What is gone stays in the list and gets a second line, `gone ...`, so that the number still goes up.
+
+[C extensions](#c-extensions) that are installed have a list of their own, `test/compat/extensions.txt`, with the functions of `Boule.CApi.Api`.
 
 ## Regex (Loupe)
 

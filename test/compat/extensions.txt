@@ -1,0 +1,350 @@
+static Boule.CApi.Api.__rilica_calloc(System.Int64) : System.Int64
+static Boule.CApi.Api.__rilica_free(System.Int64) : System.Void
+static Boule.CApi.Api.__rilica_malloc(System.Int64) : System.Int64
+static Boule.CApi.Api.__rilica_malloc_usable_size(System.Int64) : System.Int64
+static Boule.CApi.Api.__rilica_realloc(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.__rilica_syscall(System.Int64, System.Int64, System.Int64, System.Int64, System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.boule_ary_len(System.Int64) : System.Int64
+static Boule.CApi.Api.boule_ary_ptr(System.Int64) : System.Int64
+static Boule.CApi.Api.boule_bug(System.Int64) : System.Void
+static Boule.CApi.Api.boule_category_warn(System.Int64, System.Int32, System.Int32) : System.Void
+static Boule.CApi.Api.boule_check_file(System.Int64, System.Int32, System.Int32) : System.Void
+static Boule.CApi.Api.boule_constant(System.Int64) : System.Int64
+static Boule.CApi.Api.boule_default_encoding(System.Int32) : System.Int32
+static Boule.CApi.Api.boule_define(System.Int64, System.Int64, System.Int64, System.Int32, System.Int32) : System.Void
+static Boule.CApi.Api.boule_enc_character(System.Int32, System.Int32) : System.Int64
+static Boule.CApi.Api.boule_enc_code(System.Int64, System.Int64, System.Int32) : System.Int32
+static Boule.CApi.Api.boule_enc_compatible(System.Int64, System.Int64, System.Int32) : System.Int32
+static Boule.CApi.Api.boule_enc_dummy(System.Int32) : System.Int32
+static Boule.CApi.Api.boule_enc_length(System.Int64, System.Int64, System.Int32) : System.Int32
+static Boule.CApi.Api.boule_enc_lengths(System.Int32) : System.Int32
+static Boule.CApi.Api.boule_enc_name(System.Int32) : System.Int64
+static Boule.CApi.Api.boule_enc_put(System.Int32, System.Int64, System.Int32) : System.Int32
+static Boule.CApi.Api.boule_enc_start(System.Int64, System.Int64, System.Int64, System.Int32) : System.Int64
+static Boule.CApi.Api.boule_enc_strlen(System.Int64, System.Int64, System.Int32) : System.Int64
+static Boule.CApi.Api.boule_encoding(System.Int32) : System.Int64
+static Boule.CApi.Api.boule_fatal(System.Int64) : System.Void
+static Boule.CApi.Api.boule_global(System.Int32) : System.Int64
+static Boule.CApi.Api.boule_known_symbol(System.Int64) : System.Int64
+static Boule.CApi.Api.boule_leave() : System.Void
+static Boule.CApi.Api.boule_open_mode(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.boule_rescue(System.Int64, System.Int64, System.Int64, System.Int64, System.Int32, System.Int64) : System.Int64
+static Boule.CApi.Api.boule_return() : System.Void
+static Boule.CApi.Api.boule_same_type(System.Int64, System.Int64) : System.Int32
+static Boule.CApi.Api.boule_str_add(System.Int64, System.Int64, System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.boule_str_convert(System.Int64, System.Int32, System.Int32) : System.Int64
+static Boule.CApi.Api.boule_str_len(System.Int64) : System.Int64
+static Boule.CApi.Api.boule_str_ptr(System.Int64) : System.Int64
+static Boule.CApi.Api.boule_str_terminate(System.Int64) : System.Void
+static Boule.CApi.Api.boule_struct_define(System.Int64, System.Int64, System.Int32, System.Int64) : System.Int64
+static Boule.CApi.Api.boule_struct_members(System.Int64) : System.Int32
+static Boule.CApi.Api.boule_wait_begin(System.Int64, System.Int64, System.Int32) : System.Int32
+static Boule.CApi.Api.boule_wait_end(System.Int32) : System.Void
+static Boule.CApi.Api.boule_wait_for_file(System.Int32, System.Int32, System.Double) : System.Int64
+static Boule.CApi.Api.boule_warn(System.Int64, System.Int32) : System.Void
+static Boule.CApi.Api.rb_Array(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_Float(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_Hash(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_Integer(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_Rational(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_String(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_absint_singlebit_p(System.Int64) : System.Int32
+static Boule.CApi.Api.rb_absint_size(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_alloc_tmp_buffer(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_alloc_tmp_buffer_with_count(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_any_to_s(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_apply(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_cat(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_clear(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_concat(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_delete_at(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_dup(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_entry(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_includes(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_join(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_new_capa(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_new_from_values(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_pop(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_push(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_replace(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_resize(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_reverse(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_shift(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_store(System.Int64, System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_ary_subseq(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ary_unshift(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_assoc_new(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_backref_get() : System.Int64
+static Boule.CApi.Api.rb_backref_set(System.Int64) : System.Void
+static Boule.CApi.Api.rb_big2ll(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_big2str(System.Int64, System.Int32) : System.Int64
+static Boule.CApi.Api.rb_big2ull(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_big_cmp(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_big_norm(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_big_sign(System.Int64) : System.Int32
+static Boule.CApi.Api.rb_block_call(System.Int64, System.Int64, System.Int32, System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_block_given_p() : System.Int32
+static Boule.CApi.Api.rb_block_proc() : System.Int64
+static Boule.CApi.Api.rb_call_super(System.Int32, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_call_super_kw(System.Int32, System.Int64, System.Int32) : System.Int64
+static Boule.CApi.Api.rb_catch(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_catch_obj(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_check_array_type(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_check_convert_type(System.Int64, System.Int32, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_check_funcall(System.Int64, System.Int64, System.Int32, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_check_hash_type(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_check_string_type(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_check_type(System.Int64, System.Int32) : System.Void
+static Boule.CApi.Api.rb_check_typeddata(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_class2name(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_class_inherited_p(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_class_name(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_class_new(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_class_new_instance(System.Int32, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_class_new_instance_kw(System.Int32, System.Int64, System.Int64, System.Int32) : System.Int64
+static Boule.CApi.Api.rb_class_of(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_class_path(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_const_defined(System.Int64, System.Int64) : System.Int32
+static Boule.CApi.Api.rb_const_defined_at(System.Int64, System.Int64) : System.Int32
+static Boule.CApi.Api.rb_const_get(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_const_get_at(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_const_set(System.Int64, System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_convert_type(System.Int64, System.Int32, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_copy_generic_ivar(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_cstr2inum(System.Int64, System.Int32) : System.Int64
+static Boule.CApi.Api.rb_cstr_to_dbl(System.Int64, System.Int32) : System.Double
+static Boule.CApi.Api.rb_cstr_to_inum(System.Int64, System.Int32, System.Int32) : System.Int64
+static Boule.CApi.Api.rb_cvar_get(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_cvar_set(System.Int64, System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_data_object_wrap(System.Int64, System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_data_object_zalloc(System.Int64, System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_data_typed_object_wrap(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_data_typed_object_zalloc(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_define_alias(System.Int64, System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_define_alloc_func(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_define_class(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_define_class_under(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_define_const(System.Int64, System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_define_module(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_define_module_under(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_during_gc() : System.Int32
+static Boule.CApi.Api.rb_enc_associate_index(System.Int64, System.Int32) : System.Int64
+static Boule.CApi.Api.rb_enc_find_index(System.Int64) : System.Int32
+static Boule.CApi.Api.rb_enc_get_index(System.Int64) : System.Int32
+static Boule.CApi.Api.rb_enc_set_index(System.Int64, System.Int32) : System.Void
+static Boule.CApi.Api.rb_enc_str_asciionly_p(System.Int64) : System.Int32
+static Boule.CApi.Api.rb_enc_str_coderange(System.Int64) : System.Int32
+static Boule.CApi.Api.rb_ensure(System.Int64, System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_enumeratorize(System.Int64, System.Int64, System.Int32, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_enumeratorize_with_size(System.Int64, System.Int64, System.Int32, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_errinfo() : System.Int64
+static Boule.CApi.Api.rb_error_arity(System.Int32, System.Int32, System.Int32) : System.Void
+static Boule.CApi.Api.rb_error_frozen_object(System.Int64) : System.Void
+static Boule.CApi.Api.rb_exc_new_str(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_exc_raise(System.Int64) : System.Void
+static Boule.CApi.Api.rb_f_sprintf(System.Int32, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_fiber_current() : System.Int64
+static Boule.CApi.Api.rb_filesystem_encindex() : System.Int32
+static Boule.CApi.Api.rb_float_new(System.Double) : System.Int64
+static Boule.CApi.Api.rb_float_new_in_heap(System.Double) : System.Int64
+static Boule.CApi.Api.rb_float_value(System.Int64) : System.Double
+static Boule.CApi.Api.rb_frame_this_func() : System.Int64
+static Boule.CApi.Api.rb_free_tmp_buffer(System.Int64) : System.Void
+static Boule.CApi.Api.rb_funcallv(System.Int64, System.Int64, System.Int32, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_funcallv_kw(System.Int64, System.Int64, System.Int32, System.Int64, System.Int32) : System.Int64
+static Boule.CApi.Api.rb_funcallv_public(System.Int64, System.Int64, System.Int32, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_gc_adjust_memory_usage(System.Int64) : System.Void
+static Boule.CApi.Api.rb_gc_location(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_gc_mark(System.Int64) : System.Void
+static Boule.CApi.Api.rb_gc_mark_maybe(System.Int64) : System.Void
+static Boule.CApi.Api.rb_gc_mark_movable(System.Int64) : System.Void
+static Boule.CApi.Api.rb_gc_register_address(System.Int64) : System.Void
+static Boule.CApi.Api.rb_gc_register_mark_object(System.Int64) : System.Void
+static Boule.CApi.Api.rb_gc_unregister_address(System.Int64) : System.Void
+static Boule.CApi.Api.rb_gc_writebarrier(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_gc_writebarrier_unprotect(System.Int64) : System.Void
+static Boule.CApi.Api.rb_get_alloc_func(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_get_path(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_global_variable(System.Int64) : System.Void
+static Boule.CApi.Api.rb_gv_get(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_gv_set(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_hash(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_hash_aref(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_hash_aset(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_hash_bulk_insert(System.Int64, System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_hash_clear(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_hash_delete(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_hash_dup(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_hash_foreach(System.Int64, System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_hash_freeze(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_hash_lookup(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_hash_lookup2(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_hash_new() : System.Int64
+static Boule.CApi.Api.rb_hash_new_capa(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_hash_set_ifnone(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_hash_size(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_hash_size_num(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_id2name(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_id2str(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_id2sym(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_include_module(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_inspect(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_int2big(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_int2inum(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_int_positive_pow(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_integer_pack(System.Int64, System.Int64, System.Int64, System.Int64, System.Int64, System.Int32) : System.Int32
+static Boule.CApi.Api.rb_integer_unpack(System.Int64, System.Int64, System.Int64, System.Int64, System.Int32) : System.Int64
+static Boule.CApi.Api.rb_intern2(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_io_closed_p(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_io_descriptor(System.Int64) : System.Int32
+static Boule.CApi.Api.rb_io_flush(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_io_print(System.Int32, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_io_puts(System.Int32, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_io_timeout(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_io_wait(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_io_write(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_iter_break() : System.Void
+static Boule.CApi.Api.rb_iter_break_value(System.Int64) : System.Void
+static Boule.CApi.Api.rb_iv_get(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_iv_set(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ivar_defined(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ivar_get(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ivar_set(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_jump_tag(System.Int32) : System.Void
+static Boule.CApi.Api.rb_keyword_given_p() : System.Int32
+static Boule.CApi.Api.rb_lastline_get() : System.Int64
+static Boule.CApi.Api.rb_lastline_set(System.Int64) : System.Void
+static Boule.CApi.Api.rb_ll2inum(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_locale_encindex() : System.Int32
+static Boule.CApi.Api.rb_marshal_dump(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_marshal_load(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_match_busy(System.Int64) : System.Void
+static Boule.CApi.Api.rb_memhash(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_method_boundp(System.Int64, System.Int64, System.Int32) : System.Int32
+static Boule.CApi.Api.rb_mod_ancestors(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_mod_name(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_module_new() : System.Int64
+static Boule.CApi.Api.rb_num2dbl(System.Int64) : System.Double
+static Boule.CApi.Api.rb_num2int(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_num2ll(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_num2long(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_num2uint(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_num2ull(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_num2ulong(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_alloc(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_as_string(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_call_init(System.Int64, System.Int32, System.Int64) : System.Void
+static Boule.CApi.Api.rb_obj_call_init_kw(System.Int64, System.Int32, System.Int64, System.Int32) : System.Void
+static Boule.CApi.Api.rb_obj_class(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_classname(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_clone(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_dup(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_freeze(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_freeze_inline(System.Int64) : System.Void
+static Boule.CApi.Api.rb_obj_frozen_p(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_hide(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_instance_variables(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_is_instance_of(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_is_kind_of(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_is_proc(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_method(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_obj_method_arity(System.Int64, System.Int64) : System.Int32
+static Boule.CApi.Api.rb_obj_respond_to(System.Int64, System.Int64, System.Int32) : System.Int32
+static Boule.CApi.Api.rb_out_of_int(System.Int64) : System.Void
+static Boule.CApi.Api.rb_path2class(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_path_to_class(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_prepend_module(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_proc_call(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_proc_call_with_block(System.Int64, System.Int32, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_proc_new(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_protect(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_range_values(System.Int64, System.Int64, System.Int64, System.Int64) : System.Int32
+static Boule.CApi.Api.rb_rational_den(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_rational_new(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_rational_num(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_reg_new_str(System.Int64, System.Int32) : System.Int64
+static Boule.CApi.Api.rb_reg_nth_match(System.Int32, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_require(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_respond_to(System.Int64, System.Int64) : System.Int32
+static Boule.CApi.Api.rb_set_errinfo(System.Int64) : System.Void
+static Boule.CApi.Api.rb_singleton_class(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str2inum(System.Int64, System.Int32) : System.Int64
+static Boule.CApi.Api.rb_str_append(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_buf_append(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_buf_new(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_capacity(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_cat(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_concat(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_drop_bytes(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_dup(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_encode(System.Int64, System.Int64, System.Int32, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_encode_ospath(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_equal(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_format(System.Int32, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_freeze(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_inspect(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_intern(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_locktmp(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_modify(System.Int64) : System.Void
+static Boule.CApi.Api.rb_str_modify_expand(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_str_new(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_new_frozen(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_new_shared(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_new_with_class(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_plus(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_replace(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_resize(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_resurrect(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_set_len(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_str_split(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_subseq(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_substr(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_tmp_new(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_to_dbl(System.Int64, System.Int32) : System.Double
+static Boule.CApi.Api.rb_str_to_interned_str(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_str_to_inum(System.Int64, System.Int32, System.Int32) : System.Int64
+static Boule.CApi.Api.rb_str_unlocktmp(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_string_value(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_string_value_ptr(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_struct_alloc(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_struct_aref(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_struct_aset(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_struct_getmember(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_struct_members(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_struct_size(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_sym2id(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_sym2str(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_sym_to_s(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_syserr_new_str(System.Int32, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_thread_check_ints() : System.Void
+static Boule.CApi.Api.rb_thread_current() : System.Int64
+static Boule.CApi.Api.rb_thread_local_aref(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_thread_local_aset(System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_throw(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_throw_obj(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_to_encoding_index(System.Int64) : System.Int32
+static Boule.CApi.Api.rb_to_id(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_to_int(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_to_symbol(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_typeddata_inherited_p(System.Int64, System.Int64) : System.Int32
+static Boule.CApi.Api.rb_typeddata_is_kind_of(System.Int64, System.Int64) : System.Int32
+static Boule.CApi.Api.rb_uint2big(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_uint2inum(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_ull2inum(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_undef(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_undef_alloc_func(System.Int64) : System.Void
+static Boule.CApi.Api.rb_undef_method(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.rb_unexpected_type(System.Int64, System.Int32) : System.Void
+static Boule.CApi.Api.rb_yield(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_yield_splat(System.Int64) : System.Int64
+static Boule.CApi.Api.rb_yield_values2(System.Int32, System.Int64) : System.Int64
+static Boule.CApi.Api.ruby_malloc_size_overflow(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.ruby_stack_check() : System.Int32
+static Boule.CApi.Api.ruby_strdup(System.Int64) : System.Int64
+static Boule.CApi.Api.ruby_vm_at_exit(System.Int64) : System.Void
+static Boule.CApi.Api.ruby_xcalloc(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.ruby_xfree(System.Int64) : System.Void
+static Boule.CApi.Api.ruby_xmalloc(System.Int64) : System.Int64
+static Boule.CApi.Api.ruby_xmalloc2(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.ruby_xrealloc(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.ruby_xrealloc2(System.Int64, System.Int64, System.Int64) : System.Int64
