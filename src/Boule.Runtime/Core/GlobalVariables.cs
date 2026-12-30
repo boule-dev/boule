@@ -185,7 +185,7 @@ public static partial class RT
             var s = SetTitle(v);
             program.Value = s.Frozen ? s : Frozen(s.Copy());
         });
-        Define(["$-i"], Nil);
+        Define(["$-i"], () => Send(argumentFiles, "inplace_mode"), (_, v) => Send(argumentFiles, "inplace_mode=", v));
         Define(["$$"], () => (long)Environment.ProcessId);
         SetSwitches(false, false, false);
         Define(["$*"], () => CObject.K.TryGetValue("ARGV", out var arguments) ? arguments : Nil);

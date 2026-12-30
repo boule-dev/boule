@@ -49,7 +49,8 @@ sealed class RubyOptions
     public string Source, // encodings
         External,
         Internal,
-        FieldSeparator; // -F
+        FieldSeparator, // -F
+        InPlace; // -i: what the names of the originals get at the end
     byte[] separator = lineFeed, // $/, by -0; null for the whole file
         endOfLines; // $\, by -l
     static readonly byte[] lineFeed = [(byte)'\n'];
@@ -235,7 +236,10 @@ sealed class RubyOptions
                 case 's':
                     Switches = true;
                     break;
-                case 'i' or 'y':
+                case 'i':
+                    InPlace = rest;
+                    return;
+                case 'y':
                     throw new Mistake($"-{c} is not in Boule yet");
                 default:
                     throw new Mistake($"invalid option -{c}  (-h will show valid options)");
@@ -572,6 +576,8 @@ sealed class RubyOptions
             Global("$/", Separator(separator));
         if (Wrapped.HasFlag(Wrap.Lines))
             Global("$\\", Separator(endOfLines));
+        if (InPlace != null)
+            Global("$-i", new RString(InPlace));
         if (FieldSeparator != null)
             Global("$;", RT.Send(RT.CObject.K["Regexp"], "new", new RString(FieldSeparator)));
         RT.SetSwitches(Wrapped.HasFlag(Wrap.Split), Wrapped.HasFlag(Wrap.Lines), Wrapped.HasFlag(Wrap.Print));

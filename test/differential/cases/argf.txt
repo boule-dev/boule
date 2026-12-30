@@ -36,3 +36,74 @@ def lines = ("k" =~ /k/; [ARGF.gets, $_, $~[0], ARGF.readline, $_, ARGF.gets, $_
 file = "/tmp/argf_last_line_#{$$}"; File.write(file, "one\ntwo\n"); ARGV.replace([file])
 p lines, $_
 File.delete(file)
+### files_changed_in_place
+require "tmpdir"
+def files = (Dir.children(".").sort.each { |f| STDOUT.puts "#{f}: #{File.read(f).inspect}" if File.file?(f) }; STDOUT.puts)
+def fresh(*names)
+  $stdout = STDOUT
+  Dir.children(".").each { |f| File.file?(f) ? File.delete(f) : Dir.rmdir(f) }
+  File.write("x", "ab\ncd")
+  File.write("y", "ef\n")
+  ARGV.replace(names)
+end
+Dir.mktmpdir do |dir|
+  Dir.chdir(dir) do
+    p $-i, ARGF.inplace_mode
+    $-i = ".bak"
+    p $-i, ARGF.inplace_mode
+    fresh "x", "y"
+    while (line = gets)
+      print line.upcase
+    end
+    puts "after the end" # still in the last file
+    $stdout.flush
+    files
+
+    ARGF.inplace_mode = ""
+    p $-i
+    fresh "x", "y"
+    File.chmod(0750, "x")
+    while (line = gets)
+      ARGF.write ARGF.lineno, line
+    end
+    p ARGF.write("a") rescue STDOUT.puts "#{$!.class}: #{$!.message}"
+    $stdout.close
+    files
+    STDOUT.puts File.stat("x").mode.to_s(8)
+
+    fresh "x", "y"
+    print gets
+    ARGF.skip
+    print "next: ", gets
+    $stdout.flush
+    files
+
+    fresh "d", "x"
+    Dir.mkdir("d")
+    $stderr = $stdout
+    print gets.upcase, gets
+    $stdout.flush
+    files
+
+    fresh "nothing", "x"
+    p((gets rescue $!.class))
+    print gets, gets, gets
+    $stdout.close
+    files
+
+    # what was printed is in the file when ARGF reads again
+    fresh "x", "y"
+    sizes = []
+    while gets
+      sizes << File.size("x")
+      print "abc"
+    end
+    begin; ARGF.inplace_mode = "a\0"; rescue ArgumentError; STDOUT.puts $!.message; end
+    STDOUT.puts sizes.inspect
+    $stdout.close
+
+    $-i = nil
+    fresh "x"
+    p gets, $-i, ARGF.inplace_mode
+  end
+end

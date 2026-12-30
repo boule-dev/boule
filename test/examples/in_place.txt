@@ -1,0 +1,12 @@
+one.txt:
+  color
+  red
+one.txt.bak:
+  colour
+  red
+two.txt:
+  red
+  blue
+two.txt:
+  1 red
+  2 blue

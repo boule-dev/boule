@@ -84,6 +84,13 @@ d
 -pe '$_.upcase!' < in
 -lpe '$_ = $_.size.to_s' < in
 -lane 'print $F.reverse.join(" ")' < in
+-i.bak -pe 'BEGIN { $f = "ip#{$$}"; File.write($f, "a:b\nc"); ARGV << $f }; END { $stdout.flush; STDOUT.puts $-i, *Dir[$f + "*"].map { |f| File.read(f).inspect } }; $_.upcase!'
+-ne 'BEGIN { $f = "ip#{$$}"; File.write($f, "a:b\nc"); ARGV << $f }; END { $stdout.flush; STDOUT.puts $-i, *Dir[$f + "*"].map { |f| File.read(f).inspect } }; puts $_' -i
+-F: -ai -lne 'BEGIN { $f = "ip#{$$}"; File.write($f, "a:b\nc"); ARGV << $f }; END { $stdout.flush; STDOUT.puts $-i, *Dir[$f + "*"].map { |f| File.read(f).inspect } }; p $F' -W1
+-p -i -e 'BEGIN { $f = "ip#{$$}"; File.write($f, "a:b\nc"); ARGV << $f }; END { $stdout.flush; STDOUT.puts $-i, *Dir[$f + "*"].map { |f| File.read(f).inspect } }; exit if $. == 2'
+-i -pe 'STDOUT.sync = true' < in
+-i -e 'ARGV.push "-"; p gets, ARGF.filename, ARGF.eof? rescue p $!' < in
+RUBYOPT=-i -e 1
 -F'b|e' -ane 'p $F' < in
 -lne 'p $_; END { p $. }' in in
 -0777 -ne 'p $_' < in
