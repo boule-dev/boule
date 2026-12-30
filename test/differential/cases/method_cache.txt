@@ -79,3 +79,30 @@ threads = 4.times.map { Thread.new { last = 0; ok = true; until stop; v = o.send
 stop = true
 threads.each(&:join)
 p 4.times.map { seen.pop }.uniq
+### sites_after_many_changes
+# the same calls after changes of one method and of ancestors, in turn
+module Low; def v = [:low, super]; end
+module High; def v = [:high, super]; end
+module Late; def v = [:late]; def w = :late_w; end
+class Base; attr_accessor :a; def v = :base; def method_missing(n, *) = [:missing, n]; def respond_to_missing?(*) = true; end
+class Sub < Base; end
+class Other; include Late; attr_accessor :a; end
+def call(o) = [o.v, o.w, (o.a = 1; o.a), o.v]
+os = [Base.new, Sub.new, Other.new]
+show = -> { 2.times { p os.map { |o| call(o) } } }
+show.()
+Base.define_method(:v) { :again }; show.()
+Base.include(Late); show.()
+Sub.include(Low); show.()
+Sub.define_method(:v) { [:sub, super()] }; show.()
+Base.prepend(High); show.()
+os[0].extend(Low); show.()
+os[2].singleton_class.prepend(Module.new { def a = :hidden }); show.()
+class Late::Unused; end
+Late.define_method(:w) { :changed }; show.()
+Base.class_eval { undef_method :w }; show.()
+Low.include(Module.new { def w = :low_w }); Sub.include(Low); show.()
+Sub.send(:remove_method, :v); show.()
+Base.define_method(:a) { :no_attribute }; Base.include(Module.new); show.()
+50.times { |i| Base.define_method(:v) { i }; os[1].v[0] == :low or raise; Base.include(Module.new) }
+show.()
