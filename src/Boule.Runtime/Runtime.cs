@@ -2735,6 +2735,9 @@ public sealed class Site
     public bool Fresh;
     public bool Reg;
 
+    /// <summary>It is in RT.filledSites.</summary>
+    internal bool Filled;
+
     /// <summary>The last protected method called here, which depends on the class of the caller's self.</summary>
     internal ProtectedCall Protected;
 
@@ -3078,6 +3081,9 @@ public static partial class RT
     [ThreadStatic]
     internal static RObject CurError;
     static readonly Dictionary<string, List<Site>> sites = new();
+
+    /// <summary>Those that know a method. Only they have to forget something when ancestors change, which a large program does thousands of times while it starts.</summary>
+    static readonly List<Site> filledSites = [];
 
     // ---- fast paths, inlined into emitted IL by the JIT
     [MethodImpl(256)]
@@ -4288,7 +4294,14 @@ public static partial class RT
                 l.Add(s);
             }
             if (epoch == MethodEpoch) // otherwise t may be out of date already
+            {
                 s.E = any ? new Entry(c, t, s.E) : new Entry(c, active, t, s.E);
+                if (!s.Filled)
+                {
+                    s.Filled = true;
+                    filledSites.Add(s);
+                }
+            }
         }
         return t;
     }
@@ -4380,9 +4393,11 @@ public static partial class RT
                 Interlocked.Increment(ref AncestorsEpoch); // first, or Find could keep what it found with the old ones
             Interlocked.Increment(ref MethodEpoch);
             if (n == null)
-                foreach (var l in sites.Values)
-                foreach (var s in l)
-                    (s.E, s.At, s.Attributes, s.Moves) = (Entry.Invalid, AttributeAt.Never, 0, 0);
+            {
+                foreach (var s in filledSites)
+                    (s.E, s.At, s.Attributes, s.Moves, s.Filled) = (Entry.Invalid, AttributeAt.Never, 0, 0, false);
+                filledSites.Clear();
+            }
             else if (sites.TryGetValue(n, out var l))
                 foreach (var s in l)
                     (s.E, s.At, s.Attributes, s.Moves) = (Entry.Invalid, AttributeAt.Never, 0, 0);

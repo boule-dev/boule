@@ -178,7 +178,7 @@ Every method and block becomes a sealed class that overrides `Raw0..3/RawN` **an
   allocate. The same calls through delegates allocate a `Task` each.
 - A closure *is* the block object: its fields are the captured environment and `self`. Only captured locals live in an `Env`.
 - `Site` is a per-call-site polymorphic inline cache. Redefining a method resets the affected sites, so the hot path carries no
-  version check.
+  version check. `include`, `extend` and `prepend` reset all that know a method (`filledSites`), not all there are: Rails has far over 10,000 of them and calls these thousands of times while it starts.
 - `RClass.Find` is for what looks a method up each time: `send`, `respond_to?`, `method_missing`, C# code. It remembers 16 to 1024 names for
   each class together with the `RT.MethodEpoch` they were found in, and reads them without a lock. Every change to methods or ancestors raises that number.
 - Copy arguments and other small arrays with `RT.Copied` and `RT.Joined`, not with `a[1..]` or `[.. a, .. b]`. .NET copies references with a call
