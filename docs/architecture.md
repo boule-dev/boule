@@ -613,7 +613,7 @@ false, as in CRuby for functions that a system lacks. No method returns a number
 - A Ruby file that needs C# starts with `Primitive.load_library "StringIO"`. That calls `Define()` of the class
   `Boule.StandardLibrary.StringIO`. The assembly is loaded by the first such call, so other programs do not pay for it. If the objects of a
   class have C# fields, `Define` sets `RClass.Allocator`. It gets the class from `LibraryClass`, because the program may have begun it already. The assembly sees the internals of the runtime, so both are always released together.
-- `require "x.so"` also finds a Ruby file `x.so.rb`. `$LOADED_FEATURES` and `resolve_feature_path` call it `x.so`, so libraries that are only C in CRuby, such as `etc`, have such a name. So the unchanged Ruby files of a library that is partly in C, such as psych and bigdecimal, get
+- `require "x.so"` also finds a Ruby file `x.so.rb`. `$LOADED_FEATURES` and `resolve_feature_path` call it `x.so.dll`, the end that `RbConfig` names, so libraries that are only C in CRuby, such as `etc`, have such a name. So the unchanged Ruby files of a library that is partly in C, such as psych and bigdecimal, get
   Boule's file in place of the C part.
 - `Compression` in `src/Boule.StandardLibrary` is zlib in C#. .NET's own compresses to other bytes, and cannot continue after damaged data (`Inflate#sync`) or
   copy a stream. `ZlibStream` gives the output as much room each time as CRuby does, because the size of stored blocks depends on it.
