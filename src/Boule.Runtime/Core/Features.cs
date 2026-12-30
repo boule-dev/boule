@@ -544,7 +544,7 @@ public static partial class RT
 
     /// <summary>What a file can be called that require finds by a name. A Ruby file anywhere goes before a native library.</summary>
     static string[] NamesFor(string name) =>
-        name.EndsWith(".rb") ? [name]
+        name.EndsWith(".rb") || name.EndsWith(CompiledExtension) ? [name]
         : name.EndsWith(".so") || name.EndsWith(".o") // psych.so.rb is psych.so for Boule
             ? [Path.ChangeExtension(name, CompiledExtension), Path.ChangeExtension(name, ".so"), Path.ChangeExtension(name, ".so.rb")]
         : [name + ".rb", name + CompiledExtension, name + ".so", name + ".so.rb"];
@@ -756,6 +756,7 @@ public static partial class RT
         ("/action_dispatch/middleware/exception_wrapper.rb", "boule/rails/exception_wrapper.rb"),
         ("/skiptrace.rb", "boule/bindex.rb"),
         ("/bootsnap/cli.rb", "boule/bootsnap_cli.rb"),
+        ("/mini_racer/version.rb", "boule/mini_racer.rb"),
     ];
 
     /// <summary>What a require does next.</summary>

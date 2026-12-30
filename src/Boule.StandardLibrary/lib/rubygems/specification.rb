@@ -128,7 +128,7 @@ class Gem::Specification
 
   # Whether `require file` finds something in this gem
   def contains_requirable_file?(file)
-    names = file.end_with?(".rb") ? [file] : file.end_with?(".so") ? [file, "#{file}.dll"] : ["#{file}.rb", "#{file}.so.dll", "#{file}.so"]
+    names = file.end_with?(".rb", ".so.dll") ? [file] : file.end_with?(".so") ? [file, "#{file}.dll"] : ["#{file}.rb", "#{file}.so.dll", "#{file}.so"]
     full_require_paths.any? { |d| names.any? { |n| File.file?(File.join(d, n)) } }
   end
 

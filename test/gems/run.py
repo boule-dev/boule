@@ -562,6 +562,12 @@ create_makefile('needy')
     "cpp/cpp.gemspec": GEMSPEC.format(name="cpp", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
     "cpp/ext/extconf.rb": """require 'mkmf'
 p [have_func('rb_str_new'), have_func('rb_no'), have_library('m', 'floor'), have_library('nothing'), check_sizeof('long'), pkg_config('nothing')]
+# rmagick says so for its files, and numo-narray deletes all object files before it compiles
+flags = $CPPFLAGS
+$CPPFLAGS += ' -x c++'
+p try_link("class A {}; int main() { return sizeof(A) - 1; }")
+$CPPFLAGS = flags
+$cleanfiles << '*.o'
 create_makefile('cpp')
 """,
     # Extensions that find another OpenSSL than .NET: an old one, which has almost nothing, and one from the future
@@ -1058,7 +1064,7 @@ NATIVE_STEPS = [
     ("cpp", "CXX=no-c++ boule gem pristine cpp", 0, ["there is no compiler for C++", "`boule gem pristine cpp` compiles it"]),
     (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/cpp-0.1.0/gem_make.out", 0, ["Compiled to IL:\n", "\nCompiled to machine code:\n"]),
     ("cpp", "boule gem pristine cpp", 0, ["cpp-0.1.0 cannot be compiled to IL, so it is compiled to machine code", "!WARNING"]),
-    (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/cpp-0.1.0/gem_make.out", 0, ["[true, false, true, false, 8, nil]\n"]),
+    (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/cpp-0.1.0/gem_make.out", 0, ["[true, false, true, false, 8, nil]\n", "\ntrue\n"]),
     (".", "boule -e 'require \"cpp\"; p Cpp.half(\"four\"), (Cpp.half(\"odd\") rescue $!)'", 0, ["2\n#<ArgumentError: odd: odd>\n"]),
     # the number of a file of Ruby means nothing to the C library of IL
     ("waiter", "boule gem build waiter.gemspec && BOULE_C_EXTENSIONS=il boule gem install --local waiter-0.1.0.gem", 0,
@@ -1080,6 +1086,10 @@ NATIVE_STEPS = [
     ("counter", "boule gem build counter.gemspec && BOULE_C_EXTENSIONS=native BOULE_CLANG=no-clang CC='cc -DNOTHING' boule gem install --local counter-0.1.0.gem", 0, ["1 gem installed", "!WARNING"]),
     (".", "boule -e 'require \"counter\"; p Counter.square(7), Counter.twice(\"banana\", \"a\"), (Counter.twice(\"a\", \"bc\") rescue $!)'", 0, ["49\n6\n#<ArgumentError: 2 characters>"]),
     (".", "head -c 4 ../.local/share/gem/boule/4.0.0/gems/counter-0.1.0/lib/counter/counter.so.dll; grep -a DNOTHING ../.local/share/gem/boule/4.0.0/extensions/*/*/counter-0.1.0/gem_make.out", 0, [MACHINE_CODE, "cc -DNOTHING"]),
+    # sassc and mini_racer look for their files themselves
+    (".", "boule -e 'gem \"counter\"; f = \"#{Gem.loaded_specs[\"counter\"].full_require_paths.last}/counter/counter.#{RbConfig::CONFIG[\"DLEXT\"]}\"; p File.file?(f), require(f), "
+     "require(\"counter/counter.#{RbConfig::CONFIG[\"DLEXT\"]}\"), require(\"counter/counter.so\"), Counter.square(3)'", 0, ["true\ntrue\nfalse\nfalse\n9\n"]),
+    (".", "boule -e 'p require(\"counter/counter.#{RbConfig::CONFIG[\"DLEXT\"]}\"), Counter.square(4)'", 0, ["true\n16\n"]), # without the gem being active
     # the gems that extconf.rb finds are Boule's, although RUBY_ENGINE is "ruby" there
     (".", "tail -n +4 ../.local/share/gem/boule/4.0.0/extensions/*/*/counter-0.1.0/gem_make.out", 0, ["\n\"boule\"\n"]),
     # the extension gets .NET's OpenSSL. On a Mac, .NET has none
