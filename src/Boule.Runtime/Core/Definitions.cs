@@ -43,7 +43,7 @@ public static partial class RT
     /// Whether a method is one that home has had from the start, or a copy of it, as public and alias make. Not if the program has opened that class and
     /// defined its own.
     /// </summary>
-    static bool IsFirst(Code m, RClass home) => m.Owner == home && (!home.M.Changed || home.M.Original(m.Name, out var first) && first.Origin == m.Origin);
+    internal static bool IsFirst(Code m, RClass home) => m.Owner == home && (!home.M.Changed || home.M.Original(m.Name, out var first) && first.Origin == m.Origin);
 
     /// <summary>Tells the program about a method that was added, removed or undefined, if it wants to know.</summary>
     internal static void Tell(RClass c, string name, string what)
@@ -232,7 +232,7 @@ public static partial class RT
         if (!c.Has(name, out var old) || old is Undef)
             throw NameErr($"method '{name}' not defined in {c.Label}", c, RSymbol.Get(name));
         c.M.Remove(name, out _);
-        Invalidate(name);
+        Invalidate(name == "method_missing" ? null : name); // calls of any name can have found it, as in Def
         if (name == "to_s")
             LookForOwnToS();
         Tell(c, name, "removed");
@@ -458,6 +458,8 @@ public static partial class RT
     static Code LookFromSlow(Site s, Value r, Value self, Refinements active, Code home)
     {
         var c = ClassOf(r);
+        if (s.Many && home == null && FindOfMany(s, r, c) is { } found)
+            return found;
         for (var e = s.E; e != null; e = e.Next)
             if (e.Cls == c || e.RefinedCls == c && e.Refs == active)
                 return e.T;

@@ -31,3 +31,8 @@ flagged[q]
 end
 [method(:puts), [].method(:push), method(:catch), "".method(:upcase), {}.method(:any?)].each { |m| t { m.source_location } }
 tap { t { caller(1, 1)[0][/in .*/] }; t { caller_locations(1, 1)[0].label } }
+### define_method_with_some_parameters
+class W; define_method(:d2) { |a, b| [a, b] }; define_method(:d3) { |a, b, c = 3| [a, b, c] }; define_method(:dk) { |a, k: 1| [a, k] }; define_method(:db) { |a, b, &c| c.call(a, b) }; end
+w = W.new
+p w.d2(1, 2), w.d3(1, 2), w.d3(1, 2, 4), w.dk(1, k: 2), w.db(1, 2) { |x, y| x + y }
+[-> { w.d2(1) }, -> { w.d2(1, 2, 3) }, -> { w.d3(1) }, -> { w.d2([1, 2], 3) }, -> { w.d2([1, 2]) }].each { |q| p((q.call rescue $!.message)) }

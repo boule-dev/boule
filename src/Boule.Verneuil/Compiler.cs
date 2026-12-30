@@ -2301,15 +2301,19 @@ public sealed class Compiler
 
     /// <summary>Whether a method with these parameters reads its keywords with KwGet, and so takes a KwNames.</summary>
     internal static bool TakesNames(ParametersNode p) =>
-        (p.keywords.Length > 0 || p.keyword_rest is KeywordRestParameterNode)
-        && p.keyword_rest is not ForwardingParameterNode
+        (p.keywords.Length > 0 || p.keyword_rest is KeywordRestParameterNode or ForwardingParameterNode)
         && !p.keywords.Any(k => IsRepeated(p, k, NameOf(k)));
+
+    /// <summary>In place of the names of a call: it has `...`, and only running it tells whether there are names.</summary>
+    internal static readonly string[] NamesForwarded = [];
 
     /// <summary>
     /// The names in f(x, a: 1, b: 2) if they can go to the method without a Hash: no *, ** or ..., and only plain names, each once.
     /// </summary>
     internal static string[] NamesOf(Node[] arguments)
     {
+        if (arguments is [.., ForwardingArgumentsNode])
+            return NamesForwarded;
         if (arguments.Length > 100) // too many for Pieces to leave them in one
             return null;
         if (arguments is not [.. var others, KeywordHashNode { elements: { Length: > 0 and <= KwNames.Most } pairs }] || others.Any(x => x is SplatNode or ForwardingArgumentsNode))
@@ -3103,9 +3107,9 @@ sealed partial class Fn
             op = p.optionals.Length,
             po = p.posts.Length;
         bool fwd = p.keyword_rest is ForwardingParameterNode,
-            rest = p.rest != null || fwd,
+            rest = p.rest != null,
             comma = p.rest is ImplicitRestNode, // |a, |
-            kw = p.keywords.Length > 0 || p.keyword_rest is KeywordRestParameterNode || fwd;
+            kw = p.keywords.Length > 0 || p.keyword_rest is KeywordRestParameterNode;
         bool apiece = Compiler.Defaults(s.N as Node) > 0; // not in an array, see MOpt
         var a = apiece ? null : g.DeclareLocal(typeof(Value[]));
         var kh = g.DeclareLocal(V);
@@ -3119,6 +3123,19 @@ sealed partial class Fn
         if (!apiece)
             g.Emit(Ldarg_3);
         if (apiece) { }
+        else if (fwd)
+        {
+            var forwarded = T();
+            I(rq);
+            I(op);
+            g.Emit(Ldloca, forwarded);
+            R("BindForwarding");
+            StL("*fwd", 0, forwarded);
+            Fr(forwarded);
+            Nl();
+            St(kh);
+            StL("**fwd", 0, kh); // only old DLLs keep the keywords there
+        }
         else if (named)
         {
             I(rq);
@@ -3271,18 +3288,6 @@ sealed partial class Fn
                 p.posts[i]
             );
         }
-        if (fwd)
-        {
-            L(a);
-            I(rq + op);
-            I(po);
-            R("RestOf");
-            var t = T();
-            St(t);
-            StL("*fwd", 0, t);
-            Fr(t);
-            StL("**fwd", 0, kh);
-        }
         // a missing one is an error before any default value runs
         foreach (var k in p.keywords.OrderBy(k => k is OptionalKeywordParameterNode))
         {
@@ -3356,13 +3361,13 @@ sealed partial class Fn
             Check(kr, "**" + kr.name, kh, each: true);
             StL(Compiler.ArgumentName(p, kr), 0, kh);
         }
-        else if (named)
+        else if (named && !fwd)
         {
             KeywordsOf();
             Str(known);
             R("KwDone");
         }
-        else if (kw && !fwd)
+        else if (kw)
         {
             L(kh);
             R("KwEnd");
@@ -5511,22 +5516,38 @@ sealed partial class Fn
 
     void Args(Node[] a)
     {
-        if (a.Length > 0 && a[^1] is ForwardingArgumentsNode)
-            a =
-            [
-                .. a[..^1],
-                new SplatNode { expression = Argument("*fwd") },
-                new KeywordHashNode
-                {
-                    elements =
-                    [
-                        new AssocSplatNode { value = Argument("**fwd") },
-                    ],
-                },
-            ];
+        if (a is [.. var before, ForwardingArgumentsNode])
+        {
+            var all = Forwarding(before);
+            g.Emit(Ldnull);
+            L(all);
+            R("NamedOrHash");
+            return;
+        }
         Listed(a, ListNode.Of.Arguments, SomeArgs);
         if (a.Any(x => x is SplatNode or KeywordHashNode))
             R("KwArgs");
+    }
+
+    /// <summary>The arguments of a call with `...`, for NamedOrHash.</summary>
+    LocalBuilder Forwarding(Node[] before)
+    {
+        LocalBuilder given = g.DeclareLocal(typeof(Value[])),
+            all = g.DeclareLocal(typeof(Value[]));
+        if (before.Length == 0)
+            g.Emit(Ldnull);
+        else
+            Args(before);
+        St(given);
+        var rest = ET(Argument("*fwd"));
+        var keywords = ET(Argument("**fwd"));
+        L(given);
+        L(rest);
+        L(keywords);
+        R("Forward");
+        St(all);
+        Fr(keywords, rest);
+        return all;
     }
 
     /// <param name="list">The list that has these, or is divided into them. Null if it cannot be.</param>
@@ -5549,6 +5570,11 @@ sealed partial class Fn
         if (names == null)
         {
             Args(a);
+            return;
+        }
+        if (names == Compiler.NamesForwarded)
+        {
+            L(Forwarding(a[..^1]));
             return;
         }
         Node[] all = [.. a[..^1], .. ((KeywordHashNode)a[^1]).elements.Select(e => ((AssocNode)e).value)];
@@ -5584,6 +5610,11 @@ sealed partial class Fn
         L(a);
         if (names == null)
             return;
+        if (names == Compiler.NamesForwarded)
+        {
+            R("NamedOrHash");
+            return;
+        }
         K(new KwNames(string.Join(',', names)));
         R("Named");
     }
@@ -8259,23 +8290,22 @@ sealed partial class Fn
                     l.Add(Lv(Compiler.ArgumentName(ps, x)));
                 foreach (var x in ps.optionals)
                     l.Add(Lv(Compiler.ArgumentName(ps, x)));
-                bool all = ps.keyword_rest is ForwardingParameterNode;
-                if (ps.rest is RestParameterNode || all)
+                if (ps.rest is RestParameterNode)
                     l.Add(
                         new SplatNode
                         {
-                            expression = Lv(all ? "*fwd" : Compiler.ArgumentName(ps, ps.rest)),
+                            expression = Lv(Compiler.ArgumentName(ps, ps.rest)),
                         }
                     );
                 foreach (var x in ps.posts)
                     l.Add(Lv(Compiler.ArgumentName(ps, x)));
                 // in CRuby's order
                 var kv = new List<Node>();
-                if (ps.keyword_rest is KeywordRestParameterNode || all)
+                if (ps.keyword_rest is KeywordRestParameterNode)
                     kv.Add(
                         new AssocSplatNode
                         {
-                            value = Lv(all ? "**fwd" : Compiler.ArgumentName(ps, ps.keyword_rest)),
+                            value = Lv(Compiler.ArgumentName(ps, ps.keyword_rest)),
                         }
                     );
                 foreach (var k in ps.keywords.OrderBy(k => k is OptionalKeywordParameterNode))
@@ -8296,6 +8326,8 @@ sealed partial class Fn
                 }
                 if (kv.Count > 0)
                     l.Add(new KeywordHashNode { elements = kv.ToArray() });
+                if (ps.keyword_rest is ForwardingParameterNode)
+                    l.Add(new ForwardingArgumentsNode());
             }
             av = l.ToArray();
         }

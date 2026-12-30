@@ -106,3 +106,55 @@ Sub.send(:remove_method, :v); show.()
 Base.define_method(:a) { :no_attribute }; Base.include(Module.new); show.()
 50.times { |i| Base.define_method(:v) { i }; os[1].v[0] == :low or raise; Base.include(Module.new) }
 show.()
+### found_at_calls_of_send
+r = []
+class V; def a = 1; private def b = 2; protected def c = 3; end
+v = V.new
+%i[a b c d].each { |n| 3.times { puts [n, v.respond_to?(n), v.respond_to?(n, true), (v.send(n) rescue $!.message[0, 40]), (v.public_send(n) rescue $!.message[0, 40])].inspect } }
+2.times { |i| p v.respond_to?(:a), v.respond_to?("a"), (v.send(:a) rescue 0), (v.public_send(:a) rescue 0)
+  case i when 0 then class V; private :a; def d = 4; end end }
+[1, "a", :b, nil, 2.0, [], {}, 1..2, v, V, t, Object.new].cycle(3) { |x| r << [x.respond_to?(:size), x.respond_to?(:zork), x.send(:class), x.public_send(:nil?), x.class.name] }
+p r.uniq.size, r[0, 12]
+o = Object.new; 3.times { |i| p o.respond_to?(:sing), (o.send(:sing) rescue 0); def o.sing = 7 if i == 0; o.singleton_class.undef_method(:sing) if i == 1 }
+### backtraces_of_respond_to
+class Q; def respond_to_missing?(n, all) = n == :zork ? raise("no") : (puts caller(0, 3); false); end
+def ask(o, n) = o.respond_to?(n)
+[[Q.new, :zork], [Q.new, "zork"], [Q.new, :other], [5, 1], [5, nil]].each { |o, n| 2.times { begin; ask(o, n); rescue => e; puts e.message, e.backtrace[0, 3]; end } }
+### many_classes_at_one_call
+KS = Array.new(20) { |i| Class.new { define_method(:pm) { i }; class_eval "def x = #{i}; attr_accessor :at; def ==(o) = #{i.even?}; def each; yield #{i}; end; include Enumerable; def hash = #{i}; def to_s = 'k#{i}'" } }
+O = KS.map(&:new) + [1, nil, "s", :a, 2.0]
+def pm(o) = o.pm
+def x(o) = o.x
+def snd(o, n = :x) = o.send(n)
+def self_call(o) = o.instance_eval { x }
+def sum(m) = O.map { |o| begin send(m, o) rescue $!.class.name[0, 5] end }
+%i[pm x snd].each { |m| 3.times { p sum(m) } }
+class Object; private def x = :obj; end
+%i[x snd].each { |m| 2.times { p sum(m) } }
+KS[3].class_eval { private :x }; KS[4].class_eval { undef x }; KS[5].class_eval { remove_method :x }; KS[6].class_eval { def x = :new; protected :x }
+%i[x snd].each { |m| 2.times { p sum(m) } }
+$VERBOSE = nil
+class Object; def method_missing(n, *a) = [:mm, n]; def respond_to_missing?(*) = false; end
+%i[x snd].each { |m| 2.times { p sum(m) } }
+module Pre; def x = [:pre, super]; end
+KS[7].prepend Pre; O[8].extend Pre
+%i[x snd].each { |m| 2.times { p sum(m) } }
+2.times { p O.map { |o| o.at = 3 rescue 0; o.at }.size, O[0, 20].map { |o| o.at }, O[0, 20].map { |o| [o.first, o.map { _1 }, o.include?(1), o.sum] } }
+2.times { p O[0, 20].uniq.size, "#{O[0, 20].join(',')}", O[0, 20].map { |o| [o] == [1] } }
+KS[9].class_eval { def each; yield 99; end }
+p O[0, 20].map { |o| o.first }
+E = []
+th = Array.new(4) { |k| Thread.new { 200.times { |i| E << [k, i] unless O[0, 3].map { |o| pm(o) } == [0, 1, 2]; O.each { |o| o.respond_to?(:pm); x(o) rescue 0 } } } }
+50.times { |i| KS[19].class_eval "def x = #{i}"; Thread.pass }; th.each(&:join); p E
+### method_missing_removed
+class A; def method_missing(n, *a) = [:mm, n]; end
+class B < A; end
+def f(o) = (o.zz rescue $!.class)
+a = A.new; b = B.new; p [f(a), f(a), f(b)]
+class B; def method_missing(n, *a) = [:mmB, n]; end; p [f(a), f(b)]
+class A; def method_missing(n, *a) = [:mm2, n]; end; p [f(a), f(b)]
+class B; remove_method :method_missing; end; p [f(a), f(b)]
+class A; remove_method :method_missing; end; p [f(a), f(b)]
+CL = Array.new(12) { |i| Class.new { def method_missing(n, *a) = [:mm, n] } }; O = CL.map(&:new)
+def g(o) = (o.zy rescue 0)
+p O.map { g(_1) }.tally; CL.each { |c| c.send(:remove_method, :method_missing) }; 3.times { p O.map { g(_1) }.tally }

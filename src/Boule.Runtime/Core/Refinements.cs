@@ -331,7 +331,7 @@ public interface ICallerAware
 public delegate Value RefinedFn(Refinements active, Value s, Proc b, Value[] a);
 
 /// <summary>Takes min to max arguments; max is -1 for no limit.</summary>
-public sealed class Scoped : MN, ICallerAware
+public class Scoped : MN, ICallerAware
 {
     readonly int min,
         max;
@@ -360,6 +360,8 @@ public sealed class Scoped : MN, ICallerAware
         return c;
     }
 
+    private protected Value Run(Value s, Value[] a) => f(Refs, s, null, a);
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value RawN(Value s, Proc b, Value[] a)
     {
@@ -373,6 +375,40 @@ public sealed class Scoped : MN, ICallerAware
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
         b != null && a.Length == 0 && Waiting is { } w ? await w(s, b, a) : CallN(s, b, a);
+}
+
+/// <summary>Kernel#respond_to?, which remembers its answers at a call site.</summary>
+sealed class RespondTo(RefinedFn f) : Scoped(1, 2, f)
+{
+    FoundByName found; // only in the copy that a call site has
+
+    internal RespondTo ForSite()
+    {
+        var c = (RespondTo)Clone();
+        c.found = FoundByName.None;
+        return c;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw1(Value s, Proc b, Value name)
+    {
+        var known = Volatile.Read(ref found);
+        if (known != null && known.For(ClassOf(s), name) is { } before)
+            return before.Answer;
+        if (Refs == null && name.O is RSymbol)
+        {
+            int epoch = MethodEpoch;
+            bool has = MethDef(s, Str(name), false);
+            // the program's own respond_to_missing? can say something else each time, and a TracePoint wants to see the calls of Kernel's
+            if (has || !IsTracing && ClassOf(s).Find("respond_to_missing?") is { } missing && IsFirst(missing, CKernel))
+            {
+                if (known?.With(ClassOf(s), name, epoch, null, has) is { } more)
+                    Volatile.Write(ref found, more);
+                return has;
+            }
+        }
+        return Run(s, [name]); // whatever can raise an error or run Ruby code: backtraces show respond_to? by its function
+    }
 }
 
 /// <summary>Module#using and main.using, which change the code that calls them.</summary>

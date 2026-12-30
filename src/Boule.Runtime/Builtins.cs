@@ -1743,7 +1743,7 @@ public static partial class RT
         D1(K, "is_a?", isa);
         D1(K, "kind_of?", isa);
         D1(K, "instance_of?", (s, a) => ClassOf(s).Real() == Module(a));
-        DefOwn(K, "respond_to?", new Scoped(1, 2, (active, s, b, a) =>
+        DefOwn(K, "respond_to?", new RespondTo((active, s, b, a) =>
         {
             var name = Str(a[0]);
             bool all = a.Length > 1 && Truthy(a[1]);

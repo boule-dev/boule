@@ -571,6 +571,9 @@ public static partial class RT
 
     const TraceEvents ChangesCalls = TraceEvents.OfMethods | TraceEvents.OfBuiltIns | TraceEvents.OfProbes | TraceEvents.frames;
 
+    /// <summary>Whether calls can have events now.</summary>
+    internal static bool IsTracing => (traced & ChangesCalls) != 0;
+
     /// <summary>What a call has to use for a method that was looked up.</summary>
     /// <param name="fromProgram">The program calls it, not a method that Boule comes with. Only then do built-in methods count.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
