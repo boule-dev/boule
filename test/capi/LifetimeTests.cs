@@ -348,6 +348,69 @@ public unsafe class LifetimeTests
         Assert.InRange(NativeMemoryUse.Used, 0, 150 << 20);
     }
 
+    /// <summary>Dead objects are found while the program goes on: it would stop for long if there are many others.</summary>
+    [Fact]
+    public void ManyObjectsDoNotStopTheProgram()
+    {
+        FreeAll();
+        var kept = Enumerable.Range(0, 40_000).Select(i => new Numbered(i)).ToArray();
+        InC(() =>
+        {
+            foreach (var o in kept)
+                Handles.Of(o);
+        });
+        long blocking = GC.GetGCMemoryInfo(GCKind.FullBlocking).Index,
+            most = 0;
+        for (int i = 0; i < 3000; i++)
+        {
+            InC(() =>
+            {
+                for (int n = 0; n < 500; n++)
+                    NewNumber(n);
+            });
+            if (i % 10 == 0)
+                Thread.Sleep(1);
+            most = Math.Max(most, Handles.InUse);
+        }
+        Assert.InRange(most, 65536, 250_000); // of 1.5 million
+        Assert.Equal(blocking, GC.GetGCMemoryInfo(GCKind.FullBlocking).Index);
+        GC.KeepAlive(kept);
+    }
+
+    /// <summary>The collections in the background leave gaps between the objects. When there is more of those than of objects, they are closed.</summary>
+    [Fact]
+    public void GapsBetweenObjectsAreClosed()
+    {
+        FreeAll();
+        var kept = Enumerable.Range(0, 40_000).Select(i => new Numbered(i)).ToArray();
+        var parts = Enumerable.Range(0, 100_000).Select(i => new byte[1000]).ToArray();
+        InC(() =>
+        {
+            foreach (var o in kept)
+                Handles.Of(o);
+        });
+        CollectAll();
+        for (int i = 0; i < parts.Length; i++)
+            if (i % 5 > 1)
+                parts[i] = null;
+        long blocking = GC.GetGCMemoryInfo(GCKind.FullBlocking).Index;
+        for (int i = 0; i < 2000 && blocking == GC.GetGCMemoryInfo(GCKind.FullBlocking).Index; i++)
+        {
+            InC(() =>
+            {
+                for (int n = 0; n < 500; n++)
+                    NewNumber(n);
+            });
+            Thread.Sleep(1);
+        }
+        var info = GC.GetGCMemoryInfo(GCKind.FullBlocking);
+        Assert.NotEqual(blocking, info.Index);
+        Assert.InRange(info.Index - GC.GetGCMemoryInfo(GCKind.Background).Index, 1, 8); // .NET alone does it later
+        Assert.InRange(info.FragmentedBytes, 0, 32 << 20); // of 60 MB
+        GC.KeepAlive(kept);
+        GC.KeepAlive(parts);
+    }
+
     // ---- single cases that random programs do not reach
 
     static void CollectAll()

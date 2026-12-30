@@ -452,8 +452,10 @@ static unsafe class Handles
     static readonly List<nint> data = [];
     static readonly ConcurrentQueue<DataObject> died = new();
     static int deaths; // since the last look at them
+    const int LeastSlots = 65536,
+        MostTimes = 2; // slotLimit: then the program waits for .NET
     static int recentLimit = 4096,
-        slotLimit = 65536;
+        slotLimit = LeastSlots;
 
     /// <summary>For tests: look at everything after every call.</summary>
     internal static bool Stress = Environment.GetEnvironmentVariable("BOULE_CAPI_STRESS") == "1";
@@ -601,33 +603,33 @@ static unsafe class Handles
             round++; // what dies from here on has not been seen since
             Bury(dying);
 
-            bool full = all || NativeMemoryUse.IsOver || pinnedBytes > pinnedLimit;
-            if (full || used.Count > slotLimit)
+            bool full = all || NativeMemoryUse.IsOver || pinnedBytes > pinnedLimit || used.Count > MostTimes * (long)slotLimit;
+            if (full || used.Count > slotLimit && !IsCollecting())
             {
                 // .NET sees neither the slots nor the structs, only a few small objects, so it would wait far too long
-                for (int generation = full ? 2 : 1; generation <= 2; generation++)
-                {
-                    GC.Collect(generation);
-                    GC.WaitForPendingFinalizers();
-                    dying = Dying();
-                    PassOn(dying);
-                    FindUsed(dying);
-                    bool some = dying.Count > 0;
-                    Bury(dying);
-                    if (some)
-                        GC.Collect(generation); // what only those mentioned
-                    Sweep();
-                    // Calls of several threads keep things for so long that they are old when they die. Without a look at those, the limit would double each time
-                    if (used.Count <= slotLimit / 2)
-                        break;
-                }
-                slotLimit = Math.Max(65536, 2 * used.Count);
+                int generation = full ? GC.MaxGeneration : 1;
+                GC.Collect(generation);
+                GC.WaitForPendingFinalizers();
+                dying = Dying();
+                PassOn(dying);
+                FindUsed(dying);
+                bool some = dying.Count > 0;
+                Bury(dying);
+                if (some)
+                    GC.Collect(generation); // what only those mentioned
+                Sweep();
                 if (full)
                 {
+                    Limit(used.Count);
                     NativeMemoryUse.Collected(extra > 0);
                     pinnedLimit = Math.Max(LeastPinned, 2 * pinnedBytes);
                 }
+                // Calls of several threads keep things for so long that they are old when they die. Without a look at those, the limit would double each time
+                else if (used.Count > slotLimit / 2)
+                    CollectMeanwhile();
             }
+            if (!full)
+                CloseGaps();
             recentLimit = Math.Max(4096, data.Count - extra + total); // those will be gone soon
         }
         finally
@@ -642,6 +644,63 @@ static unsafe class Handles
         }
         if (error != null)
             RT.ThrowAgain(error);
+    }
+
+    /// <summary>
+    /// Has .NET look for old dead objects while the program goes on. Waiting for it would stop all threads, for half a second in a Rails application.
+    /// </summary>
+    static void CollectMeanwhile()
+    {
+        (asked, inBackground, lastFull, usedThen) = (true, true, LastFull, used.Count);
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false);
+    }
+
+    static bool asked; // for a collection that nobody has seen the end of
+    static long lastFull; // the last one before it
+    static int usedThen; // slots in use when it was asked for: those that came later may be dead, too, but .NET has not looked at them
+
+    /// <summary>The number of the last collection of all generations that is over. If .NET does none in the background, it does what it is asked for at once.</summary>
+    static long LastFull => Math.Max(GC.GetGCMemoryInfo(GCKind.Background).Index, GC.GetGCMemoryInfo(GCKind.FullBlocking).Index);
+
+    /// <summary>Whether CollectMeanwhile has asked for a collection that .NET has not done yet, or only now. Then this takes back the slots, and no other is needed.</summary>
+    static bool IsCollecting()
+    {
+        if (!asked)
+            return false;
+        if (LastFull == lastFull)
+            return true;
+        Sweep();
+        Limit(Math.Min(used.Count, usedThen));
+        return true;
+    }
+
+    /// <summary>
+    /// A collection in the background moves nothing, so the memory of .NET would grow while about the same objects are in use. When the last one has left more gaps than
+    /// objects, this waits for a collection that closes them.
+    /// </summary>
+    static void CloseGaps()
+    {
+        if (!inBackground)
+            return;
+        var info = GC.GetGCMemoryInfo(GCKind.Background);
+        if (info.Index < GC.GetGCMemoryInfo(GCKind.FullBlocking).Index || info.FragmentedBytes <= Math.Max(mostGaps, info.HeapSizeBytes / 2))
+            return;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        Sweep();
+        Limit(used.Count);
+        inBackground = false;
+        mostGaps = Math.Max(LeastGaps, 2 * GC.GetGCMemoryInfo(GCKind.FullBlocking).FragmentedBytes);
+    }
+
+    static bool inBackground; // whether CollectMeanwhile has asked for a collection since the gaps were closed. A program without that is left to .NET
+    const long LeastGaps = 32 << 20;
+    static long mostGaps = LeastGaps; // some cannot be closed, because objects next to them must stay where they are
+
+    /// <summary>After a sweep that followed a collection of all generations: what is left, <paramref name="count"/>, is in use, so the next one can wait until there is twice as much.</summary>
+    static void Limit(int count)
+    {
+        asked = false;
+        slotLimit = Math.Max(LeastSlots, 2 * count);
     }
 
     /// <summary>
@@ -891,6 +950,9 @@ static unsafe class Handles
         Array.Clear(c.Held, count, c.Count - count);
         c.Count = count;
     }
+
+    /// <summary>For tests: slots in use, also those of dead objects that nobody has looked for.</summary>
+    internal static int InUse => used.Count;
 
     /// <summary>For tests and ObjectSpace: slots in use, data objects.</summary>
     internal static (int Slots, int Data) Counts()

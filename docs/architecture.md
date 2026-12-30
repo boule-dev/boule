@@ -818,6 +818,12 @@ the mark functions of the extensions. Boule can do the second, but not the first
   in C# must not wait for something that needs C.
 - **When `Collect` runs**: after enough new objects or bytes, soon after .NET has collected (`IsTime`), since a struct can own a connection or a file, and for `GC.start`, which returns when
   all that is dead has been freed. `Sweep` never runs while mark functions do: one that raises makes objects, and so may need slots.
+- **When there are more than 65,536 slots**, .NET collects the young objects at once, because most of what an extension makes dies young. If more than half of the slots are still in use, it is asked for a collection of all
+  generations in the background (`CollectMeanwhile`), and one of the calls after that takes back the slots. Waiting for it stopped a Rails application with sqlite3 for half a second about every 100 requests.
+  The next one comes at twice the slots that were in use when it was asked for. Only with twice as many again, or for memory that .NET does not see, does the program wait. The cost is memory: a program that keeps 60,000 objects
+  of msgpack and makes a million took 900 MB instead of 660 at most.
+  A collection in the background moves nothing, so gaps are left between the objects, and with 125 MB of objects in use the memory of .NET grew to 380 MB. So `CloseGaps` makes the program wait for one that moves them when there
+  are more gaps than objects: in the Rails application once in about 3,000 requests, for 0.3 s.
 - **Bytes of a String** are pinned from the first `RSTRING_PTR` until the string dies or gets other bytes, with a zero after them.
   A dead string is unpinned by `Sweep`, which therefore also runs when much is pinned.
 - **`ExtensionLock`** is CRuby's GVL, for C code only: extensions rely on being alone. It is free while C calls Ruby code. A program with one thread
