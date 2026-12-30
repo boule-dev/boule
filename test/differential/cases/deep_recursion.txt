@@ -56,6 +56,36 @@ p Thread.new { forever(0) rescue 1; begin; forever(0); rescue SystemStackError =
 p Fiber.new { begin; forever(0); rescue SystemStackError => e; e.class; end }.resume
 2.times { begin; through_sort(0); rescue SystemStackError => e; p e.class; end }
 
+### deep_recursion_in_class_body
+o = Object.new
+def o.plain
+  class << self
+    plain
+  end
+end
+def o.ensuring
+  class << self
+    begin
+      ensuring
+    ensure
+      $left = true
+    end
+  end
+end
+class << o
+  class << self
+    def plain = ObjectSpace.instance_variable_get(:@o).plain
+    def ensuring = ObjectSpace.instance_variable_get(:@o).ensuring
+  end
+end
+ObjectSpace.instance_variable_set(:@o, o)
+%i[plain ensuring].each do |name|
+  Thread.new { o.send(name) }.tap { it.report_on_exception = false }.value
+rescue SystemStackError => e
+  p e.message
+end
+p $left
+
 ### deep_recursion_with_patterns
 # Long traces keep steps that repeat only once, so all the lines of these have to come back in the right order
 def a(n, how) = n == 0 ? raise("here") : go(n - 1, how)

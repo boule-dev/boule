@@ -2888,7 +2888,11 @@ sealed partial class Fn
         // Blocks and files too: they can recurse without any def in between
         checksCalls = simple && OnlyBasics(body);
         if (!checksCalls)
-            CheckStack(body is BeginNode { rescue_clause: not null } or BeginNode { ensure_clause: not null });
+            CheckStack(
+                body is BeginNode { rescue_clause: not null } or BeginNode { ensure_clause: not null }
+                    // A program has many of them, and each runs once, so the time for .NET to compile the way out counts: a branch makes it add counters, too
+                    || s.N is ClassNode or ModuleNode or SingletonClassNode
+            );
         if (s.Env != null)
         {
             own.Env = g.DeclareLocal(s.Env);

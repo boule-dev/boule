@@ -189,7 +189,7 @@ Every method and block becomes a sealed class that overrides `Raw0..3/RawN` **an
   row, perhaps of several branches, make one table (`LiteralRun`); what is between them is compared in its turn. The code that compares one after the other follows.
   It runs if `RT.FindCase` returns -1: some class has its own `===`, or the object is one whose `==` could be called. Code with refinements has no tables.
 - `case` against a class compares without a call as long as the class finds the `===` that `Module` has had from the start.
-- Every body checks at its start how deep the stack is (`RT.StackIsFull`, or `RT.Chk` where errors are thrown) and raises `SystemStackError`; .NET would end the process. On the main
+- Every body checks at its start how deep the stack is (`RT.StackIsFull`, or `RT.Chk` where errors are thrown, and in bodies of classes, which .NET compiles faster without a branch) and raises `SystemStackError`; .NET would end the process. On the main
   thread this compares with ordinary static fields (`RT.SetMainStack`). Other threads read a `[ThreadStatic]`, which takes about a
   nanosecond. A body with only operators, variables and literals (`OnlyBasics`), such as `{ |x| s += x }`, checks only where an
   operator turns out to be a method.
