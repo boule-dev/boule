@@ -190,7 +190,7 @@ public static partial class RT
                 if (status.Error != 0)
                     throw SystemError(status.Error, detail);
                 if (status.Kind == FileStatus.Folder)
-                    throw SystemError(21, detail); // EISDIR
+                    throw SystemError(OperatingSystem.IsMacOS() ? 1 : 21, detail); // EPERM, EISDIR
                 PackedFiles.Protect(path, detail);
                 if (OperatingSystem.IsWindows())
                     Files(detail, () => DeleteOnWindows(path));
