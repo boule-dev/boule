@@ -1,15 +1,18 @@
 #!/bin/sh
-# Makes the archive for macOS or Windows that Boule downloads when a gem with C files is installed there for the first time. Nothing is published.
+# Makes the archive for macOS, Windows or Alpine Linux that Boule downloads when a gem with C files is installed there for the first time. Nothing is published.
 #
 #   eng/port-c-compiler.sh osx-arm64         on a Mac with Apple silicon. Needs autoconf and Xcode's command line tools
 #   eng/port-c-compiler.sh win-x64           on Linux. Needs 7z
+#   eng/port-c-compiler.sh linux-musl-x64    on Alpine Linux 3.24 with such a processor, or linux-musl-arm64. Needs these packages:
+#                                            apk add autoconf build-base coreutils curl findutils llvm22-libs patchelf tar
 #
 # What C is compiled to in IL is the same on every system. So nearly everything comes from the archive for Linux, which eng/build-c-compiler.sh makes and
 # https://github.com/boule-dev/c-compiler has: Rilica, musl and the headers. Only libLLVM is another one, and extensions that are machine code need a config.h
 # of the system.
 #
 # That for Windows is the same, byte for byte, wherever this runs. That for macOS depends on the Mac: config.h names the version of macOS, and strip and codesign
-# are those of Xcode. The one of release 1 was made on macOS 15, by the workflow in that repository.
+# are those of Xcode. The one of release 1 was made on macOS 15, by the workflow in that repository. That for Alpine Linux has the libraries of its packages,
+# so its checksum is another one when they get newer.
 #
 # Put the checksum that this prints into SUMS in src/Boule.StandardLibrary/lib/boule/c_compiler.rb, and publish the archive as a file of the release VERSION.
 set -eu
@@ -24,7 +27,9 @@ SYSTEM=$(uname -s)-$(uname -m)
 case ${1:-}-$SYSTEM in
     osx-arm64-Darwin-arm64) PLATFORM=arm64-darwin LINUX=aarch64-linux ;;
     win-x64-Linux-*) PLATFORM=x64-mingw-ucrt LINUX=x86_64-linux ;; # for the same processor, as rilica.dll says which one it is for
-    *) echo "usage: eng/port-c-compiler.sh osx-arm64 (on such a Mac) | win-x64 (on Linux)" >&2; exit 2 ;;
+    linux-musl-x64-Linux-x86_64) PLATFORM=x86_64-linux-musl LINUX=x86_64-linux ;;
+    linux-musl-arm64-Linux-aarch64) PLATFORM=aarch64-linux-musl LINUX=aarch64-linux ;;
+    *) echo "usage: eng/port-c-compiler.sh osx-arm64 (on such a Mac) | win-x64 (on Linux) | linux-musl-x64 or linux-musl-arm64 (on such an Alpine Linux)" >&2; exit 2 ;;
 esac
 SUM=sha256sum
 command -v sha256sum >/dev/null || SUM="shasum -a 256" # macOS
@@ -39,6 +44,22 @@ get() {
     shift 3
     [ -f "$file" ] || curl -fsSL -o "$file" "$@" "$url"
     echo "$sum  $file" | $SUM -c - >/dev/null
+}
+
+# For machine code. The config.h in ruby/arch is that of the Linux that C sees in IL
+native_headers() {
+    if [ ! -f "$WORK/ruby/include/ruby.h" ]; then
+        get "$WORK/ruby.tar.gz" "$RUBY_SHA256" "https://codeload.github.com/ruby/ruby/tar.gz/refs/tags/v$RUBY"
+        mkdir -p "$WORK/ruby"
+        tar -xzf "$WORK/ruby.tar.gz" -C "$WORK/ruby" --strip-components=1
+    fi
+    (
+        cd "$WORK/ruby"
+        [ -f configure ] || ./autogen.sh
+        [ -d .ext/include ] || ./configure --with-baseruby=no --disable-install-doc --disable-yjit --disable-zjit >configure.log
+    )
+    mkdir -p "$OUT/ruby/native/ruby"
+    cp "$(find "$WORK/ruby/.ext/include" -name config.h | head -1)" "$OUT/ruby/native/ruby/"
 }
 
 LINUX_SHA256=$(sed -n "s/^      \"$LINUX\" => \"\(.*\)\",*$/\1/p" "$SETTINGS")
@@ -88,19 +109,7 @@ names of local symbols that were left out: https://formulae.brew.sh/formula/llvm
 
 libzstd can be had under the BSD licence or the GPL. It is here under the BSD licence.
 END
-# For machine code. The config.h in ruby/arch is that of the Linux that C sees in IL
-if [ ! -f "$WORK/ruby/include/ruby.h" ]; then
-    get "$WORK/ruby.tar.gz" "$RUBY_SHA256" "https://codeload.github.com/ruby/ruby/tar.gz/refs/tags/v$RUBY"
-    mkdir -p "$WORK/ruby"
-    tar -xzf "$WORK/ruby.tar.gz" -C "$WORK/ruby" --strip-components=1
-fi
-(
-    cd "$WORK/ruby"
-    [ -f configure ] || ./autogen.sh
-    [ -d .ext/include ] || ./configure --with-baseruby=no --disable-install-doc --disable-yjit --disable-zjit >configure.log
-)
-mkdir -p "$OUT/ruby/native/ruby"
-cp "$(find "$WORK/ruby/.ext/include" -name config.h | head -1)" "$OUT/ruby/native/ruby/"
+native_headers
 
 ;;
 *-mingw-ucrt)
@@ -118,6 +127,49 @@ https://github.com/llvm/llvm-project/releases/tag/llvmorg-$LLVM
 END
 chmod -R u=rwX,go=rX "$OUT"
 find "$OUT" -type f -exec chmod 644 {} + # each version of 7z sets others, and Windows has none
+
+;;
+*-linux-musl)
+
+# libLLVM of NuGet is for glibc. As in the archive for glibc, libstdc++ and libgcc_s stay out, and the system has to have them, which .NET needs as well
+. /etc/os-release
+[ "$ID" = alpine ] && [ "${VERSION_ID%.*}" = 3.24 ] || { echo "this is not Alpine Linux 3.24" >&2; exit 1; }
+cp -L /usr/lib/libLLVM.so.22.1 "$OUT/rilica/libLLVM.so"
+echo "Packages of Alpine Linux ${VERSION_ID%.*} that the libraries in the directory rilica come from, unchanged except for the path in which they look for each other:" >"$OUT/licenses/SOURCES"
+source_of() { # name in the archive, file
+    package=$(apk info -W "$2" | sed 's/.* //') # such as zstd-libs-1.6.0-r1
+    origin=$(apk list -I "${package%-*-r*}" 2>/dev/null | sed -n 's/.*{\(.*\)} (.*/\1/p')
+    repository=$(apk policy "${package%-*-r*}" | sed -n 's/.*\/v[0-9.]*\/\([a-z]*\)$/\1/p' | head -1)
+    echo "$1: $package, https://gitlab.alpinelinux.org/alpine/aports/-/tree/${VERSION_ID%.*}-stable/$repository/$origin" >>"$OUT/licenses/SOURCES"
+}
+source_of libLLVM.so "$(realpath /usr/lib/libLLVM.so.22.1)"
+license() { # name, address without the version, version with what is before it, file
+    curl -fsSL "https://raw.githubusercontent.com/$2/$3/$4" >>"$OUT/licenses/$1"
+}
+for library in $(ldd "$OUT/rilica/libLLVM.so" | sed -n 's/.*=> \(\/[^ ]*\).*/\1/p' | sort -u); do
+    file=$(basename "$library")
+    case $file in ld-musl-* | libstdc++.so* | libgcc_s.so*) continue ;; esac
+    cp -L "$library" "$OUT/rilica/"
+    source_of "$file" "$(realpath "$library")"
+    version=${package%-r*} version=${version##*-}
+    case $file in
+        libffi.so*) license libffi libffi/libffi "v$version" LICENSE ;;
+        libz.so*) license zlib madler/zlib "v$version" LICENSE ;;
+        libzstd.so*) license zstd facebook/zstd "v$version" LICENSE ;;
+        libxml2.so*) license libxml2 GNOME/libxml2 "v$version" Copyright ;;
+        liblzma.so*) license liblzma tukaani-project/xz "v$version" COPYING; license liblzma tukaani-project/xz "v$version" COPYING.0BSD ;;
+        *) echo "the licence of $file is missing" >&2; exit 1 ;;
+    esac
+done
+cat >>"$OUT/licenses/SOURCES" <<'END'
+
+libzstd can be had under the BSD licence or the GPL. It is here under the BSD licence.
+END
+chmod u+w "$OUT"/rilica/lib*.so*
+for library in "$OUT"/rilica/lib*.so*; do
+    patchelf --set-rpath '$ORIGIN' "$library"
+done
+native_headers
 
 ;;
 esac
