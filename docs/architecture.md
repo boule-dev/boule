@@ -1316,6 +1316,16 @@ On Linux and macOS with arm64 the command `boule` is a small C program, `eng/lau
 - On x64 .NET's launcher stays: only a machine with an unusually large cache has been measured, and there 16 MB made large trees slower.
 - `boule build` makes the launchers of its programs from this one, so it has the same place for the path of the DLL as .NET's. Programs that the .NET SDK makes have .NET's own launcher.
 
+### Large objects
+
+For .NET an object of more than 85,000 bytes is large: it belongs to the oldest generation at once, and after some megabytes of such objects .NET collects that generation, which means all of them. In Ruby a page of HTML or
+an Array of 11,000 elements is that large, so some programs had a full collection for nearly each one of the youngest generation. `boule.runtimeconfig.json` therefore sets `System.GC.LOHThreshold` to 4 MB, the most that .NET
+accepts. `boule build` takes that file for its programs.
+
+- Measured on x64 with ruby-bench: templates (etanni, erubi) take 0.65 times as long, chunky-png and hexapdf 0.7. A program that made strings of 200 KB to 3 MB used half of the memory.
+- The cost: objects of this size that stay in use are copied once or twice before they are old. Keeping the last 200 strings of 1 to 3 MB took 1.2 to 1.4 times as long.
+- `DOTNET_GCLOHThreshold` (in hexadecimal) goes before it. It does not apply in a .NET program that uses Boule as a library, which has settings of its own.
+
 ### Compile cache
 
 `CompileCache` keeps each file as a DLL. Its name covers the path, the source, the options and the build of Boule, and next to it is the source, which `Load` compares. A file that cannot be saved has an
