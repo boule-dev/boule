@@ -106,6 +106,16 @@ Sub.send(:remove_method, :v); show.()
 Base.define_method(:a) { :no_attribute }; Base.include(Module.new); show.()
 50.times { |i| Base.define_method(:v) { i }; os[1].v[0] == :low or raise; Base.include(Module.new) }
 show.()
+### found_at_calls_of_send
+r = []
+class V; def a = 1; private def b = 2; protected def c = 3; end
+v = V.new
+%i[a b c d].each { |n| 3.times { puts [n, v.respond_to?(n), v.respond_to?(n, true), (v.send(n) rescue $!.message[0, 40]), (v.public_send(n) rescue $!.message[0, 40])].inspect } }
+2.times { |i| p v.respond_to?(:a), v.respond_to?("a"), (v.send(:a) rescue 0), (v.public_send(:a) rescue 0)
+  case i when 0 then class V; private :a; def d = 4; end end }
+[1, "a", :b, nil, 2.0, [], {}, 1..2, v, V, t, Object.new].cycle(3) { |x| r << [x.respond_to?(:size), x.respond_to?(:zork), x.send(:class), x.public_send(:nil?), x.class.name] }
+p r.uniq.size, r[0, 12]
+o = Object.new; 3.times { |i| p o.respond_to?(:sing), (o.send(:sing) rescue 0); def o.sing = 7 if i == 0; o.singleton_class.undef_method(:sing) if i == 1 }
 ### many_classes_at_one_call
 KS = Array.new(20) { |i| Class.new { define_method(:pm) { i }; class_eval "def x = #{i}; attr_accessor :at; def ==(o) = #{i.even?}; def each; yield #{i}; end; include Enumerable; def hash = #{i}; def to_s = 'k#{i}'" } }
 O = KS.map(&:new) + [1, nil, "s", :a, 2.0]

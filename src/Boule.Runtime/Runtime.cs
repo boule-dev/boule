@@ -2546,15 +2546,73 @@ public class Send : MN, ICallerAware
         return c;
     }
 
+    FoundByName found; // only in the copy that a call site has
+
+    /// <summary>A copy for a call site, which remembers the methods found there.</summary>
+    internal Send ForSite()
+    {
+        var c = (Send)Clone();
+        c.found = FoundByName.None;
+        return c;
+    }
+
+    Code Target(Value s, Value name)
+    {
+        var known = Volatile.Read(ref found);
+        if (known != null && known.For(ClassOf(s), name) is { } f)
+            return WithTrace(f.Method, true);
+        int epoch = MethodEpoch;
+        var m = Resolve(s, Str(name), !OnlyPublic, false, Refs, OnlyPublic);
+        if (m is ICallerAware aware)
+            return WithTrace(Refs != null || caller != null ? aware.For(Refs, caller) : m, true);
+        if (known != null && Refs == null && !IsTracing && !IsMissing(m) && known.With(ClassOf(s), name, epoch, m, false) is { } more)
+            Volatile.Write(ref found, more);
+        return WithTrace(m, true);
+    }
+
+    public override bool TakesNames => true;
+
     (Code, Value[]) R(Value s, Value[] a)
     {
+        if (a.Length > 0 && a[^1].O is KwNames names && names.Start(a) == 0)
+            a = NamedFor(null, a); // no name: the Hash takes its place
         if (a.Length == 0)
             throw Err(CArgumentError, "no method name given");
-        var n = Str(a[0]);
-        var m = Resolve(s, n, !OnlyPublic, false, Refs, OnlyPublic);
-        if (m is ICallerAware aware && (Refs != null || caller != null))
-            m = aware.For(Refs, caller);
-        return (WithTrace(m, true), RT.Copied(a.AsSpan(1)));
+        var m = Target(s, a[0]);
+        return (m, NamedFor(m, RT.Copied(a.AsSpan(1))));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    Value Done(Value v, Value cell)
+    {
+        if (Failed(v))
+            return RT.Through(v, Shown);
+        RT.KeepMatch(cell);
+        return v;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw1(Value s, Proc b, Value name)
+    {
+        var c = Target(s, name);
+        var cell = RT.PassCell(c);
+        return Done(c.Raw0(s, b), cell);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw2(Value s, Proc b, Value name, Value x)
+    {
+        var c = Target(s, name);
+        var cell = RT.PassCell(c);
+        return Done(c.Raw1(s, b, x), cell);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw3(Value s, Proc b, Value name, Value x, Value y)
+    {
+        var c = Target(s, name);
+        var cell = RT.PassCell(c);
+        return Done(c.Raw2(s, b, x, y), cell);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2562,11 +2620,7 @@ public class Send : MN, ICallerAware
     {
         var (c, q) = R(s, a);
         var cell = RT.PassCell(c);
-        var v = c.RawN(s, b, q);
-        if (Failed(v))
-            return RT.Through(v, Shown);
-        RT.KeepMatch(cell);
-        return v;
+        return Done(c.RawN(s, b, q), cell);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2577,6 +2631,46 @@ public class Send : MN, ICallerAware
         var v = await c.ACallN(s, b, q);
         RT.KeepMatch(cell);
         return v;
+    }
+}
+
+/// <summary>
+/// What a call site of send or respond_to? has found for the names it was given, the last one first. None of them changes, so threads can
+/// share them. It keeps only a few: a site with more finds the others in the classes, which is slower but takes no lock either.
+/// </summary>
+sealed class FoundByName(RClass c, object name, int epoch, Code method, bool answer, FoundByName next)
+{
+    const int Most = 4;
+
+    internal static readonly FoundByName None = new(null, null, -1, null, false, null);
+
+    internal readonly Code Method = method;
+    internal readonly bool Answer = answer;
+    readonly int count = next == null ? 1 : next.count + 1;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal FoundByName For(RClass of, Value wanted)
+    {
+        if (epoch != MethodEpoch)
+            return null;
+        for (var x = this; x != null; x = x.Next)
+            if (x.Name == wanted.O && x.Class == of)
+                return x;
+        return null;
+    }
+
+    RClass Class => c;
+    object Name => name;
+    FoundByName Next => next;
+
+    /// <summary>With another one in front, or null if that is not to be remembered.</summary>
+    /// <param name="at">What MethodEpoch was before the search. What was found with another one is forgotten.</param>
+    internal FoundByName With(RClass of, Value wanted, int at, Code found, bool says)
+    {
+        if (wanted.O is not RSymbol || at != MethodEpoch)
+            return null;
+        bool old = epoch != at;
+        return !old && count >= Most ? null : new(of, wanted.O, at, found, says, old ? null : this);
     }
 }
 
@@ -2595,6 +2689,15 @@ sealed class PublicSend : Send
     private protected override bool OnlyPublic => true;
 
     private protected override FrameInfo Shown => frame;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw1(Value s, Proc b, Value name) => base.Raw1(s, b, name);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw2(Value s, Proc b, Value name, Value x) => base.Raw2(s, b, name, x);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw3(Value s, Proc b, Value name, Value x, Value y) => base.Raw3(s, b, name, x, y);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value RawN(Value s, Proc b, Value[] a) => base.RawN(s, b, a);
@@ -4311,6 +4414,8 @@ public static partial class RT
                 return aware.For(active, caller);
             t = aware.For(active, null);
         }
+        if (t is Boule.Runtime.Send send)
+            t = send.ForSite();
         t = WithTrace(t, !s.Core);
         lock (sites)
         {

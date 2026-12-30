@@ -181,7 +181,9 @@ Every method and block becomes a sealed class that overrides `Raw0..3/RawN` **an
   version check. It remembers eight classes. When more come, it becomes `Site.Many`: the first eight stay, and all others are looked up with
   `RClass.Find`, or `FindForPrelude` in prelude.rb. Neither takes a lock, which `RT.Miss` does.
   `include`, `extend` and `prepend` reset all that know a method (`filledSites`), not all there are: Rails has far over 10,000 of them and calls these thousands of times while it starts.
-- `RClass.Find` is for what looks a method up each time: `send`, `respond_to?`, `method_missing`, C# code. It remembers 16 to 1024 names for
+- A call site of `send` or `public_send` has its own copy of that method (`Send.ForSite`), with what it found for up to four pairs of class and
+  Symbol (`FoundByName`), valid for one `RT.MethodEpoch`. It remembers nothing while a TracePoint traces calls or where refinements are active.
+- `RClass.Find` is for what looks a method up each time: `respond_to?`, `method_missing`, C# code, `send` with a name that its call site has not remembered. It remembers 16 to 1024 names for
   each class together with the `RT.MethodEpoch` they were found in, and reads them without a lock. Every change to methods or ancestors raises that number.
 - Copy arguments and other small arrays with `RT.Copied` and `RT.Joined`, not with `a[1..]` or `[.. a, .. b]`. .NET copies references with a call
   that takes longer than a few elements, and in its last tier 100 ns and more on some processors.
@@ -199,7 +201,7 @@ Every method and block becomes a sealed class that overrides `Raw0..3/RawN` **an
 - Keywords go to a method without a Hash. For `f(x, a: 1, b: 2)` the array of arguments has the values and then a `KwNames`, a constant of the call site with
   the names. Compiled methods with keywords override `Code.TakesNames` and read them with `RT.KwGet`. All others, such as blocks, methods in C# and what stands in
   front of a method (`method_missing`, `ruby2_keywords`, TracePoint), get a Hash from `RT.Named`, as with `**` in the call. A C# method that only passes its arguments on,
-  as `new` does, can say `TakesNames` and use `RT.NamedFor` for the next one.
+  as `new` and `send` do, can say `TakesNames` and use `RT.NamedFor` for the next one.
 - A method with one to three parameters of which some have default values, and nothing else, gets them one by one like a method without defaults: it derives from
   `MOpt1` to `MOpt3`, and gets `RT.Absent` for what the call does not give. No Ruby code can see that value. Others get an array and use `RT.Bind`.
 - What `super` has found is kept in the method that it is in (`SuperCache`), for up to 64 classes of `self` and one `RT.MethodEpoch`. Not where refinements are active.

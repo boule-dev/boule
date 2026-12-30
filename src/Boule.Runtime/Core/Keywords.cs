@@ -50,7 +50,7 @@ public static partial class RT
     static Value[] WithHash(Value[] a, KwNames names) => Joined(a.AsSpan(0, names.Start(a)), [names.ToHash(a)]);
 
     /// <summary>For a method that passes its arguments on, and so says TakesNames itself.</summary>
-    internal static Value[] NamedFor(Code m, Value[] a) => a.Length > 0 && a[^1].O is KwNames names && !m.TakesNames ? WithHash(a, names) : a;
+    internal static Value[] NamedFor(Code m, Value[] a) => a.Length > 0 && a[^1].O is KwNames names && m is not { TakesNames: true } ? WithHash(a, names) : a;
 
     /// <summary>
     /// Bind for a method with keywords. It leaves them where they are, for KwGet and the others here, which get the same arguments.
