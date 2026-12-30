@@ -158,7 +158,7 @@ static unsafe partial class Sockets
         }
         catch (SocketException e)
         {
-            Marshal.SetLastPInvokeError((int)e.SocketErrorCode);
+            Marshal.SetLastPInvokeError(NetStream.NumberOf(e.SocketErrorCode));
             return -1;
         }
         finally
@@ -361,7 +361,7 @@ static unsafe partial class Sockets
         int error = mac || windows ? 0x1007 : 4; // SO_ERROR
         int value = 0,
             size = sizeof(int);
-        return UnixGetOption(file, SocketLevel, error, &value, &size) < 0 ? LastError() : value;
+        return UnixGetOption(file, SocketLevel, error, &value, &size) < 0 ? LastError() : windows ? NetStream.NumberOf((SocketError)value) : value;
     }
 
     /// <summary>

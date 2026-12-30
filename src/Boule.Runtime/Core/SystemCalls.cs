@@ -140,7 +140,7 @@ static partial class SystemCalls
     // error numbers that are not the same everywhere
     public static readonly int Again = mac ? 35 : 11, // EAGAIN
         NameTooLong = mac ? 63 : OperatingSystem.IsWindows() ? 38 : 36, // ENAMETOOLONG
-        TooManyLinks = mac ? 62 : OperatingSystem.IsWindows() ? 10062 : 40; // ELOOP
+        TooManyLinks = mac ? 62 : OperatingSystem.IsWindows() ? 114 : 40; // ELOOP
 
     // flags of open
     static readonly int closeOnExec = mac ? 0x1000000 : 0x80000; // O_CLOEXEC
