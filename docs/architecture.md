@@ -1184,8 +1184,9 @@ the start of .NET. The outer process is no program of its own because there is n
   `A::B::C` it is the whole path, as in CRuby. DLLs of older versions do not have this table, and nothing is marked in their code.
 - When the JIT optimises, it notes the IL offset only where the stack is empty and after a call that returns nothing (nops do not
   count), and it moves a call into the next statement if only that one uses its value. `BodyWriter` therefore puts a call of
-  `GC.KeepAlive(null)` before a call that has no place of its own and after one that returns a `Value`. In optimised code that costs
-  one instruction at most.
+  `GC.KeepAlive(null)` before a call that has no place of its own. The result of one that returns a `Value` it stores in a local and loads again, always the same local
+  in a method. `KeepAlive` after the call would do for the place, but then the JIT keeps each value that is on the stack in a local of its own, and a long method needs up to twice the stack.
+  Async bodies do use `KeepAlive` there, so that no value stays in the `Task`. In optimised code either costs one instruction at most.
 - Bodies are `NoInlining`: an inlined body has no stack frame, so hot code would report wrong lines. Devirtualisation is what
   matters for speed. Of ten benchmarks only a loop around a nearly empty block got slower (11.9 to 16.3 ms).
 - The `Raw*` and `ACall*` methods of builtin methods are `NoInlining` too: if the JIT inlines one that raises or calls something else, the
