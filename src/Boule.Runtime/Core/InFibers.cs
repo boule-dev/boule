@@ -95,8 +95,10 @@ public static partial class RT
     }
 
     /// <summary>Calls a method without arguments, unless a Fiber has done that already.</summary>
-    static Value AskNow(Value v, string name, Code method) =>
-        known != null && known.Try(v, name, out var answer) ? answer : method.Traced().Call0(v, null);
+    static Value AskNow(Value v, string name, Code method) => OrThrow(AskRaw(v, name, method));
+
+    static Value AskRaw(Value v, string name, Code method) =>
+        known != null && known.Try(v, name, out var answer) ? answer : method.Traced().Raw0(v, null);
 
     /// <summary>The method, if it can suspend: one of the program, or one of ours that calls those.</summary>
     static Code WaitingMethod(Value v, string name) =>

@@ -1,0 +1,121 @@
+### deep_recursion_without_end
+# The error leaves all these methods as a result. The trace ends as in CRuby, which gets less deep.
+class Endless
+  attr_reader :n
+  def initialize(n) = @n = n
+  def plain(n) = plain(n + 1)
+  def two(n) = other(n)
+  def other(n)
+    two(n + 1)
+  end
+  def by_send(n) = send(:by_send, n + 1)
+  def by_public_send(n) = public_send(:by_public_send, n + 1)
+  def by_eval(n) = instance_eval { by_eval(n + 1) }
+  def by_exec(n) = instance_exec(n + 1) { |x| by_exec(x) }
+  def by_each(n) = [n].each { |x| by_each(x + 1) }
+  def by_method(n) = method(:by_method).call(n + 1)
+  define_method(:defined) { |n| defined(n + 1) }
+  def method_missing(name, n) = nothing(n + 1)
+  def by_new(n) = Again.new(n)
+  def to_s = "<#{self}>"
+  def text(_) = "#{1}#{self}"
+  def by_ensure(n)
+    by_ensure(n + 1)
+  ensure
+    @done = n
+  end
+  def by_rescue(n)
+    by_rescue(n + 1)
+  rescue ArgumentError
+    0
+  end
+end
+class Again
+  def initialize(n)
+    Endless.new(n).by_new(n + 1)
+  end
+end
+%i[plain two by_send by_public_send by_eval by_exec by_each by_method defined missing by_new text by_ensure by_rescue].each do |name|
+  Endless.new(0).__send__(name, 0)
+rescue SystemStackError => e
+  lines = e.backtrace.map { |line| line[/\d+:in .*/] }
+  puts "#{name}: #{e.message}, #{lines.size > 1000}", lines.last(12), lines.last(500).uniq.size
+  p e.backtrace_locations.size == lines.size
+end
+again = Proc.new { |n| again.(n + 1) }
+begin
+  again.(0)
+rescue SystemStackError => e
+  puts e.backtrace.last(5).map { |line| line[/\d+:in .*/] }
+end
+
+### deep_recursion_in_thread
+def forever(n) = forever(n + 1)
+def through_sort(n) = [2, 1].sort { through_sort(n + 1) }
+p Thread.new { forever(0) rescue 1; begin; forever(0); rescue SystemStackError => e; e.message; end }.value
+p Fiber.new { begin; forever(0); rescue SystemStackError => e; e.class; end }.resume
+2.times { begin; through_sort(0); rescue SystemStackError => e; p e.class; end }
+
+### deep_recursion_with_patterns
+# Long traces keep steps that repeat only once, so all the lines of these have to come back in the right order
+def a(n, how) = n == 0 ? raise("here") : go(n - 1, how)
+def b(n, how)
+  go(n - 1, how)
+end
+def c(n, how) = [1].each { go(n - 1, how) }
+def go(n, how)
+  return raise("there") if n <= 0
+  case how[n % how.size]
+  when "a" then a(n, how)
+  when "b" then b(n, how)
+  when "c" then c(n, how)
+  when "s" then send(:b, n, how)
+  end
+end
+random = Random.new(42)
+mixed = Array.new(977) { "abcs"[random.rand(4)] }.join
+[
+  "a", "ab", "aab", "aabb", "abacs", "abcs" * 20 + "a", "a" * 70 + "b", "a" * 700 + "b" * 500 + "abc" * 200, mixed, mixed + "a" * 1000,
+].each do |how|
+  [255, 256, 1000, 3001].each do |n|
+    go(n, how)
+  rescue => e
+    lines = e.backtrace.map { |line| line[/\d+:in .*/] }
+    p [how.size, n, lines.size, lines.join("\n").sum(64), lines.join("\n").hash == lines.dup.join("\n").hash]
+    sum = 0
+    lines.each { |line| sum = (sum * 31 + line.sum) % 1_000_000_007 }
+    p sum, lines.first(3)
+  end
+end
+
+### deep_recursion_error_of_to_s
+class Bad
+  def to_s = raise(ArgumentError, "no text")
+end
+class Odd
+  def to_s = 1
+end
+def text(x) = "a#{1}#{x}b"
+def kept(x)
+  "#{x}#{x}"
+rescue ArgumentError => e
+  [e.message, e.backtrace.map { |line| line[/\d+:in .*/] }]
+ensure
+  puts "ensure"
+end
+p kept(Bad.new), text(Odd.new).sub(/0x\h+/, ""), text(:sym), text(nil), text(1.5)
+begin
+  text(Bad.new)
+rescue ArgumentError => e
+  puts e.backtrace.map { |line| line[/\d+:in .*/] }
+end
+p `echo #{:a}`, /#{:b}/, :"x#{1}"
+class Refuses
+  def initialize(x) = raise(TypeError, "not #{x}")
+end
+begin
+  Refuses.new(1)
+rescue TypeError => e
+  p e.message, e.backtrace.size
+end
+p [1, 2].each { |x| break Refuses.allocate.class if x == 2 }

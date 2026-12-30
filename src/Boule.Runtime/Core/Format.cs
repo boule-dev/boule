@@ -646,14 +646,20 @@ public static partial class RT
         v.O as RString ?? TryConvert<RString>(v, "to_str", "String")?.O as RString;
 
     /// <summary>to_s, falling back to the default form when it does not return a String. Only for reading, like ToStr.</summary>
-    public static RString StrOf(Value v)
+    public static RString StrOf(Value v) => (RString)OrThrow(TextOf(v)).O;
+
+    /// <summary>The same as a Raw method returns it: always a String, or the error of a to_s.</summary>
+    static Value TextOf(Value v)
     {
         if (v.O is RString s)
             return s.Settled;
         if (v.O is RSymbol y && !ownToS)
             return SymStr(y);
         if (v.O is RObject || ownToS)
-            return (AskNow(v, "to_s", Resolve(v, "to_s", true, false)).O as RString)?.Settled ?? NameText.Text(AnyS(v));
+        {
+            var r = AskRaw(v, "to_s", Resolve(v, "to_s", true, false));
+            return Failed(r) ? r : (r.O as RString)?.Settled ?? NameText.Text(AnyS(v));
+        }
         var t = NameText.Text(ToS(v));
         if (t.Ascii)
             t.Enc = REnc.Ascii;

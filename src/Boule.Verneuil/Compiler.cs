@@ -2853,7 +2853,7 @@ sealed partial class Fn
         // Blocks and files too: they can recurse without any def in between
         checksCalls = simple && OnlyBasics(body);
         if (!checksCalls)
-            R("Chk");
+            CheckStack(body is BeginNode { rescue_clause: not null } or BeginNode { ensure_clause: not null });
         if (s.Env != null)
         {
             own.Env = g.DeclareLocal(s.Env);
@@ -5256,7 +5256,7 @@ sealed partial class Fn
             if (ps is [not StringNode])
                 ps = [new StringNode { Line = ps[0].Line, unescaped = [] }, .. ps];
             Arr(ps.Length, i => Part(ps[i]));
-            R("StrCat");
+            Join();
             return;
         }
         Arr(
@@ -5273,7 +5273,19 @@ sealed partial class Fn
             },
             ps.Select(p => p is StringNode).ToArray()
         );
-        R("StrCat");
+        Join();
+    }
+
+    /// <summary>Makes a String of the array of parts, which calls their to_s.</summary>
+    void Join()
+    {
+        if (A || ThrowsErrors)
+        {
+            R("StrCat");
+            return;
+        }
+        R("StrCatOrFail");
+        CheckFailed();
     }
 
     void Arr(int n, Action<int> el, bool[] direct = null)
@@ -6857,7 +6869,7 @@ sealed partial class Fn
     void Look(string n, LocalBuilder r, bool fcall, bool vcall = false, bool fresh = false)
     {
         if (checksCalls)
-            R("Chk");
+            CheckStack();
         K(C.File == FrameInfo.Prelude && !AskedOf.Contains(n) ? new Site(n) : new Site(n, fcall, vcall, fresh));
         L(r);
         if (s.Refined)
@@ -7040,6 +7052,25 @@ sealed partial class Fn
     bool ThrowsErrors => HasOwnEvents || IsOnlyFrame || Compiler.ForDebugger;
 
     /// <summary>
+    /// Raises a SystemStackError if the stack is full. That error leaves hundreds of thousands of methods, which takes .NET seconds if it is thrown.
+    /// </summary>
+    /// <param name="throws">Throws it: for a method with a rescue or ensure around all it does. Its caller most often is one, too, or the next, and then the throw ends there. The way out
+    /// for a result would make the frame a fifth larger, as long as .NET has not optimised the method, and so the recursion less deep.</param>
+    void CheckStack(bool throws = false)
+    {
+        if (A || ThrowsErrors || throws)
+        {
+            R("Chk");
+            return;
+        }
+        var ok = g.DefineLabel();
+        R("StackIsFull");
+        g.Emit(Brfalse, ok);
+        LeaveWithError();
+        g.MarkLabel(ok);
+    }
+
+    /// <summary>
     /// After a call: an error that it returned goes to the ensure or rescue around this, or out of the method. See "Errors as results" in docs/architecture.md.
     /// </summary>
     void CheckFailed()
@@ -7059,13 +7090,19 @@ sealed partial class Fn
         L(t);
         R("Failed");
         g.Emit(Brfalse, ok);
+        LeaveWithError();
+        g.MarkLabel(ok);
+        L(t);
+        Fr(t);
+    }
+
+    /// <summary>Goes to the ensure or rescue around this, or out of the method, with the error that is on its way.</summary>
+    void LeaveWithError()
+    {
         int at = g.ILOffset;
         I(at);
         St(failedAt ??= g.DeclareLocal(typeof(int)));
         g.Emit(Leave, Handler() is { } c ? c.Arrive ??= g.DefineLabel() : leaveL ??= g.DefineLabel());
-        g.MarkLabel(ok);
-        L(t);
-        Fr(t);
     }
 
     /// <summary>Comes right before the label Entry of an ensure or rescue. Nothing else gets here.</summary>

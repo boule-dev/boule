@@ -2016,7 +2016,7 @@ public sealed class LazyCode(LazyUnit u) : Code
     public override bool TakesNames => Real().TakesNames;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value RawN(Value s, Proc b, Value[] a) => Real().CallN(s, b, a);
+    public override Value RawN(Value s, Proc b, Value[] a) => Real().RawN(s, b, a);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
@@ -2141,19 +2141,19 @@ public class ProcMethod : MN
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Raw0(Value s, Proc b)
     {
-        return Un(P.Call0(s, b));
+        return Un(P.Raw0(s, b));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Raw1(Value s, Proc b, Value x)
     {
-        return Un(P.Call1(s, b, x));
+        return Un(P.Raw1(s, b, x));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value RawN(Value s, Proc b, Value[] a)
     {
-        return Un(P.CallN(s, b, a));
+        return Un(P.RawN(s, b, a));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2326,32 +2326,28 @@ public sealed class New : MN
     public override Value Raw0(Value s, Proc b)
     {
         var o = Al(s);
-        Un(Look(IS(s), o).Call0(o, b));
-        return o;
+        return Made(o, Look(IS(s), o).Raw0(o, b));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Raw1(Value s, Proc b, Value x)
     {
         var o = Al(s);
-        Un(Look(IS(s), o).Call1(o, b, x));
-        return o;
+        return Made(o, Look(IS(s), o).Raw1(o, b, x));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Raw2(Value s, Proc b, Value x, Value y)
     {
         var o = Al(s);
-        Un(Look(IS(s), o).Call2(o, b, x, y));
-        return o;
+        return Made(o, Look(IS(s), o).Raw2(o, b, x, y));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Raw3(Value s, Proc b, Value x, Value y, Value z)
     {
         var o = Al(s);
-        Un(Look(IS(s), o).Call3(o, b, x, y, z));
-        return o;
+        return Made(o, Look(IS(s), o).Raw3(o, b, x, y, z));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2359,7 +2355,15 @@ public sealed class New : MN
     {
         var o = Al(s);
         var m = Look(IS(s), o);
-        Un(m.CallN(o, b, NamedFor(m, a)));
+        return Made(o, m.RawN(o, b, NamedFor(m, a)));
+    }
+
+    /// <summary>The new object, unless initialize has failed.</summary>
+    static Value Made(Value o, Value result)
+    {
+        if (Failed(result))
+            return result;
+        Un(result);
         return o;
     }
 
@@ -2456,7 +2460,7 @@ public sealed class Missing : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value RawN(Value s, Proc b, Value[] a) => For(s).CallN(s, b, A(a));
+    public override Value RawN(Value s, Proc b, Value[] a) => For(s).RawN(s, b, A(a));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
@@ -2497,7 +2501,7 @@ public sealed class KeepKw : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value RawN(Value s, Proc b, Value[] a) => m.CallN(s, b, A(a));
+    public override Value RawN(Value s, Proc b, Value[] a) => m.RawN(s, b, A(a));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
@@ -2510,6 +2514,9 @@ public class Send : MN, ICallerAware
     Code caller; // only for a site that asks each time
 
     private protected virtual bool OnlyPublic => false;
+
+    /// <summary>What backtraces show for it, or null.</summary>
+    private protected virtual FrameInfo Shown => null;
 
     public Code For(Refinements active, Code from)
     {
@@ -2535,7 +2542,9 @@ public class Send : MN, ICallerAware
     {
         var (c, q) = R(s, a);
         var cell = RT.PassCell(c);
-        var v = c.CallN(s, b, q);
+        var v = c.RawN(s, b, q);
+        if (Failed(v))
+            return RT.Through(v, Shown);
         RT.KeepMatch(cell);
         return v;
     }
@@ -2561,7 +2570,11 @@ sealed class SendOfInject : Send
 [BuiltinFrame("Kernel#public_send")]
 sealed class PublicSend : Send
 {
+    static readonly FrameInfo frame = new(FrameInfo.Prelude, "Kernel#public_send", null);
+
     private protected override bool OnlyPublic => true;
+
+    private protected override FrameInfo Shown => frame;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value RawN(Value s, Proc b, Value[] a) => base.RawN(s, b, a);
@@ -2586,9 +2599,11 @@ abstract class RunsOnObject : MN, ICallerAware
 [BuiltinFrame("BasicObject#instance_exec")]
 sealed class InstanceExec : RunsOnObject
 {
+    static readonly FrameInfo frame = new(FrameInfo.Prelude, "BasicObject#instance_exec", null);
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value RawN(Value s, Proc b, Value[] a) =>
-        b == null ? throw NoBlock("no block given") : Un(OnSingleton(b, s).CallN(s, null, a));
+        b == null ? throw NoBlock("no block given") : RT.Through(Un(OnSingleton(b, s).RawN(s, null, a)), frame);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
@@ -2598,12 +2613,14 @@ sealed class InstanceExec : RunsOnObject
 [BuiltinFrame("BasicObject#instance_eval")]
 sealed class InstanceEval : RunsOnObject
 {
+    static readonly FrameInfo frame = new(FrameInfo.Prelude, "BasicObject#instance_eval", null);
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value RawN(Value s, Proc b, Value[] a) =>
         b == null
             ? a.Length == 0 ? throw ArgErr(0, "1..3") : EvalIn(s, s.O is RClass ? Sing(s) : null, a, Refs)
         : a.Length > 0 ? throw ArgErr(a.Length, 0)
-        : Un(OnSingleton(b, s).CallN(s, null, [s]));
+        : RT.Through(Un(OnSingleton(b, s).RawN(s, null, [s])), frame);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
@@ -3381,6 +3398,19 @@ public static partial class RT
         Poll();
     }
 
+    /// <summary>What <see cref="Chk"/> does, for code that returns errors.</summary>
+    /// <returns>Whether the stack is full. Then the error is on its way.</returns>
+    [MethodImpl(256)]
+    [CompiledCode]
+    public static unsafe bool StackIsFull()
+    {
+        byte b;
+        if ((nuint)((nint)(&b) - mainLow) >= mainSize && (nint)(&b) < lim && !MayGoOn())
+            return true;
+        Poll();
+        return false;
+    }
+
     // The part of the main thread's stack that Ruby code may use
     static nint mainLow;
     static nuint mainSize;
@@ -3403,14 +3433,25 @@ public static partial class RT
             : at - lim > needed;
     }
 
-    static unsafe void Deep()
+    static void Deep()
+    {
+        if (!MayGoOn())
+            ThrowFailing(false);
+    }
+
+    /// <summary>At the limit. If this is the end of the stack, the error is on its way.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static unsafe bool MayGoOn()
     {
         byte b;
         // .NET knows how much is left, but asking is too slow for every call: ask again each 32 KB
         if (measured && RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
             lim = (nint)(&b) - 32768;
-        else
-            throw Err(CSystemStackError, "stack level too deep");
+            return true;
+        }
+        Fail(Err(CSystemStackError, "stack level too deep"));
+        return false;
     }
 
     /// <summary>Must run before Ruby code on a thread that was not started by Boule. Cheap when repeated.</summary>
@@ -4905,7 +4946,11 @@ public static partial class RT
     public static Value StrLit(byte[] b) => new RString(b.AsSpan().ToArray()).AsLiteral();
 
     [CompiledCode(1)]
-    public static Value StrCat(Value[] p)
+    public static Value StrCat(Value[] p) => OrThrow(StrCatOrFail(p));
+
+    /// <summary>The same for code that returns errors: one of a to_s is the result.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value StrCatOrFail(Value[] p)
     {
         var s = new RString(new byte[32], 0);
         // the first part decides about the encoding, unless it could be in any; a part alone is a literal in the file's encoding
@@ -4922,7 +4967,12 @@ public static partial class RT
             )
                 s.Append(digits[..n]);
             else
-                Part(s, StrOf(v));
+            {
+                var text = TextOf(v);
+                if (Failed(text))
+                    return text;
+                Part(s, (RString)text.O);
+            }
         return s;
 
         static void Part(RString s, RString part)
