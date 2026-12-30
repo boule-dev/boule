@@ -8,7 +8,7 @@ program = false
 output = nil
 objects, libraries, directories, compile = [], [], [], []
 # in the C library, or in Boule
-known = %w[c m dl pthread rt util crypt resolv xnet ruby ruby-static gcc gcc_s]
+known = %w[c m dl pthread rt util crypt resolv xnet ruby ruby-static gcc gcc_s ssp_nonshared]
 until ARGV.empty?
   case a = ARGV.shift
   when "--program" then program = true

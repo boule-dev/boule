@@ -10,6 +10,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import BOULE, ROOT
 
 MAC = sys.platform == "darwin"
+MUSL = any(pathlib.Path("/lib").glob("ld-musl-*"))  # Alpine Linux
 # How a file of machine code begins, in what `cat` and `dump` write
 MACHINE_CODE, DUMPED = (r"\xcf\xfa\xed\xfe", r"\xCF\xFA\xED\xFE") if MAC else ("ELF", r"\x7FELF")
 
@@ -923,7 +924,7 @@ STEPS = [
      ["there is no C compiler for", " is damaged\nfalse\n", "cannot be downloaded: 404", "[nil, nil, nil]\nthe compiler\n1\n"]),
     (".", "sed -i.old s/22/99/ bin/clang; BOULE_CLANG=bin/clang boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["clang 99 is too new"]),
     (".", "mv bin/clang.old bin/clang", 0, []),
-    *([] if MAC else [
+    *([] if MAC or MUSL else [
         (".", "printf '#!/bin/sh\\necho glibc 2.36\\n' > bin/getconf; chmod +x bin/getconf; "
          "PATH=$PWD/bin:$PATH BOULE_CLANG=bin/clang boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["Linux with glibc 2.38 or newer, and this is 2.36"]),
         (".", "BOULE_CLANG=bin/clang boule -rffi -rboule/c_compiler -e 'class << FFI::DynamicLibrary; alias old open; def open(x, y) = old(\"libm.so.6\", y); end; puts Boule::CCompiler.problem'", 0,
@@ -939,6 +940,9 @@ STEPS = [
     (".", "mkdir apt && cp bin/clang apt/apt-get && boule -rboule/c_compiler -e 'ENV[\"PATH\"] = \"apt\"; puts Boule::CCompiler.problem, Boule::CCompiler.missing_programs(\"cc\")'", 0,
      ["clang and make are not installed (`xcode-select --install` installs them)\ncc is not installed (`xcode-select --install` installs it)\n"] if MAC else
      ["clang and make are not installed (`sudo apt-get install clang make` installs them)\ncc is not installed (`sudo apt-get install gcc libc6-dev` installs it)\n"]),
+    # in Alpine Linux, clang can be a version that is too new, and others are next to it
+    *([(".", "mkdir apk && cp bin/clang apk/apk && boule -rboule/c_compiler -e 'ENV[\"PATH\"] = \"apk\"; puts Boule::CCompiler.problem' && cp bin/clang apk/clang-22 && "
+        "boule -rboule/c_compiler -e 'ENV[\"PATH\"] = \"apk\"; puts Boule::CCompiler.clang'", 0, ["(`apk add clang22 make` installs them)\n", "\nclang-22\n"])] if MUSL else []),
 ]
 # These run at the same time as the others, in a directory of their own
 C_STEPS = [
@@ -1029,8 +1033,9 @@ NATIVE_STEPS = [
     *([] if MAC else [
         ("oldssl", "boule gem build oldssl.gemspec && boule gem install --local oldssl-0.1.0.gem && "
          "boule -e 'require \"oldssl\"; require \"digest\"; p SSL, Digest::SHA256.hexdigest(\"a\")[0, 6], Random.new_seed.class'", 0, ['1\n"ca9781"\nInteger\n']),
-        ("newssl", "boule gem build newssl.gemspec && boule gem install --local newssl-0.1.0.gem && boule -e 'require \"newssl\"'", 1,
-         ["(LoadError)", "it was compiled with OpenSSL 99.1.0 or newer, but .NET uses 3.", "Compile it with that one"]),
+        # musl does not look at versions of functions
+        *([] if MUSL else [("newssl", "boule gem build newssl.gemspec && boule gem install --local newssl-0.1.0.gem && boule -e 'require \"newssl\"'", 1,
+         ["(LoadError)", "it was compiled with OpenSSL 99.1.0 or newer, but .NET uses 3.", "Compile it with that one"])]),
     ]),
     # the object file that is linked into each has the whole path
     ("cpp", "GEM_HOME=\"$PWD/a space\" boule gem install --local cpp-0.1.0.gem && GEM_HOME=\"$PWD/a space\" boule -e 'require \"cpp\"; p Cpp.half(\"four\")'", 0, ["1 gem installed", "!WARNING", "2\n"]),

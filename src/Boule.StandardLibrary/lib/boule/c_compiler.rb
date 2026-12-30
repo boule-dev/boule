@@ -15,7 +15,9 @@ module Boule
       "x86_64-linux" => "32a84e27e5abd33d816804c2d6f9d2dd890edb1aa8e0925a018e8fc478b2efa9",
       "aarch64-linux" => "edd3b0d7a17b4023122be0fe561613012438b45da8aad22e4ec8ab2b473cfe3d",
       "arm64-darwin" => "c9dbff145f9147fabad2932a6510506e01a75e1df0be65ae386d5cee159481cf",
-      "x64-mingw-ucrt" => "89a7ce33d091080780c1fd2d27e8e44a0b82c6abb524a2a725dac037716cb54e"
+      "x64-mingw-ucrt" => "89a7ce33d091080780c1fd2d27e8e44a0b82c6abb524a2a725dac037716cb54e",
+      "x86_64-linux-musl" => "332d55ed6e100e8d6463ddfcda77c6a9c93713eaabddd8961f47cc4a9d06aefa",
+      "aarch64-linux-musl" => "834cdc60d4aa6cf3b98ca39a1a6511fdd492357cb1caf5f01ac139cdaf033bd5"
     }
 
     class Error < StandardError; end
@@ -29,8 +31,12 @@ module Boule
 
     module_function
 
-    # The archive for Windows has one: nobody has it there already, and that of MSYS2 is too new and takes 1 GB
-    def clang = ENV["BOULE_CLANG"] || (windows? ? "#{directory}/clang/bin/clang.exe" : "clang")
+    # The archive for Windows has one: nobody has it there already, and that of MSYS2 is too new and takes 1 GB. Alpine Linux has several versions, and
+    # from 3.25 on the one called clang is too new.
+    def clang = ENV["BOULE_CLANG"] || (windows? ? "#{directory}/clang/bin/clang.exe" : musl? && find("clang-#{CLANG}") ? "clang-#{CLANG}" : "clang")
+
+    # Version 3.23 has no such package, but its clang is older
+    def alpine_clang = File.exist?("/etc/alpine-release") && Gem::Version.new(File.read("/etc/alpine-release")[/\A[\d.]+/]) < Gem::Version.new("3.24") ? "clang" : "clang#{CLANG}"
 
     def given = ENV["BOULE_C_COMPILER"].then { |x| x unless x.to_s.empty? }
 
@@ -62,6 +68,9 @@ module Boule
     def linux? = HOST_OS.start_with?("linux")
 
     def windows? = HOST_OS.start_with?("mingw")
+
+    # Alpine Linux, which has no glibc
+    def musl? = HOST_OS.end_with?("musl")
 
     # On Windows, makefiles need a shell and the programs of Unix. MSYS2 has them, as for CRuby. This finds it without changing PATH for good.
     def use_msys2
@@ -144,6 +153,7 @@ module Boule
           brew.empty? ? "xcode-select --install" : "brew install #{brew.join(" ")}"
         else
           _, (install, names) = PACKAGES.find { |x, _| find(x) }
+          names = { "clang" => alpine_clang, **names } if install == "apk add"
           "#{install} #{programs.map { |x| names[x] || x }.join(" ")}" if install
         end
       " (`#{command}` installs #{programs.size == 1 ? "it" : "them"})" if command
@@ -172,21 +182,20 @@ module Boule
     def make = ENV["MAKE"] || ENV["make"] || "make" # as in RubyGems
 
     def il_problem
-      return "that does not work on Alpine Linux and others with musl yet" if RUBY_PLATFORM.include?("musl")
       problem = unsupported and return problem
       downloaded_clang = windows? && !ENV["BOULE_CLANG"]
       problem = missing_programs(*(clang unless downloaded_clang), make, *("sh" if windows?), *archiver) and return problem
       unless downloaded_clang
         version = output(clang, "--version")[/version (\d+)/, 1]
         return "#{clang} --version does not say which version it is" unless version
-        return "clang #{version} is too new, the newest that works is #{CLANG}. BOULE_CLANG can name another one#{", such as /usr/bin/clang" if macos? && ![clang, find(clang)].include?("/usr/bin/clang")}" if version.to_i > CLANG
+        return "clang #{version} is too new, the newest that works is #{CLANG}. BOULE_CLANG can name another one#{", such as /usr/bin/clang" if macos? && ![clang, find(clang)].include?("/usr/bin/clang")}#{how_to_install("clang") if musl?}" if version.to_i > CLANG
       end
       old_system || odd_path(clang, directory, OWN, RbConfig.ruby) || LOCK.synchronize { download unless complete? }
     end
 
-    # What libLLVM needs. For macOS it is made for the oldest version that .NET works with
+    # What libLLVM needs. For macOS it is made for the oldest version that .NET works with, and that for Alpine Linux works on older ones than .NET
     def old_system
-      return if macos? || windows?
+      return if macos? || windows? || musl?
       glibc = output("getconf", "GNU_LIBC_VERSION")&.[](/[\d.]+/)
       return "it needs macOS, Windows, or Linux with glibc #{GLIBC} or newer#{", and this is #{glibc}" if glibc}" unless glibc && Gem::Version.new(glibc) >= Gem::Version.new(GLIBC)
       "it needs the libstdc++ of GCC 13.2 or newer, with GLIBCXX_#{STDCXX}, and the one of this system is older" unless new_stdcxx?
