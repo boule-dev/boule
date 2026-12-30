@@ -31,6 +31,15 @@
     <ProjectReference Include="../Boule.Build/Boule.Build.csproj" />
     <!-- compiled into every C extension, on the machine of the user -->
     <None Include="../Boule.CApi/c/**/*" CopyToOutputDirectory="PreserveNewest" Link="capi/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- only for publishing, see UseIrb -->
+    <ProjectReference
+      Include="../../eng/StartProfile/StartProfile.csproj"
+      ReferenceOutputAssembly="false"
+      OutputItemType="StartProfileTool"
+      Private="false"
+      SkipGetTargetFrameworkProperties="true"
+      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishDir;OutputPath"
+    />
     <PackageDownload
       Condition="$(NativeRids.Contains(';$(BuildRid);'))"
       Include="microsoft.netcore.app.crossgen2.$(BuildRid)"
@@ -46,7 +55,7 @@
   -->
   <Target Name="SetRunHere" BeforeTargets="BuildPrelude">
     <PropertyGroup>
-      <RunHere>--runtimeconfig &quot;$(MSBuildProjectDirectory)/prelude.runtimeconfig.json&quot; --depsfile &quot;$(OutDir)prelude.deps.json&quot;</RunHere>
+      <RunHere>--runtimeconfig &quot;$(MSBuildProjectDirectory)/prelude.runtimeconfig.json&quot; --depsfile &quot;$([System.IO.Path]::GetFullPath('$(OutDir)prelude.deps.json'))&quot;</RunHere>
     </PropertyGroup>
   </Target>
 
@@ -114,6 +123,42 @@
   </Target>
 
   <!--
+    which methods irb uses, for AotPublish. A Boule of this machine finds out, in a terminal, and the result is right for every platform, as the DLLs are IL.
+    If that fails, there is a warning, and irb only starts slower
+  -->
+  <ItemGroup>
+    <ForIrb Include="boule.bundled.dll" Other="boule.syntax.dll" />
+    <ForIrb Include="boule.syntax.dll" Other="boule.bundled.dll" />
+  </ItemGroup>
+  <Target
+    Name="UseIrb"
+    BeforeTargets="AotPublish"
+    Condition="'$(SelfContained)'=='true' and '$(RuntimeIdentifier)'!='' and $(NativeRids.Contains(';$(RuntimeIdentifier);'))"
+    DependsOnTargets="SetRunHere"
+    Inputs="$(OutDir)boule.bundled.dll;$(OutDir)boule.syntax.dll;../../eng/irb-profile.rb;@(StartProfileTool)"
+    Outputs="$(IntermediateOutputPath)irb.mibc"
+  >
+    <PropertyGroup>
+      <Here>&quot;$(DOTNET_HOST_PATH)&quot; exec $(RunHere) &quot;$([System.IO.Path]::GetFullPath('$(OutDir)boule.dll'))&quot;</Here>
+      <IrbMethods>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)irb-methods.txt'))</IrbMethods>
+    </PropertyGroup>
+    <Delete Files="$(IntermediateOutputPath)irb.mibc;$(IrbMethods)" />
+    <Exec
+      Command="$(Here) run &quot;$(MSBuildThisFileDirectory)../../eng/irb-profile.rb&quot; &quot;@(StartProfileTool)&quot; &quot;$(IrbMethods)&quot; $(Here)"
+      ContinueOnError="WarnAndContinue"
+    >
+      <Output TaskParameter="ExitCode" PropertyName="IrbExitCode" />
+    </Exec>
+    <Exec
+      Condition="'$(IrbExitCode)'=='0'"
+      Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;@(StartProfileTool)&quot; &quot;$(IrbMethods)&quot; &quot;$(IntermediateOutputPath)irb.mibc&quot; &quot;$(OutDir)boule.bundled.dll&quot; &quot;$(OutDir)boule.syntax.dll&quot;"
+      ContinueOnError="WarnAndContinue"
+    />
+    <!-- pack-command.sh makes an error of it -->
+    <Warning Condition="!Exists('$(IntermediateOutputPath)irb.mibc')" Code="IRBPROFILE" Text="irb gets no native code, because the commands above failed." />
+  </Target>
+
+  <!--
     publish (self-contained): native code for our assemblies and the prelude, in one version bubble with the exact
     framework being shipped. The inputbubbleref option is officially unsupported, hence the self-contained requirement.
   -->
@@ -126,6 +171,7 @@
       <P>$([System.IO.Path]::GetFullPath('$(PublishDir)'))</P>
       <I>$([System.IO.Path]::GetFullPath('$(OutDir)'))</I>
       <Cg>$(NuGetPackageRoot)/microsoft.netcore.app.crossgen2.$(BuildRid)/$(BundledNETCoreAppPackageVersion)/tools/crossgen2</Cg>
+      <IrbProfile>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)irb.mibc'))</IrbProfile>
       <TargetSystem>$(RuntimeIdentifier.Split('-')[0].Replace('win', 'windows'))</TargetSystem>
       <TargetProcessor>$(RuntimeIdentifier.Substring($([MSBuild]::Add($(RuntimeIdentifier.LastIndexOf('-')), 1))))</TargetProcessor>
       <Ours>@(BouleAssembly->'--inputbubbleref "$(I)%(Identity)" -r "$(I)%(Identity)"', ' ')</Ours>
@@ -148,8 +194,17 @@
       StandardOutputImportance="low"
     />
     <!-- not native: that would be 200 MB instead of 16, and save the commands gem and bundle 0.3 to 0.6 seconds -->
-    <!-- the same for prism: 62 MB less, and about 160 ms more to load it. And for the gems that count as installed: 156 MB less, irb starts 0.3 s later -->
-    <Copy SourceFiles="$(I)boule.rubygems.dll;$(I)boule.syntax.dll;$(I)boule.bundled.dll" DestinationFolder="$(P)" />
+    <Copy SourceFiles="$(I)boule.rubygems.dll" DestinationFolder="$(P)" />
+    <!--
+      the gems that count as installed, and prism: native code for all of it would be 220 MB, so only the methods that irb uses get it. That is 14 MB, and irb starts in 0.6 s
+      instead of 1.6. Without the profile it works as well, only slower
+    -->
+    <Copy SourceFiles="$(I)boule.syntax.dll;$(I)boule.bundled.dll" DestinationFolder="$(P)" />
+    <Exec
+      Condition="Exists('$(IrbProfile)')"
+      Command="&quot;$(Cg)&quot; &quot;$(I)%(ForIrb.Identity)&quot; $(Bubble) --partial --mibc &quot;$(IrbProfile)&quot; -r &quot;$(I)boule.rubygems.dll&quot; -r &quot;$(I)%(ForIrb.Other)&quot; -o &quot;$(P)%(ForIrb.Identity)&quot;"
+      StandardOutputImportance="low"
+    />
     <!-- .NET is in the directory, too. Crossgen2 comes from the same repository and version, with the same files -->
     <Copy SourceFiles="$(Cg)/../../LICENSE.TXT;$(Cg)/../../THIRD-PARTY-NOTICES.TXT" DestinationFolder="$(P)licenses/dotnet" />
   </Target>
