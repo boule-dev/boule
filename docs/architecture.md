@@ -192,7 +192,9 @@ Every method and block becomes a sealed class that overrides `Raw0..3/RawN` **an
   eval can change. An instance variable is not enough, as that `to_s` can set it. `RT.StrCatOrFail` calls the ones that are left, and only then reads the contents, because a `to_s` can also change a String before it.
 - `case` with Integers, Symbols and Strings as literals finds the branch in a table (`CaseTable`), and then jumps there with the IL instruction `switch`. Such values in a
   row, perhaps of several branches, make one table (`LiteralRun`); what is between them is compared in its turn. The code that compares one after the other follows.
-  It runs if `RT.FindCase` returns -1: some class has its own `===`, or the object is one whose `==` could be called. Code with refinements has no tables.
+  It runs if `RT.FindCase` returns -1: a class of literals has another `===`, or the object is one whose `==` could be called. Code with refinements has no tables.
+  A `===` anywhere else changes nothing, since many libraries define some, already `delegate`: `RT.LookForOwnCaseEq` looks at the built-in classes when one comes or goes, and
+  `RT.CaseEq` finds Strings, Regexps and classes with a class of their own.
 - `case` against a class compares without a call as long as the class finds the `===` that `Module` has had from the start.
 - Every body checks at its start how deep the stack is (`RT.StackIsFull`, or `RT.Chk` where errors are thrown) and raises `SystemStackError`; .NET would end the process. On the main
   thread this compares with ordinary static fields (`RT.SetMainStack`). Other threads read a `[ThreadStatic]`, which takes about a

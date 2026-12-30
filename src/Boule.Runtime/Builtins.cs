@@ -1730,6 +1730,8 @@ public static partial class RT
         D0(K, "instance_variables_to_inspect", s => Nil);
         K.M["instance_variables_to_inspect"].V = Vis.Private;
         D1(K, "===", (s, a) => s.O is RObject ? Eq(s, a) : Same(s, a) || Truthy(Send(s, "==", a)));
+        foreach (var c in new[] { CNil, CTrue, CFalse })
+            Def(c, "===", K.M["==="].Clone());
         D1(CNil, "=~", (s, a) => Nil);
         D1(K, "eql?", (s, a) =>
             s.O is RObject ? Same(s, a)

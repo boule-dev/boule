@@ -806,7 +806,7 @@ public static partial class RT
             }
             return RxMatch(R(s), q, (int)at, false) != null;
         });
-        D1(X, "===", (s, a) => BuiltinCaseEq(s, a));
+        D1(X, "===", (s, a) => RegexpCaseEq((RRegexp)s.O, a));
         UseMatchOfCaller(X, "=~", "__match", "===");
         ReadMatchOfCaller(Sing(X), "last_match");
         D0(X, "source", s => new RString(R(s).Source.Sp.ToArray()) { Enc = R(s).Enc });

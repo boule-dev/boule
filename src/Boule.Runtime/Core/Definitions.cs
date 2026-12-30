@@ -235,6 +235,8 @@ public static partial class RT
         Invalidate(name == "method_missing" ? null : name); // calls of any name can have found it, as in Def
         if (name == "to_s")
             LookForOwnToS();
+        else if (name == "===")
+            LookForOwnCaseEq();
         Tell(c, name, "removed");
     }
 
@@ -391,6 +393,8 @@ public static partial class RT
                 Invalidate(null);
                 if (c.IsMod)
                     LookForOwnToS();
+                if (MayGiveCaseEq(c))
+                    LookForOwnCaseEq();
                 Interlocked.Increment(ref ConstEpoch);
             }
             return s;
@@ -405,6 +409,7 @@ public static partial class RT
                 RedefineOperators();
             Invalidate(null);
             LookForOwnToS();
+            LookForOwnCaseEq();
             Interlocked.Increment(ref ConstEpoch);
             return s;
         });
@@ -418,6 +423,8 @@ public static partial class RT
             if (!own.Is((RClass)s.O))
                 Include(own, (RClass)s.O);
             Invalidate(null);
+            if (MayGiveCaseEq(own))
+                LookForOwnCaseEq();
             return a;
         });
         foreach (var n in new[] { "append_features", "prepend_features", "extend_object" })
