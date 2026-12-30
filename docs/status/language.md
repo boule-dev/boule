@@ -14,12 +14,9 @@ Part of the [status](../status.md) of Boule. Differences from CRuby 4.0.10.
 - `Proc#binding` knows only the variables that some block uses, and `$~` only if the method mentions it, unless the file with the block calls `binding` on something, too. A block given to `each`,
   `map` or the like never has the others, also if an `each` of the program returns it. A `return` evaluated in it is always a LocalJumpError
 - `Binding#local_variable_set` refuses names that are keywords
-- In a DLL without its Ruby source (`EmbedRubySource` false, `boule build`) no string given to these methods sees local variables, and a `return` in it is a LocalJumpError; the build warns about each
-  (BOULE0004)
-- Files using `eval` or `binding` cannot be saved to a DLL or cached. Those that give a string to `instance_eval`, `class_eval` or `module_eval` cannot be cached
 - In a program made by `boule build`, `DATA` is a StringIO and has no `path`; for the DLL of a single file (`boule build x.rb`) it is a File as long as the source is still where it was. Without the
   source (that DLL alone, or `EmbedRubySource` false) `DATA.pos` counts from the `__END__` line, and `rewind` goes there. `DATA.lineno` is 0 in a program from standard input, in CRuby the line
-- The DLL of a single file keeps the path that `boule build` got as its `__FILE__`, and `TOPLEVEL_BINDING` has no variables there
+- The DLL of a single file keeps the path that `boule build` got as its `__FILE__`
 - Refinements:
   - `Module.used_refinements` lists each one once, where CRuby repeats those of the scopes around
   - A Proc from `:name.to_proc` sees the refinements of the place that made it, in CRuby those of the place that calls it
@@ -56,20 +53,20 @@ All events, targets and `binding` work. `set_trace_func` is built on it and has 
 except in files that mention `TracePoint`, where blocks at the top level are slower. Different from CRuby:
 
 - `line`, `b_call` and `b_return` are missing in code that already runs when the TracePoint is enabled, unless its file mentions `TracePoint`; the next call of a method has them. They are also missing
-  in DLLs made with `boule build`, where a target is a NotImplementedError, and in methods of a DLL that see refinements
+  in files of a DLL without its Ruby source (`EmbedRubySource` false) that do not mention it, where a target is a NotImplementedError, and in methods of a DLL that see refinements
 - A block that a method gets and returns as a Proc cannot be a target, unless it is a lambda or made with `proc`
 - `binding` is nil for `c_call`, `raise`, `rescue`, `class` and `end`, and `self` is not known for `raise`, `rescue` and `fiber_switch`
 - `c_call` is for all methods that Boule comes with, also those that CRuby writes in Ruby. Calls that are compiled to something else give no event: operators of numbers, `[]` of an Array,
   `block_given?`, `binding`, `eval`, `send` and `__id__`. The gem `power_assert` works without them ([gems](../gems.md#while-a-program-runs))
-- `return` has the line of the `end`, also after an explicit `return`. In about 1 of 60 random programs a `line` or `return` event differs, mostly for unusual code such as `nil&.x`
+- In about 1 of 60 random programs a `line` or `return` event differs, mostly for unusual code such as `nil&.x`
 - `caller` in the block lacks the method that is called. An error raised at `thread_end` is lost. After a SystemStackError some `return` events are missing
 - For `c_call`, asking for `lineno` or `path` takes about 11 us, 30 times as long as in CRuby
 
 ## Debugging
 
-- Debugging is tested with netcoredbg only, not with Visual Studio or the C# extension's debugger. Variables captured by a block appear under `captured` or `this.e` with a `v_` prefix, and netcoredbg
+- The gem `debug` works, in irb and in editors, too: [what is different](../gems.md#debug)
+- .NET debuggers: this is tested with netcoredbg only, not with Visual Studio or the C# extension's debugger. Variables captured by a block appear under `captured` or `this.e` with a `v_` prefix, and netcoredbg
   shows a value's Ruby form in its `Inspect` member
-- `--debug` is ignored for files that use `eval` or `binding`, or give a string to `instance_eval`, `class_eval` or `module_eval`
 
 ## The command
 

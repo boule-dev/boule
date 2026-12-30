@@ -10,6 +10,6 @@ ruby.Eval("def greet(name) = \"Hello, #{name}\"");
 string s = ruby.Call<string>("greet", "Ada");
 ```
 
-Needs .NET 11. For Linux, macOS and Windows, x64 and arm64. Windows and Macs with an Intel CPU are tested with a few programs only.
+Needs .NET 11. For Linux, macOS and Windows, x64 and arm64. Windows on arm64 and Macs with an Intel CPU are tested with a few programs only.
 
 The standard library of Ruby and its licences come with the package. To build Ruby projects (`.rbproj`) that C# and F# can reference, use the package `Boule.Sdk`.

@@ -1,19 +1,40 @@
 # Platforms
 
-Part of the [status](../status.md) of Boule. What is different on arm64, macOS and Windows. Linux needs glibc 2.27 or newer, so Alpine Linux does not work. C extensions of gems are only compiled on Linux
-([gems](../gems.md#c-extensions)).
+Part of the [status](../status.md) of Boule. What is different on arm64, Alpine Linux, macOS and Windows. Other Linux systems need glibc 2.27 or newer.
+
+How much of it was tested, with `core` and `language` of ruby/spec counted against CRuby 4.0.10 on the same system:
+
+| | ruby/spec | C extensions of gems |
+|---|---|---|
+| Linux x64 | 24956 of 24994, see [compatibility](compatibility.md) | IL and machine code |
+| Linux arm64 | 24957 of 24993 | IL and machine code |
+| Alpine Linux x64 | 30043 of 30091, with `library` | no |
+| Alpine Linux arm64 | only the tests of the packages | no |
+| macOS, Apple silicon | 25050 of 25089 | IL and machine code |
+| macOS, Intel | only the tests of the packages | no |
+| Windows x64 | 29477 of 29493, with `library` | IL |
+| Windows arm64 | only a short test of the packages | no |
+
+What C extensions need is in [gems](../gems.md#c-extensions).
 
 ## arm64
 
-- Linux: 24957 of the 24993 examples for core and language in ruby/spec that CRuby passes there (2026-12-29, commit 096d1b5, an Apple CPU; on x64 24956 of 24994). `test/differential` passed but for
-  four of its 773 snippets (`gem_bigdecimal`, `openssl_tls`, `range_ends`, `numeric_step`), none of them because of Boule (2026-12-28, commit 5a90433)
+- On Linux and macOS, the command `boule` and programs of `boule build` tell .NET to allocate 16 MB between two collections of the youngest generation, because .NET takes 6 MB at most on Apple's processors. Linux machines whose largest cache has 32 MB or more keep .NET's own choice. Trees of many
+  small Arrays take 0.64 times as long with it. Single pauses get longer if many old objects are in use and change: 28 instead of 18 ms with 300,000 of them, 80 to 87 instead of 43 ms with 3 million.
+  Programs that the .NET SDK makes do not have it, but [can](../interop.md#programs)
+- `test/differential` passed on Linux but for four of its 773 snippets (`gem_bigdecimal`, `openssl_tls`, `range_ends`, `numeric_step`), none of them because of Boule (2026-12-28, commit 5a90433)
 - How fast it is there: [compared with other implementations](performance.md#compared-with-other-implementations)
 - .NET 11 uses native code made ahead of time, its own included, only on arm64 CPUs with the LSE instructions (`grep -c atomics /proc/cpuinfo` is not 0). Without them, as on a Raspberry Pi 3 or 4,
   programs work, but start as slowly as without native code
 
-## macOS
+## Alpine Linux
 
-Tested on arm64 only, not on Macs with an Intel CPU.
+It needs the packages `libstdc++` and, for names of time zones, `tzdata`. `boule gem install` compiles no C extensions there yet, and says so. Where CRuby itself behaves differently with musl, such as in `String#crypt`,
+Boule does the same.
+
+- If a Fiber scheduler has `address_resolve`, `Addrinfo.getaddrinfo` with a name that it resolves gives no entry for `SOCK_RAW`, but a canonical name. Numeric addresses are as in CRuby
+
+## macOS
 
 - .NET has no AES-CCM there, and speaks TLS up to version 1.2
 - `spawn` has no `rlimit_*` options
@@ -23,14 +44,17 @@ Tested on arm64 only, not on Macs with an Intel CPU.
 
 ## Windows
 
-Tested in Wine only, never on Windows itself. As in CRuby there, `fork`, `Process.daemon`, `File.mkfifo`, `lutime`, `Process.setrlimit`, process groups and the like raise NotImplementedError, and only
-the signals INT, TERM, KILL, ABRT, FPE, ILL and SEGV exist. Different from CRuby:
+Tested on Windows Server 2025. As in CRuby there, `fork`, `Process.daemon`, `File.mkfifo`, `lutime`, `Process.setrlimit`, process groups and the like raise NotImplementedError, and only
+the signals INT, TERM, KILL, ABRT, FPE, ILL and SEGV exist. Of the 16 examples of ruby/spec that fail, 14 fail on Linux, too. The others are `Time#dst?`, where CRuby takes `America/Los_Angeles` in `TZ` for
+a zone "ric" with a summer time, and `$LOAD_PATH.resolve_feature_path("etc")`, which finds `etc.so` and not `etc.dll`. Different from CRuby:
 
-- Line ends are as in CRuby, compared with its 4.0.10 for Windows in Wine: text mode writes `"\n"` as `"\r\n"`, reads it back as `"\n"` and ends at Ctrl+Z, and `"b"` and `binmode` stop that. Not the
-  same: `pos` after `ungetc` with an encoding to convert from, text that the program wants in UTF-16 or UTF-32 (`"r:utf-8:utf-16le"`) keeps its `"\r"`, and what is written before `binmode` but not
-  flushed still gets `"\r\n"`
-- `fcntl`, `ioctl` and `IO::Buffer.map` raise NotImplementedError, and so does `spawn` with `umask:` or `rlimit_*`
-- `io/console` does not work, except for `getch` and `getpass` of a `StringIO`
-- `Process::UID`, `GID` and `Sys` are missing, and so are `win32ole`, `win32/registry` and `Win32API`
+- The console keeps all characters, and `$stdin.external_encoding` is UTF-8. CRuby uses the code page of the console, such as IBM437, and characters that it does not have become `?`
+- An open file can be renamed and deleted, which CRuby refuses
+- Text mode is as in CRuby. Not the same: `pos` after `ungetc` with an encoding to convert from, text that the program wants in UTF-16 or UTF-32 (`"r:utf-8:utf-16le"`) keeps its `"\r"`, and what is
+  written before `binmode` but not flushed still gets `"\r\n"` (compared in Wine only)
+- `spawn` with `rlimit_*` raises NotImplementedError. `win32ole` and `Win32API` are missing, and `File::FNM_SHORTNAME` does nothing
 - Descriptors that a program inherits are 0, 1 and 2 only
 - `UNIXSocket.pair` and `Socket.pair` are made of two sockets that connect to each other
+- `https` and other TLS connections trust the certificates that Windows trusts. `SSL_CERT_FILE` replaces them
+- The private key of a TLS server, or of a client that shows a certificate, is in a file of the user while the program runs, encrypted by Windows. It stays if the program is killed. The certificates of
+  `extra_chain_cert` stay in the user's Windows store for intermediate authorities, and in the computer's if the program may do that. .NET does this; they are not trusted as roots

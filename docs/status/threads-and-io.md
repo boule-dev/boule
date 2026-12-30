@@ -65,7 +65,7 @@ Also different:
   Ruby code could run in it. Servers that start workers with `fork` have to run with threads instead
 - **`Process.daemon`** needs `boule --allow-daemon` or `AllowDaemon="true"` in a Ruby project, otherwise it raises a NotImplementedError that says so. Other threads go on in the daemon, and `$$` does
   not change ([more](../interop.md#programs))
-- `spawn`, `system`, `exec`, `IO.popen`, `Process.wait` and Open3 work, without the options `uid` and `gid`. With `umask:` or `rlimit_*`, and on macOS while `SIGUSR1` is ignored, a shell starts the
+- `spawn`, `system`, `exec`, `IO.popen`, `Process.wait` and Open3 work, without the options `uid` and `gid`. Except on Windows, with `umask:` or `rlimit_*`, and on macOS while `SIGUSR1` is ignored, a shell starts the
   program: a name given for `$0` is lost, and an emptied environment has `SHLVL`
 - `exec` raises NotImplementedError in a .NET program that embeds Boule, because it would replace that program. Otherwise it first writes what is still in the buffers of `$stdout` and `$stderr`,
   which CRuby loses. If it fails, the redirections are undone, which CRuby does not do

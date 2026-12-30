@@ -84,8 +84,12 @@ Differences while C code runs:
 `concurrent-ruby` chooses its classes by `RUBY_ENGINE` and does not know Boule. Boule adds to the gem when it is loaded, so `Concurrent.on_cruby?` is true and its classes are those for CRuby, with
 the parts replaced that rely on CRuby's lock ([architecture.md](architecture.md#concurrent-ruby)). `concurrent-ruby-ext` is not used. `RUBY_ENGINE` stays `"boule"`.
 
-With that, Rails 8.1 works as far as tried: `rails new`, a scaffold, migrations with `sqlite3`, and pages and JSON from `puma`. Some types in `zeitwerk` are wrong; Boule knows the right ones
-([rbs.md](rbs.md)), but 0.1.0-preview.1 does not and needs `RUBYOPT=--no-rbs-checks=zeitwerk`. It takes much longer to start than in CRuby, because all files are compiled. The first few runs save them in the [compile cache](../README.md#compile-cache), after which it starts faster.
+With that, Rails 8.1 works as far as tried: `rails new --skip-bundle` and then `boule bundle install`, a scaffold, migrations with `sqlite3`, and pages and JSON from `puma`. Some types in `zeitwerk` are wrong; Boule knows the right ones
+([rbs.md](rbs.md)), but 0.1.0-preview.1 does not and needs `RUBYOPT=--no-rbs-checks=zeitwerk`. Without `--skip-bundle`,
+`rails new` creates the files but ends with the error that it cannot find the gem `bundler`.
+
+It takes longer to start than in CRuby. In a new app with a scaffold, `rails runner 'p Post.count'` took 30 s with an empty [compile cache](../README.md#compile-cache), as it compiles all files, 9 s the second time, and
+4 to 5 s from the third time on (4 vCPUs, 2026-12-30). CRuby needs about 0.9 s. After that, `rails server` took 14 s until its first page the first time, and 6 to 7 s from then on.
 
 The page for errors also shows errors in templates, and marks the part of the line that failed ([architecture.md](architecture.md#rails-page-for-errors)). The console on it (`web-console`)
 knows the classes of the app, but not the variables of the code that failed. `binding.console` in that code gives a console with them.
