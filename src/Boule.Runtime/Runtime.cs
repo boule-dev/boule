@@ -3007,6 +3007,10 @@ public interface ICompilerHost
 
     /// <summary>Fills a scope from a DLL, given the variables of the innermost one that has any.</summary>
     void ReadScope(Scope scope, string text, Env variables);
+
+    /// <summary>Compiles files that no program needs yet into the compile cache, on other threads.</summary>
+    /// <returns>How many still wait, with those of earlier calls.</returns>
+    int CompileAhead(IEnumerable<string> files) => 0;
 }
 
 public sealed class Scope

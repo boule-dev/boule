@@ -95,8 +95,8 @@ With that, Rails 8.1 works as far as tried: `rails new`, a scaffold, migrations 
 The gem `bootsnap`, which new apps have, loads but caches nothing, as in other Rubies that it does not know: Boule has its own [compile cache](../README.md#compile-cache).
 Its command `bootsnap precompile`, which the `Dockerfile` of a new app runs, does nothing. In 0.1.0-preview.2 and older, it ends with an error: take its two calls out of the `Dockerfile` there.
 
-It takes longer to start than in CRuby. In a new app with a scaffold, `rails runner 'p Post.count'` took 33 s with an empty [compile cache](../README.md#compile-cache), as it compiles all files, 8 s the second time, and
-4 to 5 s from the third time on (4 vCPUs, 2026-12-30). CRuby needs about 0.9 s. After that, `rails server` took 14 s until its first page the first time, and about 6 s from then on.
+It takes longer to start than in CRuby. In a new app with a scaffold, `rails runner 'p Post.count'` took 8 s the first time after `boule bundle install`, which compiles the gems, and 4 s from then on (4 vCPUs, 2026-12-30). CRuby
+needs about 0.9 s. Without the [compile cache](../README.md#compile-cache) that `bundle install` leaves, as after an update of Boule, the first time takes 21 s and the second 8 s. `rails server` took 10 s until its first page the first time, and 5 s from then on.
 
 The page for errors also shows errors in templates, and marks the part of the line that failed ([architecture.md](architecture.md#rails-page-for-errors)). The console on it (`web-console`)
 knows the classes of the app, but not the variables of the code that failed. `binding.console` in that code gives a console with them.

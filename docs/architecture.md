@@ -1331,6 +1331,10 @@ empty DLL.
 - Each build has a directory of its own. The first save of a run removes those that have not changed for 30 days, and any with more than 500 MB, instead of keeping track of what is used. It also removes temporary files older than an hour, which `exec` and SIGKILL can leave behind.
 - The directory has to belong to the user and must not be writable by others, because what is in it is executed. A run that finds none at its start loads nothing from one that comes later. The home directory has to belong to the user, too: `sudo` can leave that of somebody else.
 - Every write goes to a file of its own that is then renamed, so processes do not disturb each other. Whatever goes wrong, the program runs without the cache, and saves nothing more after a write has failed.
+- `gem install` and `bundle install` save the files of a gem right after it is installed (`Gem.post_install` in `rubygems/defaults/boule.rb`, `CompileCache.Ahead`), on a thread for each processor. That is all in its
+  `require_paths`, and in `app`, where Rails looks. C extensions usually take longer; if not, the command waits at its end, unless it failed or was interrupted, and Ctrl-C leaves the rest to the programs. Gems with `path:` are left out, since they change. What would be printed or fail is left out silently, for the program that needs the
+  file. No more is added when the directory has 250 MB, as half of what it may have is for programs. Rails with the gems of a new app are 3,569 files and 190 MB. Gems that are there already, as after an update of Boule, are only
+  compiled by programs, or by `gem pristine`.
 - `-e` and standard input are not saved, but what they require is. A .NET program that uses `Boule.Hosting` has no cache.
 
 The DLLs are IL, and .NET makes machine code of each method when it runs for the first time. For Rails that took more than half of the start, 5.5 s for 24,000 methods, while the program waited. So `StartCode` does

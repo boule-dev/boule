@@ -474,15 +474,20 @@ public static partial class RT
     /// <summary>What $-W returns.</summary>
     public static int WarningLevel => Verbose.IsNil ? 0 : Truthy(Verbose) ? 2 : 1;
 
+    /// <summary>The code that this thread compiles does not run now, so nobody is told about it.</summary>
+    [ThreadStatic]
+    public static bool KeepsWarnings;
+
     /// <summary>A warning about code that is being compiled.</summary>
     /// <param name="place">"file:line"</param>
     /// <param name="onlyVerbose">It is only for $VERBOSE = true.</param>
-    /// <returns>Whether it was printed.</returns>
+    /// <returns>Whether it was printed, or would be when the code runs.</returns>
     public static bool WarnOfSource(string place, string text, bool onlyVerbose)
     {
         if (Verbose.IsNil || onlyVerbose && !Truthy(Verbose))
             return false;
-        SendWarning($"{place}: warning: {text}\n");
+        if (!KeepsWarnings)
+            SendWarning($"{place}: warning: {text}\n");
         return true;
     }
 

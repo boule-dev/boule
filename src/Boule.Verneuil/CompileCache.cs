@@ -16,6 +16,11 @@ public static class CompileCache
     static readonly PriorityQueue<Compiled, int> waiting = new(); // small ones first: one of `prism` alone takes 4 s
     static readonly Lock writing = new();
     static bool saves;
+    static readonly Queue<string> ahead = new(); // lock it
+    static int aheadThreads,
+        aheadLeft; // with the files that are being compiled
+    static readonly Lazy<bool> hasRoom = new(MakeRoom);
+    static long? size; // of the directory
     static int stackSize;
 
     /// <summary>Null for none.</summary>
@@ -149,7 +154,7 @@ public static class CompileCache
     {
         // short programs are not to notice
         Thread.Sleep((int)Math.Max(0, 500 - running.ElapsedMilliseconds));
-        if (!MakeRoom())
+        if (!hasRoom.Value)
             Stop();
         while (true)
         {
@@ -167,6 +172,73 @@ public static class CompileCache
             if (Environment.ProcessorCount == 1) // it takes the time from the program
                 Thread.Sleep((int)(running.ElapsedMilliseconds - before) * 4);
         }
+    }
+
+    /// <summary>
+    /// For gems that were just installed: the first program that needs them loads these files, instead of compiling them. Nothing waits for them, so there can be
+    /// a thread for each processor.
+    /// </summary>
+    /// <returns>How many files are left, with those of earlier calls.</returns>
+    public static int Ahead(IEnumerable<string> files)
+    {
+        lock (ahead)
+        {
+            if (directory == null)
+                return 0;
+            foreach (var file in files)
+            {
+                ahead.Enqueue(file);
+                aheadLeft++;
+            }
+            for (; aheadThreads < Math.Min(Environment.ProcessorCount, ahead.Count); aheadThreads++)
+                new Thread(CompileAhead, stackSize) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "compile ahead" }.Start();
+            return aheadLeft;
+        }
+    }
+
+    static void CompileAhead()
+    {
+        RT.KeepsWarnings = true;
+        if (isDefault && !hasRoom.Value)
+            Stop();
+        while (true)
+        {
+            string file;
+            lock (ahead)
+                if (!ahead.TryDequeue(out file))
+                {
+                    aheadThreads--;
+                    return;
+                }
+            try
+            {
+                CompileAhead(file);
+            }
+            catch (Exception) { } // whatever it is, a program that needs the file finds out itself
+            lock (ahead)
+                aheadLeft--;
+        }
+    }
+
+    static void CompileAhead(string file)
+    {
+        lock (ahead)
+        {
+            size ??= new DirectoryInfo(directory).EnumerateFiles().Sum(f => f.Exists ? f.Length : 0);
+            // the next run would remove a directory that is too large, with all that programs have saved there
+            if (size > MaxSize / 2)
+                return;
+        }
+        var source = RT.ReadFile(file);
+        if (PlaceFor(source, file, 0, null) is not { } place || File.Exists(place))
+            return;
+        var root = Loader.Parse(source, file, types: Compiler.ChecksTypes(file));
+        if (root.HasWarned || root.Data >= 0) // as in Compiler.CompileFile
+            return;
+        var dll = Compile(root, file, place);
+        Write(new(place, source, file, 0, null), dll);
+        lock (ahead)
+            size += dll.Length + source.Length;
     }
 
     /// <summary>Saves what the program has used so far, if it still goes on.</summary>
@@ -190,15 +262,27 @@ public static class CompileCache
 
     static byte[] Compile(Compiled file)
     {
-        var output = new MemoryStream();
         try
         {
             // the program changes the tree that it has
             var root = Loader.Parse(file.Source, file.File, encoding: file.Encoding, types: Compiler.ChecksTypes(file.File), wrap: file.Wrap, known: true);
-            Compiler.CompileTo(root, file.File, output, Path.GetFileNameWithoutExtension(file.Place));
+            return Compile(root, file.File, file.Place);
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    static byte[] Compile(ProgramNode root, string file, string place)
+    {
+        var output = new MemoryStream();
+        try
+        {
+            Compiler.CompileTo(root, file, output, Path.GetFileNameWithoutExtension(place));
             return output.ToArray();
         }
-        catch (Exception) // most often NotSupportedException. Whatever it is, the program itself has compiled
+        catch (Exception) // most often NotSupportedException. Whatever it is, a program can compile the file
         {
             return [];
         }
