@@ -113,7 +113,9 @@ public static partial class RT
         return Nil;
     }
 
-    public const int StackSize = 256 << 20;
+    /// <summary>The size of the main thread's stack. With it Ruby code gets 3 to 30 times as deep as in CRuby. A larger one makes a recursion without end slow,
+    /// because the garbage collector looks at the whole stack each time it runs.</summary>
+    public const int StackSize = 64 << 20;
 
     /// <summary>Runs a whole program on a thread with a large stack, because Ruby code recurses much deeper than the default one allows.</summary>
     /// <returns>The exit status.</returns>

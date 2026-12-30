@@ -49,6 +49,16 @@ rescue SystemStackError => e
   puts e.backtrace.last(5).map { |line| line[/\d+:in .*/] }
 end
 
+### deep_recursion_as_deep_as_cruby
+# Close to the end of CRuby's stack. Boule's has to be large enough for the same programs.
+def plain(n) = n == 0 ? 0 : 1 + plain(n - 1)
+def by_each(n) = n == 0 ? 0 : [n].each { |x| by_each(x - 1) }.size
+def by_gsub(n) = n == 0 ? "" : "a".gsub(/a/) { by_gsub(n - 1) + "b" }
+def by_sort(n) = n == 0 ? 0 : [2, 1].sort { by_sort(n - 1); 1 }.first
+def by_two(n) = n == 0 ? 0 : [n].map { |x| [x].each_with_index { |y, _| by_two(y - 1) } }.size
+eval "def large(n)\n#{(0...150).map { |i| "v#{i} = n + #{i}" }.join("\n")}\nn == 0 ? 0 : large(n - 1) + #{(0...150).map { |i| "v#{i}" }.join(" + ")}\nend"
+p plain(9000), by_each(3200), by_gsub(3000).size, by_sort(2500), by_two(1300), large(600)
+
 ### deep_recursion_in_thread
 def forever(n) = forever(n + 1)
 def through_sort(n) = [2, 1].sort { through_sort(n + 1) }
