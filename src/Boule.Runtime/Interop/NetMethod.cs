@@ -119,6 +119,7 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
         // what Ruby has printed so far comes before anything the method prints
         RT.Out.TryFlush();
         // not through Guard: a lambda would show up in the stack traces users read
+        Exception thrown;
         try
         {
             if (block != null && (candidates is [FieldInfo] || !Array.Exists(Overloads, o => o.Block >= 0)))
@@ -146,16 +147,17 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
         }
         catch (RubyException e)
         {
-            throw new RubyError(e.Exc);
+            thrown = new RubyError(e.Exc);
         }
         catch (Exception e) when (e is not Unwind && Jump(e) != null)
         {
-            throw Jump(e);
+            thrown = Jump(e);
         }
         catch (Exception e) when (RT.Note(e))
         {
             throw; // never reached
         }
+        throw thrown; // outside of the catch: one inside keeps the stack of all that the error has left
     }
 
     /// <summary>A break, return or throw out of a block that .NET code wrapped like an error, as List.Sort does.</summary>
@@ -356,22 +358,24 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
     /// </summary>
     internal static Value Guard(Func<Value> body)
     {
+        Exception thrown;
         try
         {
             return body();
         }
         catch (RubyException e)
         {
-            throw new RubyError(e.Exc);
+            thrown = new RubyError(e.Exc);
         }
         catch (Exception e) when (e is not Unwind && Jump(e) != null)
         {
-            throw Jump(e);
+            thrown = Jump(e);
         }
         catch (Exception e) when (RT.Note(e))
         {
             throw; // never reached
         }
+        throw thrown; // outside of the catch: one inside keeps the stack of all that the error has left
     }
 }
 

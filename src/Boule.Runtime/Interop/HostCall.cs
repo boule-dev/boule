@@ -37,6 +37,7 @@ static class HostCall
         // of this call: filters run before the calls further in have counted themselves out
         int level = ++depth;
         var outerError = RT.CurError;
+        RubyException thrown;
         try
         {
             return RT.Un(body(state));
@@ -47,19 +48,19 @@ static class HostCall
         }
         catch (RubyError e)
         {
-            throw new RubyException(e.Exc, null);
+            thrown = new RubyException(e.Exc, null);
         }
         // With Ruby further up the stack, break and throw may be on their way to it.
         catch (Unwind) when (level == 1)
         {
-            throw new RubyException(
+            thrown = new RubyException(
                 RT.MkExc(RT.CLocalJump, "break, return or throw with nothing to return to"),
                 null
             );
         }
         catch (Exception e) when (Internal(e, level))
         {
-            throw new RubyException((RObject)RT.ExcVal(e).O, e);
+            thrown = new RubyException((RObject)RT.ExcVal(e).O, e);
         }
         finally
         {
@@ -68,6 +69,7 @@ static class HostCall
             // before anything that the .NET code prints next
             RT.Out.TryFlush();
         }
+        throw thrown;
     }
 
     /// <summary>A filter: true for failures of the runtime itself, which become a RubyException.</summary>

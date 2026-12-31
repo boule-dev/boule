@@ -30,7 +30,7 @@ public static unsafe partial class Api
         if (v.O == null)
             return ToC(new RBig(v.N));
         if (v.IsFlo)
-            return Layout.TryFlonum(v.D, out ulong flonum) ? (long)flonum : ToC(double.IsNaN(v.D) ? BoxedFloat.NaN : new BoxedFloat(v.D));
+            return Layout.TryFlonum(v.D, out ulong flonum) ? (long)flonum : ToC(double.IsNaN(v.D) ? BoxedFloat.NaN(v.D) : new BoxedFloat(v.D));
         if (v.IsNil)
             return Qnil;
         if (v.O == FalseO)

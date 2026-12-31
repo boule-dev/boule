@@ -104,7 +104,11 @@ sealed class BoxedFloat(double d) : RBasic(RT.CFloat)
     internal readonly double D = d;
 
     /// <summary>Not equal to itself, so C can only recognize it by its VALUE. json does.</summary>
-    internal static readonly BoxedFloat NaN = new(double.NaN);
+    static readonly BoxedFloat nan = new(BitConverter.UInt64BitsToDouble(0x7FF8000000000000)),
+        negativeNaN = new(BitConverter.UInt64BitsToDouble(0xFFF8000000000000));
+
+    /// <summary>The one for Float::NAN, or for what has a sign, such as 0.0 / 0 on x64.</summary>
+    internal static BoxedFloat NaN(double x) => double.IsNegative(x) ? negativeNaN : nan;
 }
 
 /// <summary>Encodings have numbers in C, the same as in CRuby.</summary>
