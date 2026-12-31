@@ -180,3 +180,135 @@ p((turn(e, 1) rescue $!.class), turn(a, 1100), (turn(e, 1) rescue $!.class))
 all = [a, c, d]
 4.times.map { |t| Thread.new { 9000.times { |i| o = all[(i + t) % 3]; raise "wrong" unless turn(o, 0) == o.x && o.none.nil? } } }.each(&:join)
 p all.map(&:x)
+### attributes_many_shapes
+class Node
+  attr_accessor :a, :b, :c, :d, :e
+  def initialize(names) = names.each { |n| instance_variable_set("@#{n}", "#{n}0") }
+  def direct = [@a, @b, @c, @d, @e]
+  def assign(v) = (@c = v; @a = v)
+end
+class Kid < Node; end
+class Plain; attr_accessor :a, :c; def initialize = @c = 1; end
+class Own; def a = :own; def c = :c; def a=(v); @v = v; end; def v = @v; end
+def reads(o) = [o.a, o.c]
+def write(o, v) = (o.a = v)
+def later(o) = (o.e = 5 unless o.e.is_a?(Integer); o.e += 1)
+orders = %w[a b c d].permutation.to_a + [[], %w[a], %w[b], %w[c b], %w[d e a]]
+make = -> { orders.flat_map { |names| [Node.new(names), Kid.new(names), Plain.new, Own.new] } }
+3.times do |round|
+  all = make.()
+  p all.map { |o| reads(o) }.tally
+  all.each_with_index { |o, i| write(o, i + round) }
+  p all.map { |o| reads(o) }.hash == all.map { |o| [o.a, o.c] }.hash, all.sum { |o| o.a == :own ? o.v : o.a }
+  nodes = all.grep(Node)
+  p nodes.map(&:direct).uniq.size
+  nodes.each_with_index { |o, i| o.assign(-i) }
+  p nodes.sum { |o| o.a + o.c }, nodes.sum { |o| later(o) }
+  p nodes.map { |o| o.instance_variables }.uniq.size
+end
+### attributes_many_shapes_removed
+class Bag
+  attr_accessor :a, :b, :c
+  def initialize(i)
+    @a = 1 if i.odd?
+    @x = i if i % 3 == 0
+    @b = 2 if i % 5 < 2
+    @c = 3
+  end
+  def b_there = [@b, defined?(@b)]
+end
+def three(o) = [o.a, o.b, o.c]
+def set(o, v) = (o.b = v)
+all = Array.new(60) { Bag.new(_1) }
+3.times do |round|
+  p all.map { three(_1) }.tally
+  all.each_with_index { |o, i| o.remove_instance_variable(:@b) if o.b && i % 4 != round }
+  p all.map { three(_1) }.tally, all.map(&:b_there).tally
+  all.each_with_index { |o, i| set(o, i) if i % 7 == round }
+  p all.map(&:b).compact.sum, all.map(&:instance_variables).tally
+end
+all.each_with_index { |o, i| o.freeze if i.even? }
+p all.map { |o| set(o, 0) rescue $!.class }.tally
+p all.map { three(_1) }.tally
+class Bag; def b = "changed"; end
+p all.map { three(_1) }.uniq.size, three(all[1])
+### attributes_many_shapes_other_objects
+class Text < String; attr_accessor :x; end
+class List < Array; attr_accessor :x; end
+class Bad < StandardError; attr_accessor :x; def y = (@y = 1); end
+class Thing; attr_accessor :x; end
+S = Struct.new(:s) { attr_accessor :x }
+def get(o) = o.x
+def set(o, v) = (o.x = v)
+5.times do |i|
+  all = [Text.new("t"), List.new([1]), Bad.new("b"), S.new(1), Thing.new, Class.new { singleton_class.attr_accessor :x }]
+  all.each_with_index { |o, j| (0..i).each { |k| o.instance_variable_set("@v#{(k * 3 + i) % 7}", k) } if j.odd? || i > 1 }
+  p all.map { get(_1) }
+  all.each { |o| set(o, i) }
+  p all.map { get(_1) }, all.map { |o| o.instance_variables.grep(/x|v/).size }
+  p Marshal.load(Marshal.dump(all[0, 5])).map { get(_1) }, all.map { |o| get(o.dup) }
+end
+### attributes_many_shapes_typed_loops
+class Body
+  attr_accessor :x, :v, :m
+  def initialize(i)
+    @m = 1.5 if i % 3 == 0
+    @v = 0.5 if i.odd?
+    @x = i.to_f
+    @v ||= 0.25
+    @m ||= 2.5
+  end
+  def move(n)
+    i = 0
+    while i < n
+      @x += @v * 0.5
+      i += 1
+    end
+    @x
+  end
+end
+def energy(all, n)
+  e = 0.0
+  k = 0
+  while k < n
+    i = 0
+    while i < all.size
+      b = all[i]
+      b.x += 0.5 * b.v
+      e += b.m * b.x * b.v
+      i += 1
+    end
+    k += 1
+  end
+  e
+end
+all = Array.new(12) { Body.new(_1) }
+3.times { p energy(all, 100), all.sum { _1.move(20) } }
+all[7].x = 3
+p energy(all, 10)
+all[5].remove_instance_variable(:@v)
+begin; energy(all, 1); rescue TypeError, NoMethodError => e; p e.class; end
+all[5].v = 1.0
+all[4].freeze
+begin; energy(all, 1); rescue FrozenError => e; p e.class; end
+### attributes_many_shapes_threads
+class Cell
+  attr_accessor :a, :b, :c, :d
+  def initialize(names) = names.each { |n| send("#{n}=", n) }
+  def read_a = @a
+  def write_b(v) = @b = v
+end
+def sum(all) = all.count { |o| (o.a.nil? || o.a == "a" || o.a.is_a?(Integer)) && (o.read_a.nil? || o.read_a == "a" || o.read_a.is_a?(Integer)) }
+all = %w[a b c d].permutation.map { Cell.new(_1) } + Array.new(40) { |i| Cell.new(%w[c b d].first(i % 4)) }
+wrong = 4.times.map do |t|
+  Thread.new do
+    300.times.count do |i|
+      all.each { |o| o.a = i; o.write_b(i) if t == 0; o.c = o.c }
+      sum(all) != all.size
+    end
+  end
+end.sum(&:value)
+p wrong, all.map { |o| o.instance_variables.sort }.tally, all.map(&:b).uniq
+fresh = Array.new(500) { Cell.new([]) }
+4.times.map { |t| Thread.new { fresh.each { |o| o.send("#{%w[a b c d][t]}=", t) } } }.each(&:join)
+p fresh.map { |o| [o.a, o.b, o.c, o.d] }.uniq

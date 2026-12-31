@@ -334,6 +334,10 @@ one a call finds, the code compares, and the ordinary call follows if it is anot
   It remembers up to `RT.MaxAttributes` classes and shapes. Compiled code looks only at the first, the two methods at the others. One that they often find becomes the first.
   After some such changes the order stays, and nothing is counted any more, because threads that share the site would slow each other down.
   `RT.Invalidate` makes the sites forget when a method changes.
+- A class can have many shapes: optional variables, or the same ones set in another order. From the third shape of a class on (`RT.ManyShapes`), the site keeps one entry for all shapes of that
+  class, with the variable (`AttributeAt.Number`), and asks the shape of each object. `Shape.Find` is a small hash table from the numbers of variables (`Shape.NumberOf`) to slots, and takes about
+  1 ns. A variable that objects lack is found missing that way too, but only what a site remembers of one shape can say how to add it.
+- `@x` works alike: an `IvSite` remembers the last shape, and after 64 changes it asks the shapes and remembers a new one only now and then (`IvSite.Remembers`).
 - All of that call is one method that is not inlined. With an ordinary call next to it, the JIT would run out of inlining in a method with many attributes, and nothing would be gained.
   The price is 1 to 2 ns more for a call that finds an ordinary method. So only names that some `attr_reader` of the program has are read like this (`Attributes.Note`); a DLL, also one of the
   compile cache, knows only the names in its own file. Methods with a name like `x=` are nearly always attributes, so all of them are taken for one.

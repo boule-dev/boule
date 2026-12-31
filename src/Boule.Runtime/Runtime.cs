@@ -140,7 +140,15 @@ public sealed class Shape
 {
     /// <summary>The variables in the order they were added.</summary>
     public readonly string[] Names;
-    public readonly Dictionary<string, int> Idx = new();
+
+    /// <summary>A hash table from the numbers of the variables' names (NumberOf) to their slots, at most half full. -1 is an empty place.</summary>
+    readonly int[] places;
+
+    /// <summary>The number of the variable in each slot, 0 if it was removed.</summary>
+    readonly int[] numbers;
+
+    static readonly ConcurrentDictionary<string, int> known = new();
+    static int lastNumber;
 
     /// <summary>What each slot is for, or was before its variable was removed.</summary>
     readonly string[] slots;
@@ -166,11 +174,49 @@ public sealed class Shape
         Names = names;
         this.slots = slots;
         this.free = free;
-        foreach (var name in names)
-            Idx[name] = Array.IndexOf(slots, name);
+        places = new int[Math.Max(4, (int)BitOperations.RoundUpToPowerOf2((uint)names.Length * 2))];
+        places.AsSpan().Fill(-1);
+        numbers = new int[slots.Length];
+        for (int i = 0; i < slots.Length; i++)
+        {
+            if (free.Length > 0 && Array.IndexOf(free, i) >= 0)
+                continue;
+            int number = numbers[i] = NumberOf(slots[i]);
+            int at = number & places.Length - 1;
+            while (places[at] >= 0)
+                at = at + 1 & places.Length - 1;
+            places[at] = i;
+        }
         readings = new IvSite.Reading[slots.Length];
         writings = new IvSite.Writing[slots.Length];
     }
+
+    /// <summary>The number that stands for a variable's name, never 0. They count up, so those of one class are most often in places of their own.</summary>
+    public static int NumberOf(string name) => known.GetOrAdd(name, static _ => Interlocked.Increment(ref lastNumber));
+
+    /// <summary>The slot of a variable, or -1 if objects of this shape do not have it.</summary>
+    /// <param name="number">From NumberOf.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int Find(int number)
+    {
+        var all = places;
+        int i = all[number & all.Length - 1];
+        var there = numbers;
+        return (uint)i >= (uint)there.Length ? -1
+            : there[i] == number ? i
+            : FindFurther(number);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    int FindFurther(int number)
+    {
+        for (int at = number + 1; places[at & places.Length - 1] is >= 0 and var i; at++)
+            if (numbers[i] == number)
+                return i;
+        return -1;
+    }
+
+    public int Find(string name) => known.TryGetValue(name, out int number) ? Find(number) : -1;
 
     /// <summary>One that no object has.</summary>
     public static Shape Unused() => new([], [], []);
@@ -180,9 +226,9 @@ public sealed class Shape
     // Sites get the same object each time, because one that sees several classes asks again and again.
     public IvSite.Reading Reading(int i) => readings[i] ??= new(this, i);
 
-    public IvSite.Writing Writing(string name)
+    public IvSite.Writing Writing(string name, int number)
     {
-        if (Idx.TryGetValue(name, out int i))
+        if (Find(number) is >= 0 and var i)
             return writings[i] ??= new(this, this, i);
         return Adding(name);
     }
@@ -213,7 +259,7 @@ public sealed class Shape
         lock (without)
         {
             if (!without.TryGetValue(name, out var shape))
-                without[name] = shape = After([.. Names.Where(n => n != name)], slots, [.. free, Idx[name]]);
+                without[name] = shape = After([.. Names.Where(n => n != name)], slots, [.. free, Find(name)]);
             return shape;
         }
     }
@@ -2316,45 +2362,33 @@ sealed class CountedProcMethod(Proc p) : ProcMethod(p)
 
 public sealed class AttrR : M0
 {
-    readonly string iv;
+    readonly IvSite iv;
 
-    internal string Variable => iv;
-    IvSite.Reading last = IvSite.Reading.Never;
+    internal string Variable => iv.Name;
 
     /// <summary>Where attr_reader was called.</summary>
     internal (string File, int Line) Place;
 
     public AttrR(string n)
     {
-        iv = "@" + n;
+        iv = new IvSite("@" + n);
     }
 
     // may be inlined, because it never raises nor calls anything of the program
     public override Value Raw0(Value s, Proc b)
     {
         var o = s.O;
-        var at = last;
+        var at = iv.LastRead;
         if (o != null && o.Content == at.Shape)
             return Unsafe.As<RObject>(o).Slot(at.Index).Get();
-        if (o is RObject r && r.Shape is var shape && shape.Idx.TryGetValue(iv, out int i))
-        {
-            last = shape.Reading(i);
-            return r.Slot(i).Get();
-        }
-        return o is null or RObject ? Nil : IvAt(s, iv);
+        return IvSlow(iv, s);
     }
 
     /// <summary>The slot of the variable, or -1.</summary>
     internal int IndexIn(Shape shape)
     {
-        var at = last;
-        if (at.Shape != shape)
-        {
-            if (!shape.Idx.TryGetValue(iv, out int i))
-                return -1;
-            last = at = shape.Reading(i);
-        }
-        return at.Index;
+        var at = iv.LastRead;
+        return at.Shape == shape ? at.Index : shape.Find(iv.Number);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2379,13 +2413,7 @@ public sealed class AttrW : M1
     internal int IndexIn(Shape shape)
     {
         var at = iv.LastRead;
-        if (at.Shape != shape)
-        {
-            if (!shape.Idx.TryGetValue(iv.Name, out int i))
-                return -1;
-            iv.LastRead = at = shape.Reading(i);
-        }
-        return at.Index;
+        return at.Shape == shape ? at.Index : shape.Find(iv.Number);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -3001,8 +3029,32 @@ public sealed class IvSite(string name)
     }
 
     public readonly string Name = name;
+    internal readonly int Number = Shape.NumberOf(name);
     public Reading LastRead = Reading.Never;
     public Writing LastWrite = Writing.Never;
+    int others;
+
+    /// <summary>How many more shapes the places of this thread that see many leave out before one of them remembers its own.</summary>
+    [ThreadStatic]
+    static int leftOut;
+
+    /// <summary>
+    /// Whether to remember a shape that is not the one remembered. A place that sees many in turn asks each shape (Shape.Find), which takes less time than
+    /// remembering a new one each time, but now and then it does, in case most objects have the same by now, as after the start of a program. Each thread
+    /// counts for itself, because threads that write to the same place again and again are much slower.
+    /// </summary>
+    internal bool Remembers()
+    {
+        if (others < 64)
+        {
+            others++;
+            return true;
+        }
+        if (--leftOut > 0)
+            return false;
+        leftOut = 127;
+        return true;
+    }
 }
 
 [CompiledCode(1)]
@@ -3913,19 +3965,16 @@ public static partial class RT
     }
 
     [MethodImpl(8)]
-    static Value IvSlow(IvSite s, Value self)
+    internal static Value IvSlow(IvSite s, Value self)
     {
         if (self.O is not RObject o)
-        {
-            if (self.O == null || !side.TryGetValue(self.O, out var all))
-                return Nil;
-            lock (all)
-                return all.TryGetValue(s.Name, out var v) ? v : Nil;
-        }
+            return SideVariable(self, s.Name);
         var shape = o.Shape;
-        if (!shape.Idx.TryGetValue(s.Name, out int i))
+        int i = shape.Find(s.Number);
+        if (i < 0)
             return Nil;
-        s.LastRead = shape.Reading(i);
+        if (s.Remembers())
+            s.LastRead = shape.Reading(i);
         return o.Slot(i).Get();
     }
 
@@ -3982,9 +4031,17 @@ public static partial class RT
                 all[s.Name] = v;
             return;
         }
+        var shape = o.Shape;
+        if (shape.Find(s.Number) is >= 0 and var i)
+        {
+            if (s.Remembers())
+                s.LastWrite = shape.Writing(s.Name, s.Number);
+            o.Slot(i).Set(v);
+            return;
+        }
         IvSite.Writing at;
         do
-            at = o.Shape.Writing(s.Name);
+            at = o.Shape.Writing(s.Name, s.Number);
         while (at.To != at.From && !o.Reshape(at.From, at.To));
         s.LastWrite = at;
         o.Slot(at.Index).Set(v);
@@ -5050,7 +5107,22 @@ public static partial class RT
     public static void IvPut(RObject o, string n, Value v) =>
         IvSetSlow(new IvSite(n), o, v);
 
-    public static Value IvAt(Value o, string n) => IvSlow(new IvSite(n), o);
+    public static Value IvAt(Value o, string n)
+    {
+        if (o.O is not RObject r)
+            return SideVariable(o, n);
+        int i = r.Shape.Find(n);
+        return i < 0 ? Nil : r.Slot(i).Get();
+    }
+
+    /// <summary>An instance variable of something that is no RObject.</summary>
+    static Value SideVariable(Value o, string name)
+    {
+        if (o.O == null || !side.TryGetValue(o.O, out var all))
+            return Nil;
+        lock (all)
+            return all.TryGetValue(name, out var v) ? v : Nil;
+    }
 
     public static void Fz(RBasic o)
     {

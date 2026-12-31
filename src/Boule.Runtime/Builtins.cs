@@ -1135,7 +1135,7 @@ public static partial class RT
             : throw NameErr($"'{Str(v)}' is not allowed as an instance variable name", s, v);
 
     [CompiledCode(1)]
-    public static bool IvDef(Value s, string n) => s.O is RObject o ? o.Shape.Idx.ContainsKey(n) : OtherIv(s, all => all.ContainsKey(n));
+    public static bool IvDef(Value s, string n) => s.O is RObject o ? o.Shape.Find(n) >= 0 : OtherIv(s, all => all.ContainsKey(n));
 
     /// <summary>Asks for the instance variables of what is not an RObject, such as a String.</summary>
     static T OtherIv<T>(Value s, Func<Dictionary<string, Value>, T> ask)
@@ -2419,7 +2419,7 @@ public static partial class RT
                 while (true)
                 {
                     var from = o.Shape;
-                    if (!from.Idx.TryGetValue(name, out int i))
+                    if (from.Find(name) is not (>= 0 and var i))
                         throw Missing();
                     ref var slot = ref o.Slot(i);
                     if (slot.Get() is { IsNil: false } now)
