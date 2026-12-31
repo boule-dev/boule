@@ -229,11 +229,15 @@ class Bundler::Runtime
       end
       nil
     else
-      Gem::Specification.installed(directories, locked.name).find do |x|
-        x.version == locked.version && !x.default_gem? && x.installed? && (x.platform == (locked.platform || Gem::Platform::RUBY))
-      end
+      same = Gem::Specification.installed(directories, locked.name).select { |x| x.version == locked.version && !x.default_gem? && x.installed? }
+      # If Gemfile.lock has only the platform ruby, a variant with a program for this platform may have been installed
+      same.find { |x| x.platform == (locked.platform || Gem::Platform::RUBY) } ||
+        (same.find { |x| Gem::Platform.match_spec?(x) && !for_cruby?(x) } unless locked.platform)
     end
   end
+
+  # As Gem.boule_for_cruby? of the original RubyGems
+  def for_cruby?(spec) = spec.required_ruby_version.requirements.any? { |operator, _| operator.start_with?("<", "~>") }
 
   # Whether it is installed as a gem, but Gem::Specification leaves it out because its C files are not compiled
   def uncompiled?(locked)

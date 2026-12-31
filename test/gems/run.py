@@ -773,13 +773,14 @@ versions = everything.map do |name, numbers|
   "#{name} #{lines.map { |x| x[/\\S+/] }.join(',')} #{Digest::MD5.hexdigest(info)}\n"
 end
 File.write('served/versions', "created_at: 2026-01-01T00:00:00Z\n---\n#{versions.join}")
-%w[new_lock old_lock frozen_lock].each do |x|
+%w[new_lock old_lock ruby_lock frozen_lock].each do |x|
   FileUtils.mkdir_p(x)
   File.write("#{x}/Gemfile", "source ENV['SERVER']\ngem 'variant'\ngem 'tool'\n")
   File.write("#{x}/app.rb", "require 'bundler/setup'\nrequire 'variant'\nrequire 'tool'\np VARIANT, TOOL\n")
   next if x == 'new_lock' # the others were written by CRuby
-  File.write("#{x}/Gemfile.lock", "GEM\n  remote: #{ENV['SERVER']}/\n  specs:\n    tool (1.0.0-#{local})\n    variant (1.0.0-#{local})\n\n" \\
-    "PLATFORMS\n  #{local}\n\nDEPENDENCIES\n  tool\n  variant\n\nBUNDLED WITH\n  4.0.0\n")
+  platform, variant, bundler = x == 'ruby_lock' ? ['ruby', '', '2.4.22'] : [local, "-#{local}", '4.0.0']
+  File.write("#{x}/Gemfile.lock", "GEM\n  remote: #{ENV['SERVER']}/\n  specs:\n    tool (1.0.0#{variant})\n    variant (1.0.0#{variant})\n\n" \\
+    "PLATFORMS\n  #{platform}\n\nDEPENDENCIES\n  tool\n  variant\n\nBUNDLED WITH\n  #{bundler}\n")
 end
 """,
     "signed/signed.gemspec": GEMSPEC.format(name="signed", version="1.0.0", more='s.cert_chain, s.signing_key = ["../gem-public_cert.pem"], "../gem-private_key.pem"'),
@@ -917,6 +918,7 @@ STEPS = [
     (".", "boule -e 'require \"variant\"; require \"tool\"; p VARIANT, TOOL'", 0, ['"1.1.0 general"\n"1.0.0 local"\n']),
     ("new_lock", "export BUNDLE_PATH=vendor; boule bundle install && boule app.rb && cat Gemfile.lock", 0, ["Bundle complete!", "!compiled for CRuby", '"1.1.0 general"\n"1.0.0 local"\n', "variant (1.1.0)", "variant (1.1.0-"]),
     ("old_lock", "export BUNDLE_PATH=vendor; boule bundle install && boule app.rb && cat Gemfile.lock", 0, ["Bundle complete!", "!compiled for CRuby", '"1.0.0 general"\n"1.0.0 local"\n', "variant (1.0.0)", "variant (1.0.0-"]),
+    ("ruby_lock", "export BUNDLE_PATH=vendor; boule bundle install && boule app.rb && cat Gemfile.lock", 0, ["Bundle complete!", "!compiled for CRuby", '"1.0.0 general"\n"1.0.0 local"\n', "!Installing Bundler", "!variant (1.0.0-", "PLATFORMS\n  ruby\n\n"]),
     ("frozen_lock", "export BUNDLE_PATH=vendor BUNDLE_FROZEN=true; boule bundle install && boule app.rb", 0,
      ["compiled for CRuby, which Boule cannot use", "`boule bundle lock --add-platform ruby` adds it to Gemfile.lock", '"1.0.0 local"\n"1.0.0 local"\n']),
     ("frozen_lock", "export BUNDLE_PATH=vendor; boule bundle lock --add-platform ruby && BUNDLE_FROZEN=true boule bundle install && BUNDLE_FROZEN=true boule app.rb", 0, ["!compiled for CRuby", '"1.0.0 general"\n"1.0.0 local"\n']),

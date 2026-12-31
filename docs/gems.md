@@ -19,6 +19,7 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 - **Variants for a platform.** If a gem is installed both without a platform and for this one, the first is taken, since the second contains a C extension for CRuby. `boule gem install` and `boule bundle install` also choose the
   general variant if the one for this platform is for CRuby, which they see by an upper limit of its `required_ruby_version`; those with a program or a C library, such as `tailwindcss-ruby`, have none. Bundler adds
   the general variant to `Gemfile.lock`, and leaves the others there. If the file must not change (`BUNDLE_FROZEN`), the variant for CRuby is installed without its extension, with a warning.
+- If `Gemfile.lock` is from a Bundler before 2.7, `boule bundle` does not install that version, as CRuby would, but goes on with its own. Then the version in the file changes when Bundler writes it.
 
 ## While a program runs
 

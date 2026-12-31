@@ -32,6 +32,15 @@ class Bundler::RubygemsIntegration
   end)
 end
 
+# Bundler installs and starts the version that wrote Gemfile.lock. Those before 2.7 do not have all that is changed below, so Boule's own does their work.
+class Bundler::SelfManager
+  prepend(Module.new do
+    private
+
+    def needs_switching?(version) = super && version >= Gem::Version.new("2.7")
+  end)
+end
+
 # As for the classes of RubyGems, in defaults/boule.rb
 Bundler::StubSpecification.prepend(Module.new do
   def missing_extensions? = stub.base_dir == Primitive.bundled_gems ? false : super
@@ -89,6 +98,18 @@ module Bundler::GeneralVariant
         @specs = [] # then Bundler resolves again, and adds it to Gemfile.lock
       else
         super
+      end
+    end
+  end)
+
+  # If Gemfile.lock has only the platform ruby, Bundler chooses among all variants here
+  Bundler::LazySpecification.prepend(Module.new do
+    private
+
+    def materialize(query)
+      super(query) do |specs|
+        fitting = specs.reject { |x| Bundler::GeneralVariant.for_cruby?(x) }
+        yield fitting.any? { |x| Bundler::GeneralVariant.general?(x) } ? fitting : specs
       end
     end
   end)
