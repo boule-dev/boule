@@ -210,10 +210,12 @@ rescue => e
   # CRuby lists the C functions too, Boule does not
   p e.backtrace.grep(/through_ruby/).size
 end
-t { T.through_c(1500) }
-t { catch(:done) { T.define_singleton_method(:through_ruby) { |n| n == 0 ? throw(:done, 5) : through_c(n - 1) }; T.through_c(1500) } }
+t { T.through_c(RUBY_PLATFORM.include?("mingw") ? 40 : 1500) } # CRuby has a smaller stack there
+t { catch(:done) { T.define_singleton_method(:through_ruby) { |n| n == 0 ? throw(:done, 5) : through_c(n - 1) }; T.through_c(RUBY_PLATFORM.include?("mingw") ? 40 : 1500) } }
 def T.through_ruby(n) = through_c(n)
-begin # this takes minutes when the error gets slower with every C function that it leaves
+begin
+  raise SystemStackError if RUBY_PLATFORM.include?("mingw") # CRuby does not survive it there
+  # this takes minutes when the error gets slower with every C function that it leaves
   T.through_c(0)
 rescue SystemStackError => e
   p e.class

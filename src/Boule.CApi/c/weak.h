@@ -581,6 +581,8 @@
 #pragma weak rb_utf8_str_new_static
 #pragma weak rb_uv_to_utf8
 #pragma weak rb_vsprintf
+#pragma weak rb_w32_fd_copy
+#pragma weak rb_w32_fd_dup
 #pragma weak rb_wait_for_single_fd
 #pragma weak rb_waitpid
 #pragma weak rb_warn

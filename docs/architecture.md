@@ -923,6 +923,14 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
     The crate `rb-sys` knows the structs of CRuby by heart. With `RB_SYS_STABLE_API_COMPILED_FORCE` it compiles a C file with the macros of the headers instead, and `bindgen` reads the
     functions and types from the headers as well, so both are Boule's.
   - `NativeEnvironment` passes changes of `ENV` on with `setenv`, since .NET keeps a copy of its own and libraries such as libpq read the environment. It starts with the first extension of this kind.
+  - On Windows, `c/windows.c` has what differs there. `test/capi/extension/run.py` compares all of it with CRuby for Windows (`windows-spec` under Actions).
+    - `long` has 32 bits, so `Api` says `c_long` where C has a `long`, and `long` for a `VALUE` or an address. IL is always Linux with 64 bits, so `c_long` is a `long` of C#.
+    - The linker knows no weak functions. It takes the first of several (`--allow-multiple-definition`), so the extension's own files come before Boule's. A `.def` file hides all but `Init_x`, as in CRuby, and
+      what `NativeExtension` looks for is exported by the files themselves.
+    - `ruby/win32.h` turns `read`, `close`, `connect` and many more into functions of CRuby (`rb_w32_read`), which also exports them under their names of POSIX. A descriptor there may be a socket, so
+      `boule_socket_of` asks C# for its handle. `rb_w32_*` and the names of POSIX are both in `windows.c`.
+    - `longjmp` of Microsoft's C library ends a process with the checks that .NET turns on, so jumps are gcc's `__builtin_longjmp`.
+    - `errno`, `environ` and descriptors belong to `ucrtbase`, which .NET, Boule and gcc of MSYS2 (ucrt64) share. Extensions for the older `msvcrt` are not possible, nor are they in CRuby 4.0.
 
   Each call of the API takes about 20 ns more than in IL, where the JIT can often inline it.
 - **Flags and class in a slot** are what macros such as `RB_BUILTIN_TYPE`, `ENCODING_GET` and `CLASS_OF` read. They are right when C gets the object, and written again for the receiver
@@ -1049,9 +1057,9 @@ On Windows the same code runs, and `SystemCalls` sends its calls to `WindowsCall
   `Descriptor` holds it. .NET's `SafeFileHandle` cannot, because there it stands for a handle of the system.
 - A socket is no file for that library. `WindowsCalls` opens `NUL` to get a number for it, and has the .NET `Socket` in a table. `Socket#dup` and `reopen` copy
   the socket itself.
-- There is no `poll` for all kinds. `WindowsCalls.Poll` asks sockets with `WSAPoll`, pipes with `PeekNamedPipe`, and takes files as ready, again and again with
+- There is no `poll` for all kinds. `WindowsCalls.Poll` asks sockets with `WSAPoll` (and `select` about urgent data), pipes with `PeekNamedPipe`, and takes files as ready, again and again with
   pauses that get longer.
-- Errors of the system become numbers of the C library as in CRuby (`FromWindows` in `Errno.cs`).
+- Errors of the system become numbers of the C library as in CRuby (`FromWindows` in `Errno.cs`), and those of sockets, too (`FromSocketError`): 107, not 10061, is `Errno::ECONNREFUSED`.
 - `WindowsLaunch.cs` starts programs with .NET's `Process`, which takes handles for the three standard streams. As in CRuby, `cmd` gets a line with one of its own
   commands or characters in it, and other lines are run directly.
 - Line ends: `IoFile.Ends` says what happens to them, from the mode and the options of the file (`OpenMode.Ends`). CRuby leaves some of it to the C library and does the rest

@@ -1,8 +1,10 @@
 # Uses waits_test.c. The output has to be the same in CRuby and Boule: see run.py, which gives the directory of the extension.
-ENV["TZ"] = "Asia/Tokyo"
+ENV["TZ"] = "JST-9" # Windows does not know Asia/Tokyo
 require "timeout"
 require "#{ARGV[0]}/waits_test"
 T = WaitsTest
+WINDOWS = RUBY_PLATFORM.include?("mingw")
+$stdout.sync = true if WINDOWS
 
 def t(name = nil)
   v = yield
@@ -33,8 +35,10 @@ end
 def yield_to(thread) = $act.call(thread).then { |x| x.equal?(thread) ? :thread : x }.inspect
 
 %i[wait_with_function wait_without_check busy].each do |f|
+  T.start_over
   $act = ->(x) { x.raise(ArgumentError, "stop"); nil }
   interrupted("raise #{f}") { T.__send__(f) }
+  T.start_over
   $act = ->(x) { x.kill }
   interrupted("kill #{f}") { T.__send__(f) }
 end
@@ -112,7 +116,7 @@ t(:ends_of_files) do
   w.close
   x.close
   number = w.fileno rescue nil
-  [T.wait_for_number(r.fileno, 1, 9), T.wait_for_number(r.fileno, 3, 9), T.wait_for_number(y.fileno, 4, 9), T.wait_for_number(y.fileno, 1, 9), number]
+  [T.wait_for_number(r.fileno, 1, 9), T.wait_for_number(r.fileno, 3, 9), T.wait_for_number(y.fileno, 4, 9), (T.wait_for_number(y.fileno, 1, 9) unless WINDOWS), number]
 end unless RUBY_PLATFORM.include?("darwin") # there, CRuby uses select
 t(:closed_number) { r, = IO.pipe; n = r.fileno; r.close; T.wait_for_number(n, 1, 10) } unless RUBY_PLATFORM.include?("darwin")
 t { T.wait_for_descriptor(5, 1, 1) }
@@ -129,9 +133,14 @@ def took(range)
   [yield, range.cover?(Process.clock_gettime(Process::CLOCK_MONOTONIC) - start)]
 end
 require "socket"
-t(:sets) { T.all_sets }
-t(:select) do
-  files = [*IO.pipe, *IO.pipe, *UNIXSocket.pair]
+t(:sets) { T.all_sets } unless WINDOWS # its sets are lists of sockets
+def pair
+  return UNIXSocket.pair unless WINDOWS
+  server = TCPServer.new("127.0.0.1", 0)
+  [TCPSocket.new("127.0.0.1", server.addr[1]), server.accept]
+end
+(WINDOWS ? [] : [:select]).each { |name| t(name) do # there, CRuby has other results for pipes, and waits for ever for one that nobody reads
+  files = [*IO.pipe, *IO.pipe, *pair]
   puts "nothing #{took(0.04..2) { select_of(files, [0, 2, 4], nil, nil, 50) }}"
   puts "now #{took(0..1) { select_of(files, [0, 2, 4], nil, nil, 0) }}"
   puts "write #{select_of(files, [0, 2, 4, 5], [1, 3, 4], [0, 4], nil)}"
@@ -147,6 +156,17 @@ t(:select) do
   puts "closed #{(number = files[2].fileno; files[2].close; T.select_files([number], nil, nil, 100))}"
   files[4].close
   puts "socket ends #{(files[5].read; select_of([files[5]], [0], [0], nil, nil))}"
+end }
+t(:both) do
+  files = [*IO.pipe, *pair]
+  results = [select_of(files, [0, 2], nil, nil, 50)]
+  files[1] << "a"
+  results << select_of(files, [0, 2], nil, nil, nil)
+  files[3] << "b"
+  results << select_of(files, [0, 2], nil, nil, nil)
+  files[0].getc
+  results << select_of(files, [0, 2], nil, nil, nil)
+  results.map { |n, ready,| n > 0 && ready } # CRuby for Windows counts sockets twice, and leaves the sets as they were when the time is over
 end
 t(:urgent) do
   server = TCPServer.new("127.0.0.1", 0)
@@ -168,7 +188,7 @@ t(:many) do
   puts [high.fileno >= 2500, select_of([high], [0], nil, nil, 10)].inspect
   w << "a"
   select_of([high], [0], nil, nil, nil)
-end
+end unless WINDOWS
 t(:no_files) { [T.select_none(0), took(0.01..1) { T.select_files(nil, nil, nil, 20) }] }
 t(:less_than_none) { T.select_none(-1) } unless RUBY_PLATFORM.include?("darwin") # there, CRuby raises a NoMemoryError
 quiet = IO.pipe
@@ -188,8 +208,8 @@ t(:trapped) do
   select_of([quiet[0]], [0], nil, nil, 8000)
 ensure
   trap("USR2", before || "DEFAULT")
-end
-t(:others_run) { n = 0; x = Thread.new { loop { n += 1; sleep 0.001 } }; quiet[0].getc; T.select_files([quiet[0].fileno], nil, nil, 100); x.kill; n > 3 }
+end unless WINDOWS
+t(:others_run) { n = 0; x = Thread.new { loop { n += 1; sleep 0.001 } }; quiet[0].getc unless WINDOWS; T.select_files([quiet[0].fileno], nil, nil, 100); x.kill; n > 3 }
 t(:waits) { [took(0.02..1) { T.wait_seconds(0.02) }, T.sleep_seconds(0)] }
 
 c = Class.new { private; T.attributes(self) }

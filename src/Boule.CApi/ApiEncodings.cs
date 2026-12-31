@@ -9,14 +9,14 @@ public static unsafe partial class Api
     static ReadOnlySpan<byte> Bytes(long p, long n) => new((byte*)p, checked((int)n));
 
     /// <summary>The length of the character at p, or what Onigmo returns for one that is broken or cut off.</summary>
-    public static int boule_enc_length(long p, long n, int i)
+    public static int boule_enc_length(long p, c_long n, int i)
     {
         var e = Encodings.At(i);
         return e.CharacterLength(Bytes(p, Math.Min(n, e.MaxLength)));
     }
 
     /// <summary>The code of the character at p.</summary>
-    public static int boule_enc_code(long p, long n, int i)
+    public static int boule_enc_code(long p, c_long n, int i)
     {
         var e = Encodings.At(i);
         var b = Bytes(p, Math.Min(n, e.MaxLength)).ToArray();
@@ -87,7 +87,7 @@ public static unsafe partial class Api
     }
 
     /// <summary>Writes the character at p as it is compared without case, and returns its new length.</summary>
-    public static int boule_enc_fold(long p, long n, long to, int i)
+    public static int boule_enc_fold(long p, c_long n, long to, int i)
     {
         var e = Encodings.At(i);
         var bytes = Bytes(p, n);

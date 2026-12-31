@@ -26,7 +26,8 @@ sealed unsafe partial class NativeExtension : Extension
     [ThreadStatic]
     static NativeExtension running;
 
-    internal static bool IsRunning => running != null;
+    /// <summary>Whether the code of C that runs is machine code. A free function runs after the method.</summary>
+    internal static bool IsCode => Handles.Depth > 0 ? Handles.Code is NativeExtension : running != null;
 
     /// <summary>struct boule_function</summary>
     struct Function
@@ -69,8 +70,6 @@ sealed unsafe partial class NativeExtension : Extension
 
     internal static NativeExtension Open(string file, string name)
     {
-        if (OperatingSystem.IsWindows())
-            throw new DllNotFoundException("it is machine code, which Boule cannot load on Windows yet");
         if (RT.AfterEnv == null)
         {
             NativeEnvironment.Update();
