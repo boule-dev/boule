@@ -931,6 +931,8 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
       `boule_socket_of` asks C# for its handle. `rb_w32_*` and the names of POSIX are both in `windows.c`.
     - `longjmp` of Microsoft's C library ends a process with the checks that .NET turns on, so jumps are gcc's `__builtin_longjmp`.
     - `errno`, `environ` and descriptors belong to `ucrtbase`, which .NET, Boule and gcc of MSYS2 (ucrt64) share. Extensions for the older `msvcrt` are not possible, nor are they in CRuby 4.0.
+    - `mkmf` compiles with gcc of MSYS2 (ucrt64). `c/windows/ruby/config.h` is that of RubyInstaller: the archive has only those of the other systems. As RubyInstaller does, `NativeExtension` adds the directory of MSYS2 to
+      those where the system looks for DLLs. `RubyInstaller::Runtime` (`lib/ruby_installer/runtime.rb`) has the few methods that gems call. mysql2 looks whether there is a `RubyInstaller` to find out where its library is.
 
   Each call of the API takes about 20 ns more than in IL, where the JIT can often inline it.
 - **Flags and class in a slot** are what macros such as `RB_BUILTIN_TYPE`, `ENCODING_GET` and `CLASS_OF` read. They are right when C gets the object, and written again for the receiver
