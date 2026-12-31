@@ -1,0 +1,85 @@
+# The examples of ruby/spec's optional/capi that Boule fails, for specs.py. Those with "IL:" fail only in extensions compiled to IL, and those with "macOS IL:" only there on macOS.
+
+# Boule has these later or never: rb_tracepoint_*, rb_thread_create, rb_debug_inspector_*, dummy encodings
+C-API Debug function rb_debug_inspector_open creates a debug context and calls the given callback
+C-API Debug function rb_debug_inspector_frame_self_get returns self
+C-API Debug function rb_debug_inspector_frame_class_get returns the frame class
+C-API Debug function rb_debug_inspector_frame_binding_get returns the current binding
+C-API Debug function rb_debug_inspector_frame_binding_get matches the locations in rb_debug_inspector_backtrace_locations
+C-API Debug function rb_debug_inspector_frame_iseq_get returns an InstructionSequence
+C-API Debug function rb_debug_inspector_backtrace_locations returns an array of Thread::Backtrace::Location
+C-API Encoding function rb_define_dummy_encoding defines the dummy encoding
+C-API Encoding function rb_define_dummy_encoding returns the index of the dummy encoding
+C-API Thread function rb_thread_create creates a new thread
+C-API Thread function rb_thread_create handles throwing an exception in the thread
+C-API Thread function rb_thread_create sets the thread's group
+CApiTracePointSpecs rb_tracepoint_new returns a tracepoint object
+CApiTracePointSpecs rb_tracepoint_new traces lines when given RUBY_EVENT_LINE
+CApiTracePointSpecs rb_tracepoint_disable disables an enabled TracePoint
+CApiTracePointSpecs rb_tracepoint_enable enables a disabled TracePoint
+CApiTracePointSpecs rb_tracepoint_enabled_p returns correct enabled status
+
+# The C array of an Array and the C text of a String are copies. What C writes to an Array is only seen through rb_ary_store and the like
+C-API Array function RARRAY_PTR allows assigning to the elements of the C array
+C-API Array function RARRAY_PTR allows memcpying between arrays
+C-API String function rb_utf8_str_new_static returns a UTF-8 string of the correct characters and length
+
+# Flags of Ruby's objects that C cannot see or set
+C-API Encoding function ENC_CODERANGE_ASCIIONLY returns true if the object encoding is only ASCII
+RBasic support for regular objects rbasic  supports setting the FREEZE flag
+C-API String function rb_str_tmp_new returns a hidden string (RBasic->klass is NULL)
+
+# C does not see the frame of the method that called it
+CApiBindingSpecs Kernel#binding raises when called from C
+C-API Kernel function rb_eval_string captures local variables when called within a method
+C-API Util function rb_iter_break breaks a loop
+C-API Util function rb_iter_break breaks the inner loop
+
+# What rb_funcall in the function calls does not get the block. Ruby 4.1 has no rb_iterate
+C-API Array function rb_iterate calls a function with the other function available as a block
+
+# rb_errinfo is nil again after the method of C has returned
+C-API Kernel function rb_protect accepts NULL as status and returns nil if it failed
+C-API Kernel function rb_protect populates rb_errinfo() with the captured exception
+
+# CRuby's headers replace snprintf, too
+C-API String function rb_sprintf can format a nil VALUE as a pointer and gives the same output as sprintf in C
+C-API String function rb_sprintf can format a string VALUE as a pointer and gives the same output as sprintf in C
+C-API String function rb_sprintf can format a raw number a pointer and gives the same output as sprintf in C
+
+# A Fiber can leave C only if it was made by C or there is a scheduler
+C-API Fiber function rb_fiber_yield yields the fiber
+
+# The C library of IL has an environment and file numbers of its own
+IL: ENV when a variable is set by a native extension is returned by ENV#[]
+IL: ENV when a variable is set by a native extension is returned by ENV#fetch
+IL: ENV when a variable is set by a native extension is reported by ENV#key?
+IL: ENV when a variable is set by a native extension is enumerated by ENV#keys
+IL: ENV when a variable is set by a native extension is enumerated by ENV#each
+IL: ENV when a variable is set by a native extension is counted by ENV#size
+IL: ENV when a variable is changed by a native extension returns the new value from ENV#[]
+IL: ENV when a variable is changed by a native extension returns the new value even after ENV has already read the old one
+IL: ENV when a variable is removed by a native extension returns nil from ENV#[]
+IL: ENV when a variable is removed by a native extension is not reported by ENV#key?
+IL: ENV when a variable is removed by a native extension is not enumerated by ENV#keys
+IL: ENV when a variable is set by Ruby is visible to getenv() in a native extension
+IL: ENV when a variable is set by Ruby is visible to getenv() with the value it was last given
+IL: C-API IO function rb_io_wait_readable returns false if there is no error condition
+IL: C-API IO function rb_io_wait_readable blocks until the io is readable and returns true
+IL: C-API IO function rb_io_maybe_wait_readable returns IO::READABLE immediately if given errno is EINTR
+IL: C-API IO function rb_io_maybe_wait_readable returns 0 if there is given no error
+IL: C-API IO function rb_io_maybe_wait_readable returns 0 if given errno is neither EINTR nor EAGAIN
+IL: C-API IO function rb_io_maybe_wait_readable blocks until the io is readable and returns events that actually occurred
+IL: C-API IO function rb_io_maybe_wait_readable can be interrupted
+IL: C-API IO function rb_io_maybe_wait_readable raises a IO::TimeoutError if given errno is EAGAIN and the timeout elapses
+IL: rb_fd_fix_cloexec sets close_on_exec on the IO
+IL: rb_cloexec_fcntl_dupfd returns a file descriptor greater than or equal to minfd
+IL: C-API Thread function rb_thread_call_without_gvl runs a C function with the global lock unlocked and unlocks IO with the generic RUBY_UBF_IO
+IL: C-API Thread function ruby_thread_has_gvl_p returns true if the current thread has the GVL
+
+# IL has the error numbers of Linux on macOS, too (docs/gems.md): Errno::EAGAIN::Errno of Ruby is 35 there, and EAGAIN of C is 11
+macOS IL: C-API IO function rb_io_maybe_wait_writable raises a IO::TimeoutError if the timeout elapses
+macOS IL: C-API IO function rb_io_maybe_wait_writable can be interrupted
+macOS IL: C-API IO function rb_io_maybe_wait waits til an fd is ready for reading
+macOS IL: C-API IO function rb_io_maybe_wait can be interrupted when waiting for READABLE event
+macOS IL: C-API IO function rb_io_maybe_wait can be interrupted when waiting for WRITABLE event

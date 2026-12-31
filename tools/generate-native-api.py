@@ -1,5 +1,6 @@
 """Writes what stands between the machine code of a C extension and the functions of Boule.CApi.Api:
 src/Boule.CApi/c/native_api.c, a function of C for each that calls C# through a pointer, and src/Boule.CApi/NativeApi.g.cs, what these pointers lead to.
+Also c/weak.h, which lets an extension have functions of its own with the names of those in C.
 
     python3 tools/generate-native-api.py [--check]
 
@@ -8,6 +9,10 @@ import pathlib, re, sys
 
 CAPI = pathlib.Path(__file__).resolve().parents[1] / "src/Boule.CApi"
 SIGNATURE = re.compile(r"^    public static (?!unsafe|partial|class)(\w+) (\w+)\(([^)]*)\)", re.M)
+
+# A function of C with its body, or a macro that makes one
+IN_C = re.compile(r"^(?:(?:HIDDEN )?(?!static|typedef|return|else)[A-Za-z_][\w \t*]*[ *]\(?((?:rb|ruby|onigenc)_\w+)\)?\([^;{}]*\)\s*\{|[A-Z]\w*\(((?:rb|ruby)_\w+)[,)])", re.M)
+OWN = ("boule.c", "methods.c")
 
 
 def functions():
@@ -27,6 +32,7 @@ def in_c(all):
     lines = [
         "/* Made by tools/generate-native-api.py. Only for extensions that are machine code: the functions that are in C#. */",
         '#include "native.h"',
+        '#define API __attribute__((weak, visibility("hidden")))',
         "",
         "struct boule_function boule_functions[] = {",
         *(f'  {{"{name}"}},' for name in all),
@@ -37,8 +43,17 @@ def in_c(all):
     for i, (name, (result, types)) in enumerate(all.items()):
         parameters = ", ".join(f"{t} {chr(97 + n)}" for n, t in enumerate(types)) or "void"
         call = f"(({result} (*)({', '.join(types) or 'void'}))boule_functions[{i}].address)({', '.join(chr(97 + n) for n in range(len(types)))})"
-        lines.append(f"{result} {name}({parameters}) {{ {call}; CHECK }}" if result == "void" else f"{result} {name}({parameters}) {{ {result} r = {call}; CHECK return r; }}")
+        weak = "" if name.startswith("boule_") else "API "  # as in boule.c
+        lines.append(weak + (f"{result} {name}({parameters}) {{ {call}; CHECK }}" if result == "void" else f"{result} {name}({parameters}) {{ {result} r = {call}; CHECK return r; }}"))
     return "\n".join(lines) + "\n"
+
+
+def weak():
+    names = {a or b for file in OWN for a, b in IN_C.findall((CAPI / "c" / file).read_text().replace("\\\n", " "))}
+    return "\n".join([
+        "/* Made by tools/generate-native-api.py. An extension can have functions with these names itself, for versions of Ruby without them. Its own are used then. */",
+        *(f"#pragma weak {name}" for name in sorted(names)),
+    ]) + "\n"
 
 
 def in_cs(all):
@@ -73,11 +88,11 @@ def in_cs(all):
 
 all = functions()
 old = []
-for path, text in ((CAPI / "c/native_api.c", in_c(all)), (CAPI / "NativeApi.g.cs", in_cs(all))):
+for path, text in ((CAPI / "c/native_api.c", in_c(all)), (CAPI / "c/weak.h", weak()), (CAPI / "NativeApi.g.cs", in_cs(all))):
     if "--check" not in sys.argv:
         path.write_text(text)
     elif not path.exists() or path.read_text() != text:
         old.append(path.name)
 if old:
-    sys.exit(f"{' and '.join(old)} do not fit Api: run tools/generate-native-api.py")
+    sys.exit(f"{' and '.join(old)} do not fit the functions: run tools/generate-native-api.py")
 print(f"{len(all)} functions")

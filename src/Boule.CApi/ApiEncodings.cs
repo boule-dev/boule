@@ -20,7 +20,10 @@ public static unsafe partial class Api
     {
         var e = Encodings.At(i);
         var b = Bytes(p, Math.Min(n, e.MaxLength)).ToArray();
-        return b.Length == 0 ? 0 : (int)e.Code(b, 0, e.Len(b, 0, b.Length, out _));
+        if (b.Length == 0)
+            return 0;
+        int length = e.Len(b, 0, b.Length, out bool valid);
+        return valid ? (int)e.Code(b, 0, length) : b[0];
     }
 
     /// <summary>

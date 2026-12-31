@@ -310,7 +310,7 @@ module Boule
     def compile_api
       file = File.join(Dir.pwd, "boule_api.object") # not .o: numo-narray compiles its files after a `make clean`, which deletes all of those
       sources = %w[boule native native_api].map { |x| "#{OWN}/#{x}.c" }
-      command = [*cc.split, "-r", "-nostdlib", "-fPIC", "-O2", "-w", "-DBOULE_NATIVE", *include_options, *sources, "-o", file]
+      command = [*cc.split, "-r", "-nostdlib", *("-Wl,-keep_private_externs" if macos?), "-fPIC", "-O2", "-w", "-DBOULE_NATIVE", *include_options, *sources, "-o", file]
       system(*command) or raise Error, "#{cc} cannot compile Boule's part of an extension"
       @api = file
     end

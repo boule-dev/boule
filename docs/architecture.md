@@ -874,6 +874,11 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   number of Boule's own (`Id`), except for operators with one character.
 - **`c/boule.c`** is compiled into every extension. It has what C# cannot offer: functions with a variable number of arguments, variables such as `rb_cObject`, and the calls of
   function pointers. Extensions number their functions separately, so C# calls them through `boule_call_method` and the like of the same extension.
+  `c/methods.c` is part of it, with the functions that only call a method of Ruby, such as `rb_big_plus`. They stay out of `Api`, whose functions Boule has to keep for good.
+- **`test/capi/specs.py`** runs ruby/spec's examples of the C API. `specs.txt` lists those that fail and why: mostly what C would have to know of the frame that calls it, flags of objects, and in IL, whose C library has
+  an environment and file numbers of its own, `ENV` and `rb_io_wait_readable`. In machine code `ENV` and `getenv` agree (`NativeEnvironment`), and `rb_stdout` follows `$stdout`.
+- **A Fiber from `rb_fiber_new`** begins in C, so it always runs on a stack of its own (`FiberStack`), and `rb_fiber_yield` can leave it from inside of C. A Fiber of Ruby code can do that only with a scheduler.
+  Such a stack is a thread of the system. One that never ends keeps it, even if nobody has the Fiber any more, so a program can have as many as the system allows threads (often about 30,000). Then there is a FiberError.
 - **`c/include`** comes before CRuby's headers and includes them. It replaces the macros that read `struct RString` and `struct RArray`. `RSTRING_PTR` is the place of
   the bytes in .NET, so C can write there. `RARRAY_CONST_PTR` is a copy that lives until the call returns, and is brought up to date each time that C asks for it in the
   same call: what C writes there is lost. In IL, an `rb_io_t` is the IO itself, only good for passing on: C code that reads its fields does not compile, instead of reading what is not there.
@@ -894,7 +899,9 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   .NET's OpenSSL is loaded before the first of them, because only one libssl of a name can be in a process, and .NET ends the process if it gets one that does not suit it.
   The file has the same name, `x.so.dll`, and `Extension.Load` looks at how it begins. It uses the same `Api` and the same `Handles`. Added to it are:
   - `c/native_api.c` and `NativeApi.g.cs`, made by `tools/generate-native-api.py`: for each function of `Api` one in C that calls one in C# through a pointer. `Open` fills in the pointers by name, so
-    an extension stays usable as long as the functions that it knows are there. **Run the script after adding a function to `Api`.**
+    an extension stays usable as long as the functions that it knows are there. **Run the script after adding a function to `Api`, `boule.c` or `methods.c`.**
+    It also makes `c/weak.h`: an extension may have functions with the names of the API itself, for versions of Ruby without them, and its own are used then. All these are hidden as well: macOS
+    would otherwise take each weak function from the first extension that has it, for all extensions.
   - `c/native.c`: neither an exception of .NET nor `longjmp` may pass functions of the other side. So `NativeApi` catches the exception and says that it waits, the function in C jumps to where C was entered,
     and C# throws it again there. `rb_raise` skips the destructors of C++, as it does in CRuby. An exception of C++ that nobody catches ends the program, there as well.
   - `boule gem install` tries IL first. If a gem fails, `Ext::Builder` (`rubygems/defaults/boule.rb`) removes all files that this has made and starts again with `extconf.rb`, since what that finds out is different:

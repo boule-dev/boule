@@ -379,6 +379,15 @@ public static unsafe partial class Api
 
     static long Associate(long v, int i, bool onlyLabel)
     {
+        var o = ToRuby(v).O;
+        if (o is RSymbol or RRegexp { Frozen: true })
+            throw FrozenErr(new(o));
+        if (o is RRegexp regexp)
+            regexp.Enc = Encodings.At(i);
+        else if (o is not RString)
+            throw Err(CArgumentError, "cannot set encoding on non-encoding capable object");
+        if (o is not RString)
+            return v;
         Writable(String(v)).Relabel(Encodings.At(i), onlyLabel);
         Handles.Refresh((byte*)v);
         return v;
@@ -516,7 +525,7 @@ public static unsafe partial class Api
 
     public static long rb_hash_new() => ToC(new RHash());
 
-    public static long rb_hash_new_capa(long n) => rb_hash_new();
+    public static long rb_hash_new_capa(long n) => n < 0 ? throw Err(CRuntimeError, "st_table too big") : rb_hash_new();
 
     public static long rb_hash_size(long h) => ToC(Hash(h).Count);
 

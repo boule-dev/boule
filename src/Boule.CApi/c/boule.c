@@ -1,4 +1,17 @@
 /* Compiled into every extension: what C# cannot provide, because it has a variable number of arguments, calls a function of C or is a variable. */
+#include "weak.h"
+#ifdef BOULE_NATIVE
+/* Hidden: macOS otherwise uses one copy of a weak function for all extensions, that of the first. The headers of Ruby include errno.h in between, which is not theirs */
+#include <ruby/config.h> /* first: it defines _GNU_SOURCE */
+#include <errno.h>
+#undef RUBY_SYMBOL_EXPORT_BEGIN
+#undef RUBY_SYMBOL_EXPORT_END
+#define RUBY_SYMBOL_EXPORT_BEGIN _Pragma("GCC visibility push(hidden)")
+#define RUBY_SYMBOL_EXPORT_END _Pragma("GCC visibility pop")
+#define HIDDEN __attribute__((visibility("hidden"))) /* for functions that are in no header */
+#else
+#define HIDDEN
+#endif
 #include <ruby.h>
 #include <ruby/encoding.h>
 #include <ruby/io.h>
@@ -105,16 +118,19 @@
 
 #define VARIABLE(name, constant) VALUE name;
 CLASSES(VARIABLE)
-VALUE rb_stdin, rb_stdout, rb_stderr; /* STDIN and so on, also if the program changes $stdout */
+VALUE rb_stdin, rb_stdout, rb_stderr; /* the values of $stdin and so on */
 
 VALUE boule_constant(const char *path);
+void boule_follow(const char *name, VALUE *variable);
 static void flush(ruby_vm_t *vm) { fflush(0); }
 
 void boule_start(void)
 {
 #define LOOK_UP(name, constant) name = boule_constant(constant);
   CLASSES(LOOK_UP)
-  LOOK_UP(rb_stdin, "STDIN") LOOK_UP(rb_stdout, "STDOUT") LOOK_UP(rb_stderr, "STDERR")
+  boule_follow("$stdin", &rb_stdin);
+  boule_follow("$stdout", &rb_stdout);
+  boule_follow("$stderr", &rb_stderr);
   ruby_vm_at_exit(flush); /* what printf still has */
 }
 
@@ -508,7 +524,7 @@ const char *boule_enc_name(int index);
 int boule_enc_lengths(int index);
 static OnigEncodingType encodings[256];
 /* Oniguruma can be part of an extension: commonmarker has it. Its functions then win */
-#define UNLESS_THERE __attribute__((weak))
+#define UNLESS_THERE HIDDEN __attribute__((weak))
 UNLESS_THERE OnigCaseFoldType OnigDefaultCaseFoldFlag = ONIGENC_CASE_FOLD_MIN;
 
 /* The functions of an encoding that macros call */
@@ -779,7 +795,8 @@ void rb_notimplement(void)
 /* As a method: respond_to? says no then */
 VALUE rb_f_notimplement(int argc, const VALUE *argv, VALUE self, VALUE marker) { rb_notimplement(); }
 
-VALUE *rb_ruby_verbose_ptr(void) /* only for reading */
+/* Only for reading */
+VALUE *rb_ruby_verbose_ptr(void)
 {
   static VALUE verbose;
   verbose = rb_gv_get("$VERBOSE");
@@ -1213,6 +1230,7 @@ void (rb_io_set_nonblock)(struct rb_io *file) { rb_funcall(OBJECT_OF(file), rb_i
 /* Waits if that is what the number of the error says */
 VALUE rb_io_maybe_wait(int error, VALUE io, VALUE events, VALUE timeout)
 {
+  boule_check_file(io, 0, 0);
   if (error == EINTR) {
     rb_thread_check_ints();
     return events;
@@ -1283,7 +1301,7 @@ VALUE rb_ractor_local_storage_value(rb_ractor_local_key_t key)
 }
 void rb_ractor_local_storage_value_set(rb_ractor_local_key_t key, VALUE value) { local_set(key, rb_ary_new_from_args(1, value)); }
 
-bool rb_ractor_shareable_p_continue(VALUE v) { return RTEST(rb_funcall(ractor_class(), rb_intern("shareable?"), 1, v)); }
+HIDDEN bool rb_ractor_shareable_p_continue(VALUE v) { return RTEST(rb_funcall(ractor_class(), rb_intern("shareable?"), 1, v)); }
 
 /* Asking whether it is shareable sets RUBY_FL_SHAREABLE for RB_OBJ_SHAREABLE_P. */
 VALUE rb_ractor_make_shareable(VALUE v)
@@ -1307,7 +1325,7 @@ void rb_ractor_stdin_set(VALUE io) { rb_gv_set("$stdin", io); }
 void rb_ractor_stdout_set(VALUE io) { rb_gv_set("$stdout", io); }
 void rb_ractor_stderr_set(VALUE io) { rb_gv_set("$stderr", io); }
 
-VALUE rb_fiber_scheduler_current(void) { return Qnil; } /* Boule has none */
+HIDDEN VALUE rb_fiber_scheduler_current(void) { return Qnil; } /* Boule has none */
 
 /* ---- other functions that are methods of Ruby */
 
@@ -1404,10 +1422,11 @@ struct timeval rb_time_interval(VALUE time)
   return (struct timeval){t.tv_sec, t.tv_nsec / 1000};
 }
 
+VALUE boule_time(long seconds, long nanoseconds);
 /* offset: INT_MAX for local time, INT_MAX - 1 for UTC */
 VALUE rb_time_timespec_new(const struct timespec *t, int offset)
 {
-  VALUE time = CALL(rb_cTime, "at", 3, LONG2NUM(t->tv_sec), LONG2NUM(t->tv_nsec), ID2SYM(rb_intern("nsec")));
+  VALUE time = boule_time(t->tv_sec, t->tv_nsec);
   if (offset == INT_MAX) return time;
   if (offset == INT_MAX - 1) return CALL(time, "utc", 0);
   if (offset <= -86400 || offset >= 86400) rb_raise(rb_eArgError, "utc_offset out of range");
@@ -1563,7 +1582,15 @@ st_index_t rb_ivar_count(VALUE v) { return RB_SPECIAL_CONST_P(v) ? 0 : RARRAY_LE
 void rb_ivar_foreach(VALUE v, int (*f)(ID name, VALUE value, st_data_t data), st_data_t data)
 {
   if (RB_SPECIAL_CONST_P(v)) return;
-  VALUE names = rb_obj_instance_variables(v);
+  VALUE names;
+  if (RB_TYPE_P(v, T_CLASS) || RB_TYPE_P(v, T_MODULE)) {
+    names = CALL(v, "class_variables", 1, Qfalse);
+    for (long i = 0; i < RARRAY_LEN(names); i++) {
+      ID name = SYM2ID(rb_ary_entry(names, i));
+      if (f(name, rb_cvar_get(v, name), data) == ST_STOP) return;
+    }
+  }
+  names = rb_obj_instance_variables(v);
   for (long i = 0; i < RARRAY_LEN(names); i++) {
     ID name = SYM2ID(rb_ary_entry(names, i));
     if (RTEST(rb_ivar_defined(v, name)) && f(name, rb_ivar_get(v, name), data) == ST_STOP) return;
@@ -1857,3 +1884,5 @@ const char ruby_hexdigits[] = "0123456789abcdef0123456789ABCDEF";
 const signed char ruby_digit36_to_number_table[] = {
   NOT32, NOT8, NOT8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, -1, -1, -1, -1, -1, -1, LETTERS, LETTERS, NOT32, NOT32, NOT32, NOT32
 };
+
+#include "methods.c"

@@ -316,6 +316,9 @@ public static unsafe partial class Api
     public static double rb_num2dbl(long v)
     {
         var n = ToRuby(v);
+        if (IsObject(v) && n.O is not (null or RBig or RString) && !ClassOf(n).Is(CNumeric)) // with a to_f that has nothing to do with numbers
+            fixed (byte* type = "Float\0"u8, method = "to_f\0"u8)
+                return ToRuby(rb_convert_type(v, 4, (long)type, (long)method)).D;
         using var _ = new Outside();
         return ToDouble(n);
     }
@@ -365,11 +368,11 @@ public static unsafe partial class Api
 
     public static long rb_intern2(long name, long length) => Id.Of(RSymbol.Get(System.Text.Encoding.UTF8.GetString((byte*)name, checked((int)length))));
 
-    public static long rb_id2name(long id) => (long)Id.At(id).Bytes;
+    public static long rb_id2name(long id) => id == 0 ? 0 : (long)Id.At(id).Bytes;
 
     public static long rb_id2sym(long id) => ToC(Id.At(id).Symbol);
 
-    public static long rb_id2str(long id) => rb_sym2str(ToC(Id.At(id).Symbol));
+    public static long rb_id2str(long id) => id == 0 ? 0 : rb_sym2str(ToC(Id.At(id).Symbol));
 
     public static long rb_sym2str(long v)
     {

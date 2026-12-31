@@ -192,6 +192,7 @@ dotnet test test/hosting -c Release
 dotnet test test/library -c Release
 dotnet test test/capi -c Release
 python3 test/capi/extension/run.py                # C API against CRuby; needs RUBY, clang and Rilica, see the start of the file
+python3 test/capi/specs.py --spec /path/to/ruby/spec    # ruby/spec's examples of the C API, which test/spec/run.py does not run; the same requirements
 python3 tools/generate-native-api.py --check      # whether that was run after the last change to the C API
 BOULE_C_COMPILER=artifacts/c-compiler/files python3 test/capi/signatures.py    # the types of the C API's functions against CRuby's headers
 python3 test/cli/build.py                          # programs that `boule build` makes of a .rbproj; needs artifacts/dist

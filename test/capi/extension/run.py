@@ -27,8 +27,8 @@ def headers():
     return ["-I" + d for d in run(*RUBY, "-rrbconfig", "-e", 'puts RbConfig::CONFIG.values_at("rubyhdrdir", "rubyarchhdrdir")').splitlines()]
 
 
-# The linker of macOS wants to be told that CRuby has the missing functions
-FOR_CRUBY = ["-shared", "-fPIC", "-w", *(["-undefined", "dynamic_lookup"] if sys.platform == "darwin" else [])]
+# The linker of macOS wants to be told that CRuby has the missing functions. That of Linux lets functions of CRuby replace those of the extension otherwise
+FOR_CRUBY = ["-shared", "-fPIC", "-w", *(["-undefined", "dynamic_lookup"] if sys.platform == "darwin" else ["-Wl,-Bsymbolic"])]
 SUFFIX = ".bundle" if sys.platform == "darwin" else ".so"
 
 SHARED = ("Rilica.Runtime.dll", "Rilica.LinuxSyscalls.dll")  # Boule has them for all extensions, if it was built with clang
@@ -55,13 +55,18 @@ def compile_for_boule(name, sources, output, options=(), exports=EXPORTS):
             "--start", "Rilica.LinuxSyscalls.LibraryStart,Rilica.LinuxSyscalls", "--import", "env=Boule.CApi.Api,Boule.CApi", "-o", f"{output}/{name}.so.dll")
 
 
+# Newer compilers refuse what these name, and have this standard if nobody says another: gcc from 14 and 15 on. That is an error here with older ones as well, without -w
+STRICT = ["-std=gnu2x", "-Wno-deprecated-declarations", "-Werror=implicit-function-declaration", "-Werror=incompatible-pointer-types", "-Werror=int-conversion"]
+
+
 def compile_native(name, sources, output):
     """To machine code of this system, as for gems that need its libraries or C++."""
     with tempfile.TemporaryDirectory() as t:
-        flags = ["-O2", "-fPIC", "-w", f"-I{C}/include", *headers()]
-        run("cc", *flags, "-DBOULE_NATIVE", "-c", C / "boule.c", "-o", f"{t}/boule.o")
-        run("cc", *flags, "-c", C / "native.c", "-o", f"{t}/native.o")
-        run("cc", *flags, "-c", C / "native_api.c", "-o", f"{t}/native_api.o")
+        options = ["-O2", "-fPIC", f"-I{C}/include", *headers()]
+        flags, strict = ["-w", *options], [*options, *STRICT]
+        run("cc", *strict, "-DBOULE_NATIVE", "-c", C / "boule.c", "-o", f"{t}/boule.o")
+        run("cc", *strict, "-c", C / "native.c", "-o", f"{t}/native.o")
+        run("cc", *strict, "-c", C / "native_api.c", "-o", f"{t}/native_api.o")
         run("c++" if any(str(s).endswith(".cc") for s in sources) else "cc", "-shared", *flags, *sources, f"{t}/boule.o", f"{t}/native.o", f"{t}/native_api.o",
             *(["-Wl,-Bsymbolic,-z,defs"] if sys.platform == "linux" else []), "-o", f"{output}/{name}.so.dll")
 

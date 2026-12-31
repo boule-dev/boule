@@ -23,7 +23,47 @@ static unsafe partial class NativeEnvironment
     [DllImport("libc", EntryPoint = "_NSGetEnviron")]
     static extern byte*** AllInMacOS();
 
+    /// <summary>What C had when Boule last looked or changed it. Anything else is a change made by C, and otherwise .NET's copy is right.</summary>
+    static readonly Dictionary<string, string> seen = [];
+
+    /// <summary>Takes over what C has changed with setenv and the like.</summary>
+    internal static void Look(string name)
+    {
+        lock (seen)
+            if (name != null)
+                LookAt(name);
+            else
+                foreach (var one in Names().Union(seen.Keys).ToArray())
+                    LookAt(one);
+    }
+
+    static void LookAt(string name)
+    {
+        var now = RawText.Of(GetInC(name));
+        if (now == seen.GetValueOrDefault(name))
+            return;
+        Note(name, now);
+        EnvironmentVariables.Set(name, now);
+    }
+
+    static void Note(string name, string value)
+    {
+        if (value == null)
+            seen.Remove(name);
+        else
+            seen[name] = value;
+    }
+
     internal static void Set(string name, string value)
+    {
+        lock (seen)
+        {
+            Change(name, value);
+            Note(name, value);
+        }
+    }
+
+    static void Change(string name, string value)
     {
         if (value == null)
             RemoveInC(name);
@@ -41,6 +81,8 @@ static unsafe partial class NativeEnvironment
         foreach (var (name, value) in now)
             if (RawText.Of(GetInC(name)) != value)
                 SetInC(name, value, 1);
+        foreach (var name in Names())
+            Note(name, RawText.Of(GetInC(name)));
     }
 
     static List<string> Names()

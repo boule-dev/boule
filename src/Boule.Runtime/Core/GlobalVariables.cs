@@ -96,6 +96,9 @@ public static partial class RT
             G[name] = variable;
     }
 
+    /// <summary>For a C extension that has the value itself.</summary>
+    internal static void DefineGlobal(string name, Func<Value> get, Action<Value> set) => Define([name], get, (_, v) => set(v));
+
     /// <summary>Defines a variable that anything can be assigned to.</summary>
     static void Define(string[] names, Value value)
     {

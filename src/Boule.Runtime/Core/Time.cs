@@ -102,7 +102,7 @@ public sealed class TimeObj(RClass c) : RObject(c)
 
 public static partial class RT
 {
-    static RClass CTime;
+    internal static RClass CTime;
 
     // ---- the calendar, Gregorian for all years, as in Ruby
 

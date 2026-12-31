@@ -343,6 +343,9 @@ public static partial class RT
             throw Err(CTypeError, $"{name} must have write method, {ClassOf(io).Real().Label} given");
     }
 
+    /// <summary>For C, which has $stdin, $stdout and $stderr in variables.</summary>
+    internal static Action<string, Value> StreamChanged;
+
     static void InitStandardStreams()
     {
         if (OperatingSystem.IsWindows() && !Embedded)
@@ -356,13 +359,20 @@ public static partial class RT
         {
             CheckOutput(name, io);
             stdout = OutputOf(io);
+            StreamChanged?.Invoke("$stdout", io);
         });
         Define(["$stderr"], () => stderr, (name, io) =>
         {
             CheckOutput(name, io);
             stderr = io;
+            StreamChanged?.Invoke("$stderr", io);
         });
-        Define(["$stdin"], CObject.K["STDIN"]);
+        var stdin = new SharedValue(CObject.K["STDIN"]);
+        Define(["$stdin"], () => stdin.Value, (_, io) =>
+        {
+            stdin.Value = io;
+            StreamChanged?.Invoke("$stdin", io);
+        });
 
         DN(io, "flush", (s, b, a) =>
         {
