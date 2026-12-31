@@ -186,12 +186,16 @@ module Gem
             packages = "the program pkg-config is not installed#{Boule::CCompiler.how_to_install("pkg-config")}"
           elsif text.match?(/\b[cg]\+\+: (?:(?:command )?not found|No such file)/)
             packages = "there is no compiler for C++#{Boule::CCompiler.how_to_install("c++")}"
-          elsif text =~ /undefined reference to [`'](rb_\w+|ruby_\w+)|"_(rb_\w+|ruby_\w+)", referenced from:/ # of Linux and of macOS
-            "Boule's C API has no #{$1 || $2}"
+          elsif text.include?("Unable to find libclang")
+            packages = "the library libclang is not installed#{Boule::CCompiler.how_to_install("libclang")}"
+          elsif text.match?(/\bcargo: (?:(?:command )?not found|No such file)/) || text.match?(/^checking for cargo\.\.\. no$/) && !text.match?(/^\s*Compiling /) # rb_sys could not download it
+            packages = "cargo is not installed (https://rustup.rs)"
+          elsif text =~ /undefined symbol: (rb_\w+|ruby_\w+)|undefined reference to [`'](rb_\w+|ruby_\w+)|"_(rb_\w+|ruby_\w+)", referenced from:/ # of Linux and of macOS
+            "Boule's C API has no #{$1 || $2 || $3}"
           else
             text[/^cannot (?:find -l|link ).*/] || text[/cannot find -l\S+/] || text[/library '\S+' not found/] || text[/fatal error: (.*)/, 1]
           end
-        ["its C files cannot be compiled for Boule#{", because #{reason}" if reason}, see #{File.join(@spec.extension_dir, "gem_make.out")}", !!packages]
+        ["its #{text.match?(/\bcargo (?:rustc|build)\b|^checking for cargo\b/) ? "Rust" : "C"} files cannot be compiled for Boule#{", because #{reason}" if reason}, see #{File.join(@spec.extension_dir, "gem_make.out")}", !!packages]
       end
     end)
 

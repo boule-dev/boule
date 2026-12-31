@@ -559,6 +559,38 @@ create_makefile('needy')
 """,
     "needy/ext/needy.c": "#include <ruby.h>\nvoid Init_needy(void) {}\n",
     # one with C++. The object file of the C file, which is compiled first, must not be left over from the first attempt
+    # Rust, without Rust: rb_sys here does with a C file what the gem, cargo and rustc do
+    "rusty/rusty.gemspec": GEMSPEC.format(name="rusty", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "rusty/ext/extconf.rb": "require 'mkmf'\nrequire_relative 'rb_sys/mkmf'\ncreate_rust_makefile('rusty') { |r| r.env = { 'OF_THE_GEM' => 'yes' } }\n",
+    "rusty/ext/rusty.c": """#include <ruby.h>
+VALUE hidden(VALUE self, VALUE v) { return rb_funcall(v, rb_intern("upcase"), 0); }
+void Init_rusty(void) { rb_define_module_function(rb_define_module("Rusty"), "up", hidden, 1); }
+""",
+    "rusty/ext/rb_sys/mkmf.rb": """module RbSys
+  module Mkmf
+    Builder = Struct.new(:target, :env)
+    def create_rust_makefile(target)
+      r = Builder.new(nil, {})
+      yield r
+      linker = r.env.find { |k, _| k.match?(/\\ACARGO_TARGET_.*_LINKER\\z/) }.last
+      p r.env.keys.grep_v(/CARGO_TARGET/), RbConfig::MAKEFILE_CONFIG["CC"].start_with?(linker)
+      mac = RUBY_PLATFORM.include?("darwin")
+      File.write("exported", mac ? "_Init_rusty\\n" : "{\\n  global:\\n    Init_rusty;\\n\\n  local:\\n    *;\\n};\\n")
+      hide = mac ? "-dynamiclib -Wl,-exported_symbols_list -Wl,#{Dir.pwd}/exported" : "-shared -Wl,--version-script=#{Dir.pwd}/exported"
+      File.write("Makefile", <<~MAKE)
+        rusty.#{RbConfig::CONFIG["DLEXT"]}: #{__dir__}/../rusty.c
+        \\t#{RbConfig::MAKEFILE_CONFIG["CC"]} -I#{RbConfig::CONFIG["rubyhdrdir"]} -I#{RbConfig::CONFIG["rubyarchhdrdir"]} -fPIC -w -c $< -o rusty.o
+        \\t#{linker} rusty.o #{hide} -o $@
+        install: rusty.#{RbConfig::CONFIG["DLEXT"]}
+        \\tcp $< $(sitearchdir)
+        clean:
+        .PHONY: clean install
+      MAKE
+    end
+  end
+end
+include RbSys::Mkmf
+""",
     "cpp/cpp.gemspec": GEMSPEC.format(name="cpp", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
     "cpp/ext/extconf.rb": """require 'mkmf'
 p [have_func('rb_str_new'), have_func('rb_no'), have_library('m', 'floor'), have_library('nothing'), check_sizeof('long'), pkg_config('nothing')]
@@ -1066,6 +1098,9 @@ NATIVE_STEPS = [
     ("cpp", "boule gem pristine cpp", 0, ["cpp-0.1.0 cannot be compiled to IL, so it is compiled to machine code", "!WARNING"]),
     (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/cpp-0.1.0/gem_make.out", 0, ["[true, false, true, false, 8, nil]\n", "\ntrue\n"]),
     (".", "boule -e 'require \"cpp\"; p Cpp.half(\"four\"), (Cpp.half(\"odd\") rescue $!)'", 0, ["2\n#<ArgumentError: odd: odd>\n"]),
+    ("rusty", "boule gem build rusty.gemspec && boule gem install --local rusty-0.1.0.gem", 0, ["rusty-0.1.0 cannot be compiled to IL, so it is compiled to machine code", "!WARNING"]),
+    (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/rusty-0.1.0/gem_make.out", 0, ['["OF_THE_GEM", "RUBY", "RB_SYS_STABLE_API_COMPILED_FORCE"]\ntrue\n']),
+    (".", "boule -e 'require \"rusty\"; p Rusty.up(\"é\")'", 0, ['"É"\n']),
     # the number of a file of Ruby means nothing to the C library of IL
     ("waiter", "boule gem build waiter.gemspec && BOULE_C_EXTENSIONS=il boule gem install --local waiter-0.1.0.gem", 0,
      ["waiter-0.1.0 is installed without its C extension", "rb_io_descriptor is for the file numbers of the system, which only machine code can use"]),

@@ -616,7 +616,7 @@ false, as in CRuby for functions that a system lacks. No method returns a number
 - A Ruby file that needs C# starts with `Primitive.load_library "StringIO"`. That calls `Define()` of the class
   `Boule.StandardLibrary.StringIO`. The assembly is loaded by the first such call, so other programs do not pay for it. If the objects of a
   class have C# fields, `Define` sets `RClass.Allocator`. It gets the class from `LibraryClass`, because the program may have begun it already. The assembly sees the internals of the runtime, so both are always released together.
-- `require "x.so"` also finds a Ruby file `x.so.rb`. `$LOADED_FEATURES` and `resolve_feature_path` call it `x.so`, so libraries that are only C in CRuby, such as `etc`, have such a name. So the unchanged Ruby files of a library that is partly in C, such as psych and bigdecimal, get
+- `require "x.so"` also finds a Ruby file `x.so.rb`. `$LOADED_FEATURES` and `resolve_feature_path` call it `x.so.dll`, the end that `RbConfig` names, so libraries that are only C in CRuby, such as `etc`, have such a name. So the unchanged Ruby files of a library that is partly in C, such as psych and bigdecimal, get
   Boule's file in place of the C part.
 - `Compression` in `src/Boule.StandardLibrary` is zlib in C#. .NET's own compresses to other bytes, and cannot continue after damaged data (`Inflate#sync`) or
   copy a stream. `ZlibStream` gives the output as much room each time as CRuby does, because the size of stored blocks depends on it.
@@ -901,6 +901,10 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
     now the libraries of the system count. Gems from one git repository share its directory, so they are compiled one after the other, and what was there before stays.
     `BOULE_C_EXTENSIONS` tells the programs that it starts which of the two it is, and `CCompiler.native_config` has the settings. mkmf puts options after CRuby's
     headers, and Boule's have to come first, so they are in `CC`. `mkmf.rb` compiles Boule's part (`boule_api.object`) once for each `extconf.rb`; it is linked into the extension and into what `have_func` tries.
+  - Extensions in Rust: the gem `rb_sys` writes a makefile that starts `cargo`. `RT.RequireFile` runs `boule/rb_sys.rb` after the gem's `rb_sys/mkmf.rb`. It gives cargo a script as the linker, which
+    adds `boule_api.object` to the extension and its functions to the list of those that `rustc` exports: that has only `Init_x`, and Boule would not find the rest.
+    The crate `rb-sys` knows the structs of CRuby by heart. With `RB_SYS_STABLE_API_COMPILED_FORCE` it compiles a C file with the macros of the headers instead, and `bindgen` reads the
+    functions and types from the headers as well, so both are Boule's.
   - `NativeEnvironment` passes changes of `ENV` on with `setenv`, since .NET keeps a copy of its own and libraries such as libpq read the environment. It starts with the first extension of this kind.
 
   Each call of the API takes about 20 ns more than in IL, where the JIT can often inline it.

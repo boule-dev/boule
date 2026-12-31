@@ -13,11 +13,18 @@ end
 
 
 ### features_of_extensions
-# etc.bundle in CRuby on macOS, so without the extension
-def feature(name) = $LOAD_PATH.resolve_feature_path(name)&.then { |kind, path| [kind, File.basename(path, ".*"), File.absolute_path?(path)] }
+# etc.bundle in CRuby on macOS and etc.so.dll in Boule, so without the extension
+def feature(name) = $LOAD_PATH.resolve_feature_path(name)&.then { |kind, path| [kind, File.basename(path)[/[^.]+/], File.absolute_path?(path)] }
 p feature("etc"), feature("etc.so"), feature("json"), feature("stringio"), feature("strscan"), feature("socket"), feature("socket.so"), feature("io/console")
 p feature("set"), feature("thread"), feature("enumerator"), feature("nothing_like_this"), feature("json/ext/parser")
-p require("etc.so"), require("etc"), $LOADED_FEATURES.grep(/\betc\b/).map { File.basename(it, ".*") }, feature("etc")
+p require("etc.so"), require("etc"), $LOADED_FEATURES.grep(/\betc\b/).map { File.basename(it)[/[^.]+/] }, feature("etc")
+require "rbconfig"
+%w[etc socket.so io/console strscan digest date_core fcntl].each do |name| # the path is good for more
+  path = $LOAD_PATH.resolve_feature_path(name).last
+  p [name, require(name), $LOADED_FEATURES.include?(path), require(path), require(name), path.end_with?(RbConfig::CONFIG["DLEXT"], ".rb")]
+end
+path = $LOAD_PATH.resolve_feature_path("io/wait").last
+p require(path), require("io/wait"), $LOADED_FEATURES.include?(path)
 p require("stringio"), require("stringio.so"), StringIO.new("a").read
 p require("io/console.so"), require("io/console")
 

@@ -136,3 +136,14 @@ t { T.finalizer(1, block) }
 t { T.finalizer("a".freeze, block) }
 t { T.no_finalizer(v).equal?(v) }
 t { T.no_finalizer("a".freeze) }
+
+# for Rust
+stringy = Object.new
+def stringy.to_str = "to_s"
+[:to_s, "to_s", "never seen " + "before", stringy, 1, nil, "", "\xff"].each { |x| t { T.known(x) } }
+t { m = T.define_id(Outer, :double); [m, Class.new { include m }.new.double(4), T.define_id(Outer, :other).equal?(m), m.instance_methods.sort] }
+["1 + 1", "raise ArgumentError, 'no'", "throw :x", "x = 5; x", "1 +"].each { |x| t { T.eval_protect(x).then { |v, s, e| [v, s, e.class] } } }
+both = proc { |*a, **k| [a, k] }
+t { [T.call_kw(both, [1, { a: 2 }], true), T.call_kw(both, [1, { a: 2 }], false), T.call_kw(both, [], false)] }
+t { T.call_kw(both, [1], true) }
+t { T.fatal }

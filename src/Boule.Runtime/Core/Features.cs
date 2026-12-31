@@ -499,8 +499,11 @@ public static partial class RT
             }
     }
 
-    /// <summary>What Ruby programs see as the path of a file: etc.so.rb of the library has in Boule what is in etc.so in CRuby.</summary>
-    static string FeatureOf(string file) => file.EndsWith(".so.rb") && IsInLibrary(file) ? file[..^3] : file;
+    /// <summary>
+    /// What Ruby programs see as the path of a file: etc.so.rb of the library has in Boule what is in etc.so in CRuby. They see it as etc.so.dll, since
+    /// RbConfig says that extensions end like that.
+    /// </summary>
+    static string FeatureOf(string file) => IsInLibrary(file) ? FeatureEndOf(file) : file;
 
     static void AddFeature(string file)
     {
@@ -544,7 +547,8 @@ public static partial class RT
 
     /// <summary>What a file can be called that require finds by a name. A Ruby file anywhere goes before a native library.</summary>
     static string[] NamesFor(string name) =>
-        name.EndsWith(".rb") || name.EndsWith(CompiledExtension) ? [name]
+        name.EndsWith(".rb") ? [name]
+        : name.EndsWith(CompiledExtension) ? [name, name[..^4] + ".rb"] // see FeatureOf
         : name.EndsWith(".so") || name.EndsWith(".o") // psych.so.rb is psych.so for Boule
             ? [Path.ChangeExtension(name, CompiledExtension), Path.ChangeExtension(name, ".so"), Path.ChangeExtension(name, ".so.rb")]
         : [name + ".rb", name + CompiledExtension, name + ".so", name + ".so.rb"];
@@ -561,7 +565,7 @@ public static partial class RT
         return featureNames.Contains(name) ? name : places.FirstOrDefault(file => featureNames.Contains(FeatureOf(file)));
     }
 
-    static string FeatureEndOf(string end) => end.EndsWith(".so.rb") ? end[..^3] : end;
+    static string FeatureEndOf(string end) => end.EndsWith(".so.rb") ? end[..^6] + CompiledExtension : end;
 
     /// <summary>Whether a file for this name has been loaded, and else the one that is being loaded. As in CRuby, only those count, not what is on the disk.</summary>
     static bool IsProvided(string name, string[] directories, out Loading by)
@@ -757,6 +761,7 @@ public static partial class RT
         ("/skiptrace.rb", "boule/bindex.rb"),
         ("/bootsnap/cli.rb", "boule/bootsnap_cli.rb"),
         ("/mini_racer/version.rb", "boule/mini_racer.rb"),
+        ("/rb_sys/mkmf.rb", "boule/rb_sys.rb"),
     ];
 
     /// <summary>What a require does next.</summary>

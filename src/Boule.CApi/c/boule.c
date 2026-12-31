@@ -101,6 +101,7 @@
   X(rb_eSyntaxError, "SyntaxError") \
   X(rb_eLoadError, "LoadError") \
   X(rb_eMathDomainError, "Math::DomainError") \
+  X(rb_eFatal, "fatal") \
 
 #define VARIABLE(name, constant) VALUE name;
 CLASSES(VARIABLE)
@@ -506,7 +507,9 @@ VALUE rb_struct_new(VALUE class, ...)
 const char *boule_enc_name(int index);
 int boule_enc_lengths(int index);
 static OnigEncodingType encodings[256];
-OnigCaseFoldType OnigDefaultCaseFoldFlag = ONIGENC_CASE_FOLD_MIN;
+/* Oniguruma can be part of an extension: commonmarker has it. Its functions then win */
+#define UNLESS_THERE __attribute__((weak))
+UNLESS_THERE OnigCaseFoldType OnigDefaultCaseFoldFlag = ONIGENC_CASE_FOLD_MIN;
 
 /* The functions of an encoding that macros call */
 int boule_enc_length(const char *p, long n, int index);
@@ -692,8 +695,8 @@ int rb_enc_codelen(int c, rb_encoding *e)
 }
 VALUE boule_enc_character(int code, int index);
 VALUE rb_enc_uint_chr(unsigned int code, rb_encoding *e) { return boule_enc_character(code, rb_enc_to_index(e)); }
-OnigUChar *onigenc_get_left_adjust_char_head(OnigEncoding e, const OnigUChar *start, const OnigUChar *at, const OnigUChar *end) { return enc_start(start, at, end, e); }
-OnigUChar *onigenc_get_right_adjust_char_head(OnigEncoding e, const OnigUChar *start, const OnigUChar *at, const OnigUChar *end)
+UNLESS_THERE OnigUChar *onigenc_get_left_adjust_char_head(OnigEncoding e, const OnigUChar *start, const OnigUChar *at, const OnigUChar *end) { return enc_start(start, at, end, e); }
+UNLESS_THERE OnigUChar *onigenc_get_right_adjust_char_head(OnigEncoding e, const OnigUChar *start, const OnigUChar *at, const OnigUChar *end)
 {
   OnigUChar *p = enc_start(start, at, end, e);
   if (p >= at) return p;
@@ -1326,6 +1329,9 @@ void rb_attr(VALUE module, ID name, int read, int write, int scoped)
 VALUE rb_class_superclass(VALUE class) { return CALL(class, "superclass", 0); }
 
 VALUE rb_eval_string(const char *code) { return CALL(CALL(rb_const_get(rb_cObject, rb_intern("TOPLEVEL_BINDING")), "dup", 0), "eval", 2, rb_str_new_cstr(code), rb_str_new_cstr("eval")); }
+static VALUE evaluate(VALUE code) { return rb_eval_string((const char *)code); }
+VALUE rb_eval_string_protect(const char *code, int *state) { return rb_protect(evaluate, (VALUE)code, state); }
+VALUE rb_proc_call_kw(VALUE p, VALUE a, int keywords) { return rb_funcallv_kw(p, rb_intern("call"), (int)RARRAY_LEN(a), RARRAY_CONST_PTR(a), keywords); }
 
 VALUE rb_ary_each(VALUE a)
 {
@@ -1334,6 +1340,26 @@ VALUE rb_ary_each(VALUE a)
 }
 
 VALUE boule_known_symbol(VALUE s);
+VALUE rb_check_symbol(volatile VALUE *name)
+{
+  if (RB_SYMBOL_P(*name)) return *name;
+  if (!RB_TYPE_P(*name, T_STRING)) {
+    VALUE s = rb_check_string_type(*name);
+    if (NIL_P(s)) rb_raise(rb_eTypeError, "%+"PRIsVALUE" is not a symbol nor a string", *name);
+    *name = s;
+  }
+  return boule_known_symbol(*name);
+}
+ID rb_check_id(volatile VALUE *name)
+{
+  VALUE v = rb_check_symbol(name);
+  return NIL_P(v) ? 0 : rb_sym2id(v);
+}
+ID rb_check_id_cstr(const char *p, long n, rb_encoding *e)
+{
+  VALUE v = rb_check_symbol_cstr(p, n, e);
+  return NIL_P(v) ? 0 : rb_sym2id(v);
+}
 VALUE rb_check_symbol_cstr(const char *p, long n, rb_encoding *e) { return boule_known_symbol(rb_enc_str_new(p, n, e)); }
 
 static long seconds(VALUE v, int interval)
@@ -1818,6 +1844,11 @@ int rb_cloexec_pipe(int files[2])
 }
 int rb_pipe(int *files) { return rb_cloexec_pipe(files); }
 int rb_reserved_fd_p(int file) { return 0; } /* .NET does not say which ones it uses */
+
+#undef rb_define_method_id
+void rb_define_method_id(VALUE k, ID name, VALUE (*f)(ANYARGS), int arity) { define(k, rb_id2name(name), (void *)f, arity, PUBLIC); }
+VALUE rb_define_module_id_under(VALUE k, ID name) { return rb_define_module_under(k, rb_id2name(name)); }
+void rb_exc_fatal(VALUE e) { rb_exc_raise(e); }
 
 const char ruby_hexdigits[] = "0123456789abcdef0123456789ABCDEF";
 #define NOT8 -1, -1, -1, -1, -1, -1, -1, -1
