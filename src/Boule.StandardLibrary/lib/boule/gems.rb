@@ -152,6 +152,7 @@ module Gem
 
     # Finds the best installed gem for a file, for a `require` that found nothing. True if there is one, and its files are now in $LOAD_PATH.
     def try_activate(file)
+      return __use_original(file) if file.start_with?("bundler/", "rubygems/") && __original?(file)
       return false if __bundle
       return @lock.synchronize { try_activate(file) } unless @lock.owned?
       wanted = Gem::Specification.__unresolved(file)
@@ -164,6 +165,27 @@ module Gem
         wanted = [spec]
       end
       wanted.each(&:activate)
+      true
+    end
+
+    # Whether this is a file of CRuby's RubyGems or Bundler that the small ones do not have
+    def __original?(file) = File.file?(File.join(RbConfig::CONFIG["rubylibprefix"], "lib", file.end_with?(".rb") ? file : "#{file}.rb"))
+
+    # A class or module of CRuby's Gem or Bundler that the small one does not have, such as Bundler::GemHelper. Most have a file of their own.
+    def __original_for(space, name)
+      file = "#{space == "Gem" ? "rubygems" : "bundler"}/#{name.to_s.gsub(/(?<=[A-Z])(?=[A-Z][a-z])|(?<=[a-z\d])(?=[A-Z])/, "_").downcase}"
+      return false unless __original?(file)
+      __use_original(file)
+      Object.const_get(space).const_get(name)
+    end
+
+    def const_missing(name) = __original_for("Gem", name) || super
+
+    def __use_original(file)
+      @lock.synchronize { require "boule/original_in_program" }
+      # As RubyGems does in its `require`, which this one was not yet: the newest Bundler that is installed
+      spec = Gem.find_unresolved_default_spec(file) and Kernel.__send__(:gem, spec.name, Gem::Requirement.default_prerelease)
+      require "boule/original_bundler" if file.start_with?("bundler/")
       true
     end
 
@@ -199,7 +221,11 @@ module Gem
       raise ArgumentError, "Gem name argument (nil) must be a String" if name.nil?
       dependency = Gem::Dependency === name ? name : Gem::Dependency.new(name, *requirements)
       return Gem::Specification.__activate(dependency) if @lock.owned? # from a .gemspec
-      @lock.synchronize { Gem::Specification.__activate(dependency) }
+      @lock.synchronize do
+        # Another thread may just have put CRuby's RubyGems here
+        return Gem::Specification.__activate(dependency) if Gem::Specification.respond_to?(:__activate)
+      end
+      Kernel.__send__(:gem, name, *requirements)
     end
 
     def load_path_insert_index = $LOAD_PATH.index { |x| File.expand_path(x.to_s) == RbConfig::CONFIG["rubylibdir"] }

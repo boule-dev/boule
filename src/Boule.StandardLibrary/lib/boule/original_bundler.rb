@@ -61,6 +61,17 @@ Bundler.singleton_class.prepend(Module.new do
   end
 end)
 
+# The tasks of bundler/gem_tasks start `gem`, which may be CRuby's or not in PATH at all. The class cannot be loaded here: with Rake it gets Rake's methods.
+Bundler.singleton_class.prepend(Module.new do
+  def const_added(name)
+    super
+    return if name != :GemHelper || autoload?(name)
+    const_get(name).prepend(Module.new do
+      private def gem_command = ENV["GEM_COMMAND"] ? super : [Gem.ruby, "-S", "gem"]
+    end)
+  end
+end)
+
 # Of a gem that has a variant with a C extension for CRuby and a general one, Boule needs the general one. Gemfile.lock gets both, so that CRuby can go
 # on using it. Bundler does the same for TruffleRuby, but by a list of names.
 module Bundler::GeneralVariant
@@ -106,8 +117,8 @@ module Bundler::GeneralVariant
   Bundler::LazySpecification.prepend(Module.new do
     private
 
-    def materialize(query)
-      super(query) do |specs|
+    def materialize(query, **)
+      super(query, **) do |specs|
         fitting = specs.reject { |x| Bundler::GeneralVariant.for_cruby?(x) }
         yield fitting.any? { |x| Bundler::GeneralVariant.general?(x) } ? fitting : specs
       end

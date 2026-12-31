@@ -23,7 +23,9 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 
 ## While a program runs
 
-- `Gem` and `Bundler` are smaller and have what programs use while they run, except after `require "bundler/inline"`.
+- `Gem` and `Bundler` are smaller and have what programs use while they run. A program that requires one of CRuby's files that they lack, such as `bundler/gem_tasks`, `bundler/inline` or
+  `rubygems/package`, or uses a constant such as `Bundler::GemHelper`, gets CRuby's own from then on, which takes longer to load. Other threads that need a gem wait meanwhile. A `Gem::Specification`
+  that the program got before still works, but its class is another one. Programs built from a Ruby project come without these files, so there it is a LoadError.
 - `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and does not resolve anything itself. It does not set `RUBYOPT`, so another Ruby program that yours starts has to require `bundler/setup` itself.
 - In a .NET program that embeds Ruby, `require` alone only finds the gems that come with Boule; `gem` and `bundler/setup` look for installed ones.
 - `power_assert` works from version 3.0 on, and so `test-unit` shows the values in a failing `assert { a.size == b }`. Values are only known in blocks of methods named `assert` and `is_asserted_by`;
