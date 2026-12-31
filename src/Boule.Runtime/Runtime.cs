@@ -4761,7 +4761,7 @@ public static partial class RT
                 Refinements.NoteOperator(refined);
             else
                 RedefineOperators();
-        else if (refined == null && n == "==" && (k == CString || k == CHash || k == CSymbol || k == CNil || k == CObject || k == CKernel || k == CBasic))
+        else if (refined == null && n == "==" && (k == CString || k == CHash || k == CSymbol || k == CNil || k == CTrue || k == CFalse || k == CObject || k == CKernel || k == CBasic))
             eqRedefined = true;
         else if (refined == null && n == "inspect" && HasBuiltinInspect(k))
             ownInspect = true;
@@ -4769,13 +4769,13 @@ public static partial class RT
             anyToAry = true;
         else if (n == "!")
             notRedefined = true;
-        else if (n == "===")
-            caseEqRedefined = true;
         else if (n == "freeze")
             freezeDefined = true;
         Invalidate(n == "method_missing" ? null : n);
         if (n == "to_s" && (k.IsMod || HasPlainToS(k)))
             LookForOwnToS();
+        else if (n == "===" && MayGiveCaseEq(k))
+            LookForOwnCaseEq();
     }
 
     /// <summary>From now on, compiled code calls the methods for operators on numbers and arrays.</summary>
@@ -4800,12 +4800,31 @@ public static partial class RT
             return;
         var classes = WithPlainToS;
         for (int i = 0; i < classes.Length; i++)
-            ownToS |= classes[i].Find("to_s") != plainToS[i];
+            if (classes[i].Find("to_s") != plainToS[i])
+                ownToS = true;
+    }
+
+    // Of the values that a `case` often compares with. Only objects of a String, Regexp, Class or Module can have a class of their own, see CaseEq.
+    static RClass[] WithPlainCaseEq => [CInteger, CFloat, CSymbol, CString, CRegexp, CNil, CTrue, CFalse, CClass, CModule];
+    static Code[] plainCaseEq; // Boule's own methods
+
+    /// <summary>Whether what a class or module defines or includes can be found in one of WithPlainCaseEq.</summary>
+    static bool MayGiveCaseEq(RClass c) => c.IsMod || c == CObject || c == CBasic || Array.IndexOf(WithPlainCaseEq, c) >= 0;
+
+    /// <summary>After an === has come or gone where one of these classes could find it. Other classes often have one, already with `require "delegate"`.</summary>
+    static void LookForOwnCaseEq()
+    {
+        if (caseEqRedefined || plainCaseEq == null)
+            return;
+        var classes = WithPlainCaseEq;
+        for (int i = 0; i < classes.Length; i++)
+            if (classes[i].Find("===") != plainCaseEq[i])
+                caseEqRedefined = true; // not |=, which could write over what another thread has just set
     }
 
     static bool eqRedefined,
         notRedefined, // any class or refinement has its own !
-        caseEqRedefined, // or its own ===
+        caseEqRedefined, // one of WithPlainCaseEq has another ===
         freezeDefined; // or its own freeze
 
     /// <summary>Forgets what the prelude has defined.</summary>
@@ -4814,6 +4833,7 @@ public static partial class RT
         BopRedef = eqRedefined = notRedefined = caseEqRedefined = freezeDefined = anyToAry = ownToS = false;
         stringFreeze = CString.M["freeze"];
         plainToS = Array.ConvertAll(WithPlainToS, c => c.Find("to_s"));
+        plainCaseEq = Array.ConvertAll(WithPlainCaseEq, c => c.Find("==="));
     }
 
     static Code stringFreeze; // Boule's own String#freeze
@@ -6034,7 +6054,7 @@ public static partial class RT
             return false;
         }
         return list.O is RClass k
-            ? (caseEqRedefined || k.Class.IsSing) && k.Class.Find("===") is { } own && !IsFirst(own, CModule)
+            ? (caseEqRedefined || k.Class != CClass && k.Class != CModule) && k.Class.Find("===") is { } own && !IsFirst(own, CModule)
                 ? Truthy(own.Traced().Call1(list, null, exc))
                 : ClassOf(exc).Is(k)
             : throw Err(CTypeError, "class or module required for rescue clause");
@@ -6056,31 +6076,34 @@ public static partial class RT
         Resolve(r, n, true, false).CallN(r, null, a);
 
     [CompiledCode(1)]
-    public static bool CaseEq(Value pat, Value v) =>
-        pat.O is RClass k && (caseEqRedefined || k.Class.IsSing) && k.Class.Find("===") is { } own && IsFirst(own, CModule) ? ClassOf(v).Is(k)
-        : caseEqRedefined ? Truthy(Send(pat, "===", v))
-        : BuiltinCaseEq(pat, v);
-
-    static bool BuiltinCaseEq(Value pat, Value v)
+    public static bool CaseEq(Value pat, Value v)
     {
-        if (pat.O is RRegexp rr)
-        {
-            if (v.O is RSymbol ys)
-                v = SymStr(ys);
-            if ((v.O is RObject ? TryStrItself(v) : v.O) is not RString rs)
-            {
-                LastMatch = Nil;
-                return false;
-            }
-            return RxMatch(rr, rs, 0) != null;
-        }
-        if (pat.O is RClass c && !c.Class.IsSing)
-            return ClassOf(v).Is(c);
-        if (pat.O == null || pat.O is RSymbol or RString)
+        // a String, Regexp or class of a class of its own, a singleton class or a subclass, may have another ===
+        var o = pat.O;
+        if (caseEqRedefined)
+            return CallCaseEq(pat, v);
+        if (o is RClass k)
+            return k.Class == CClass || k.Class == CModule ? ClassOf(v).Is(k) : CallCaseEq(pat, v);
+        if (o == null || o is RSymbol || o is RString s && s.Class == CString)
             return Eq(pat, v);
-        if (pat.O == NilO || pat.O == TrueO || pat.O == FalseO)
-            return pat.O == v.O;
-        return Truthy(Send(pat, "===", v));
+        if (o == NilO || o == TrueO || o == FalseO)
+            return o == v.O;
+        return o is RRegexp r && r.Class == CRegexp ? RegexpCaseEq(r, v) : Truthy(Send(pat, "===", v));
+    }
+
+    static bool CallCaseEq(Value pat, Value v) =>
+        pat.O is RClass k && k.Class.Find("===") is { } own && IsFirst(own, CModule) ? ClassOf(v).Is(k) : Truthy(Send(pat, "===", v));
+
+    static bool RegexpCaseEq(RRegexp r, Value v)
+    {
+        if (v.O is RSymbol ys)
+            v = SymStr(ys);
+        if ((v.O is RObject ? TryStrItself(v) : v.O) is not RString rs)
+        {
+            LastMatch = Nil;
+            return false;
+        }
+        return RxMatch(r, rs, 0) != null;
     }
 
     [CompiledCode(1)]

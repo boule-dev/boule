@@ -32,6 +32,49 @@ class Integer; def ===(o) = (print("Integer#=== "); o == 3); end
 p f(1), f(:a), f("s"), f(3)
 class String; def ===(o) = raise("no"); end
 begin; f("s"); rescue => e; puts e.message, e.backtrace.first(2).map { _1[/\d+:in .*/] }; end
+### case_threequals_elsewhere
+# a === that no literal can find changes nothing, one that comes by a module, a subclass or an object does
+module Loud; def ===(o) = (print("Loud#=== "); super); end
+def f(x) = case x when 1 then :one when :a then :a when "s" then :s when nil then :nil when Array then :array when /r/ then :r else :none end
+def g(p, x) = case x when p then :yes else :no end
+def all = p([1, :a, "s", nil, [], "r", 2.5].map { f(_1) })
+class Other; def ===(o) = (print("Other#=== "); true); end
+kernel = Kernel.dup
+kernel.class_eval { undef_method :=== }
+all; p g(Other.new, 1)
+class Text < String; include Loud; end
+class Pattern < Regexp; def ===(o) = (print("Pattern#=== "); super); end
+class Kind < Module; def ===(o) = (print("Kind#=== "); o == 1); end
+s, r, c = +"s", Regexp.new("r"), Class.new
+p g(Text.new("s"), "s"), g(Pattern.new("r"), "r"), g(Kind.new, 1), g(Kind.new, 2), g(s, "s"), g(r, "r"), g(c, c.new)
+[s, r, c].each { _1.extend(Loud) }
+p g(s, "s"), g(r, "r"), g(c, c.new), g(+"s", "s")
+begin; raise "x"; rescue Kind.new => e; p 1; rescue c, Array; p 2; rescue => e; p 3; end
+all
+module Later; end
+class TrueClass; include Later; end
+p g(true, true)
+module Later; def ===(o) = (print("Later#=== "); super); end
+p g(true, true), g(false, false)
+module Later; remove_method :===; end
+p g(true, true)
+nil.extend(Loud); all
+class Symbol; prepend Loud; end; all
+class Module; prepend Loud; end; all
+### case_threequals_removed
+def f(x) = case x when 1 then :one when "s" then :s when Integer then :int else :none end
+p f(1), f("s"), f(2)
+class Integer; undef_method :===; end
+begin; f(1); rescue NoMethodError => e; puts e.message; end
+class String; remove_method :===; end
+p f("s") rescue p $!.class
+class Object; def ===(o) = (print("Object#=== "); true); end
+def g(x) = case x when "z" then :z when nil then :nil else :none end
+p g("s"), g(nil)
+class NilClass; def ==(o) = (print("nil== "); o == 7); end
+class TrueClass; def ==(o) = (print("true== "); o == 7); end
+def h(x) = case x when nil then :nil when true then :true else :none end
+p h(7), h(nil), h(true), h(8)
 ### case_with_refined_threequals
 module R; refine(Integer) { def ===(o) = (print("refined "); o == 3) }; end
 module Uses; using R; def self.f(x) = case x when 1 then :one when 2 then :two else :none end; end
