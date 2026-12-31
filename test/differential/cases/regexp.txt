@@ -65,3 +65,18 @@ s = "a: b\na: é a:a: éa: \na:"
   t = StringScanner.new(s); t.pos = 3
   p [t.scan_until(x), t.pos, t.exist?(x)]
 }
+### regexp_places_in_other_encodings
+# matches are found in a text converted to UTF-8, their places in the original
+require "strscan"
+[["aé1 €2", "ISO-8859-15"], ["a鍵1あ2", "EUC-JP"], ["a鍵1あ2", "Shift_JIS"], ["a漢1字2", "GB18030"]].each do |text, name|
+  text = text.encode(name)
+  [text, text * 20, "".encode(name), text.b * 9].each do |s|
+    r = Regexp.new('\d|\z')
+    p [s.encoding, s.size, s.bytesize]
+    puts (0..s.size + 1).map { |i| "#{s.index(r, i).inspect} #{s.rindex(r, i).inspect} #{(s.match(r, i)&.byteoffset(0)).inspect}" rescue $!.class }.join(" ")
+    puts (0..s.bytesize + 1).map { |i| (s.byteindex(r, i) rescue $!.class).inspect }.join(" ")
+    scanner = StringScanner.new(s)
+    puts s.each_char.map(&:bytesize).inject([0]) { _1 << _1[-1] + _2 }.map { |i| scanner.pos = i; [scanner.skip(/\d/), scanner.skip_until(r), scanner.pos].inspect }.join(" ")
+    p s.gsub(/\d/) { "<#{$~.begin(0)}>" }.b, s.scan(r).size, s.split(/\d/).map(&:b)
+  end
+end
