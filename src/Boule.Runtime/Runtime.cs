@@ -1063,27 +1063,27 @@ public abstract class Code
     [CompiledCode(1)]
     [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual async Task<Value> ACall0(Value s, Proc b) =>
-        Waiting is { } w && Suspends(s, 0, default) ? await w(s, b, []) : Call0(s, b);
+        Waiting is { } w && Suspends(s, 0, default) ? await RT.Begun(w(s, b, [])) : Call0(s, b);
 
     [CompiledCode(1)]
     [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual async Task<Value> ACall1(Value s, Proc b, Value x) =>
-        Waiting is { } w && Suspends(s, 1, x) ? await w(s, b, [x]) : Call1(s, b, x);
+        Waiting is { } w && Suspends(s, 1, x) ? await RT.Begun(w(s, b, [x])) : Call1(s, b, x);
 
     [CompiledCode(1)]
     [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual async Task<Value> ACall2(Value s, Proc b, Value x, Value y) =>
-        Waiting is { } w && Suspends(s, 2, x) ? await w(s, b, [x, y]) : Call2(s, b, x, y);
+        Waiting is { } w && Suspends(s, 2, x) ? await RT.Begun(w(s, b, [x, y])) : Call2(s, b, x, y);
 
     [CompiledCode(1)]
     [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) =>
-        Waiting is { } w && Suspends(s, 3, x) ? await w(s, b, [x, y, z]) : Call3(s, b, x, y, z);
+        Waiting is { } w && Suspends(s, 3, x) ? await RT.Begun(w(s, b, [x, y, z])) : Call3(s, b, x, y, z);
 
     [CompiledCode(1)]
     [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
-        Waiting is { } w && Suspends(s, a.Length, a.Length > 0 ? a[0] : default) ? await w(s, b, a) : CallN(s, b, a);
+        Waiting is { } w && Suspends(s, a.Length, a.Length > 0 ? a[0] : default) ? await RT.Begun(w(s, b, a)) : CallN(s, b, a);
 
     /// <summary>For a built-in method: what it does in a Fiber instead. See InFiber.</summary>
     internal virtual Waiting Waiting

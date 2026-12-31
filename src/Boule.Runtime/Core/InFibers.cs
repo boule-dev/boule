@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 namespace Boule.Runtime;
@@ -32,7 +33,7 @@ public static partial class RT
         method.Waiting = async (s, b, a) =>
         {
             var answers = new Asked();
-            await ask(answers, s, a);
+            await Begun(ask(answers, s, a));
             return Answered(answers, method, s, b, a);
         };
         BuiltinFrames.Add(method, by, ask);
@@ -45,6 +46,27 @@ public static partial class RT
     {
         InFiber(c, name, waiting, by);
         OwnMethod(c, name).Needed = needed;
+    }
+
+    /// <summary>
+    /// For the Task of a delegate, before an await. If it has failed already, the await throws the error again with a copy of all that .NET has noted about its way.
+    /// In a deep recursion each level does that, so after a few times the error begins a new trace here.
+    /// </summary>
+    [StackTraceHidden]
+    internal static T Begun<T>(T task)
+        where T : Task
+    {
+        if (task.IsFaulted)
+            switch (task.Exception.InnerException)
+            {
+                case RubyError e when e.CountThrow():
+                    e.Caught();
+                    e.ThrowNow(false);
+                    break;
+                case Unwind u:
+                    throw u; // nobody asks where it has been
+            }
+        return task;
     }
 
     internal delegate Task Ask(Asked answers, Value self, Value[] arguments);

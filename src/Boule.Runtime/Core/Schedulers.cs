@@ -410,7 +410,7 @@ public static partial class RT
         var usual = method.Waiting;
         method.Waiting = async (s, b, a) =>
             SchedulerNow is { IsNil: false } scheduler ? await RunScheduled(method, () => run(scheduler, s, a))
-            : usual != null ? await usual(s, b, a)
+            : usual != null ? await Begun(usual(s, b, a))
             : method.CallN(s, b, a);
     }
 
