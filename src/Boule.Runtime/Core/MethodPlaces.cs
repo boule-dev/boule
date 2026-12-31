@@ -14,6 +14,15 @@ public static class MethodPlaces
     /// <summary>The class of a method. Null if several have it, as nobody knows then which one runs.</summary>
     static readonly ConcurrentDictionary<(Assembly, string), WeakReference<RClass>> classes = new();
 
+    /// <summary>What a method is called now, if another name than in the source was given to it last. See EvalCache in Boule.Verneuil.</summary>
+    static readonly ConcurrentDictionary<string, string> names = new();
+
+    public static void Rename(string place, string name)
+    {
+        if (place != null)
+            names[place] = name;
+    }
+
     /// <param name="label">Such as "block in foo".</param>
     /// <param name="place">Null if the label is right as it is.</param>
     public static string Join(string label, string place) => place == null ? label : label + Mark + place;
@@ -33,8 +42,10 @@ public static class MethodPlaces
             known = classes[at];
         else if (known == null)
             return;
-        if (known != null && !(known.TryGetTarget(out var other) && other == owner))
-            classes[at] = null;
+        if (known == null || known.TryGetTarget(out var other) && other == owner)
+            return;
+        // a class that was loaded again has the same name
+        classes[at] = other == null || Backtrace.LabelOf(other, "") is var name && name != "" && name == Backtrace.LabelOf(owner, "") ? new(owner) : null;
     }
 
     internal static string Shown(string label, Assembly a)
@@ -45,9 +56,14 @@ public static class MethodPlaces
 
     internal static string Shown(string label, string place, Assembly a)
     {
-        if (place == null || !classes.TryGetValue(Key(a, place), out var known) || known?.TryGetTarget(out var owner) != true)
+        if (place == null)
             return label;
-        int name = label.StartsWith("block ") ? label.IndexOf(" in ") + 4 : 0;
-        return label[..name] + Backtrace.LabelOf(owner, label[(Math.Max(name - 1, label.LastIndexOfAny(['#', '.'])) + 1)..]);
+        int name = label.StartsWith("block ") ? label.IndexOf(" in ") + 4 : 0,
+            method = Math.Max(name - 1, label.LastIndexOfAny(['#', '.'])) + 1;
+        if (names.TryGetValue(place, out var now))
+            label = label[..method] + now;
+        if (!classes.TryGetValue(Key(a, place), out var known) || known?.TryGetTarget(out var owner) != true)
+            return label;
+        return label[..name] + Backtrace.LabelOf(owner, label[method..]);
     }
 }

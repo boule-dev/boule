@@ -1,0 +1,149 @@
+### eval_again_variables
+def loc(x) = eval("y = x + 1; [y, x]")
+p loc(1), loc(5), loc(6), loc(7)
+5.times { |i| b = binding; b.eval("zz = i * 2"); p b.local_variable_get(:zz), b.local_variables.include?(:zz) }
+b = binding; 5.times { |i| eval("cnt = (cnt || 0) + 1", b) }; p b.local_variable_get(:cnt)
+def two(b) = b.eval("fresh = 1; other = fresh + 1; binding.local_variables.first(2)")
+4.times { p two(binding) }
+ps = [0, 0, 1, 2].map { |v| eval("lambda { v += 1 }") }; p ps[2].(), ps[2].(), ps[3].()
+p 4.times.map { |i| eval("->(a, b = i) { [a, b] }").(9) }
+p 4.times.map { eval("s = 'q'; s << 'r'; s") }
+c = [binding, binding, binding, binding].map { |x| x.eval("n = 0; -> { n += 1 }") }; p c[2].(), c[2].(), c[3].()
+
+### eval_again_once
+5.times { |i| p eval('"a#{i}" =~ /a#{i}/o') }
+5.times { |i| $_ = "a#{i}"; p eval('if /a#{i}/o then 1 end') }
+5.times { |i| p eval('if (i == 1)..(i == 2) then 1 else 0 end') }
+[4, 2**70, 4r, 2i, 1.5, /a/, 1..2, [/b/]].each { |x| p Array.new(4) { eval(x.inspect) }.map(&:__id__).uniq.size }
+4.times { |i| eval("END { puts 'end' }") }
+4.times { eval("BEGIN { puts 'begin' }; puts 'then'") }
+
+### eval_again_constants
+class A; X = :a; end; class B; X = :b; end
+[A, B, A, B, A, B].each { |c| p c.class_eval("X"), c.new.instance_eval("self.class::X") }
+[A, B, A, B, B, A].each { |c| c.class_eval("def x = X", "f.rb", 3) }; p A.new.x, B.new.x
+ks = [1, 2, 3, 4].map { |v| Class.new { const_set(:Y, v); class_eval("def y = Y") } }; p ks.map { _1.new.y }, ks.map { _1.new.y }
+ks = [1, 2, 3, 4].map { |v| Class.new { const_set(:Y, v); class_eval("def y; [1].map { Y }; end; def self.z = Y") } }; p ks.map { _1.new.y }, ks.map(&:z)
+ks = [1, 2, 3].map { |v| Class.new { const_set(:Y, v); class_eval("def y = [defined?(Y), Y, defined?(Z)]") }.new.y }; p ks
+ks = [1, 2, 3, 4].map { |v| Class.new { const_set(:Y, v); class_eval("def y(n)\n s = 0\n n.times { |i| s += Y }\n s\nend") } }; p ks.map { _1.new.y(100) }, ks.reverse.map { _1.new.y(100) }
+p [A, B, A, B, A, B].map { |c| c.class_eval("@@v = name; def cv = @@v; name") }, A.new.cv, B.new.cv
+Q = 1; def q = eval("Q + 0"); p q, q, q, q; Object.send(:remove_const, :Q); Q = 2; p q
+
+### eval_again_methods
+class C0; def who = "C0"; end; class C1; def who = "C1"; end
+p [C0, C1, C0, C1].map { |k| Class.new(k) { class_eval("def who = super + '!'") }.new.who }
+class V; 4.times { |i| class_eval("private\ndef a#{i}() = 1"); class_eval("def b#{i}() = 1") }; end; p V.private_instance_methods(false).sort, V.public_instance_methods(false).sort
+class M1; def self.method_added(n) = print("added #{n}\n"); 4.times { class_eval("def q = 1") }; end
+p 5.times.map { |i| Object.new.tap { |o| o.instance_eval("@i = i; def self.g = @i") }.g }
+o = Object.new; 4.times { |i| o.instance_eval("def h = #{i}") }; p o.h
+class D; %w[a k l b].each { |n| class_eval("def #{n}(x) = [x, __method__]"); class_eval("def #{n}2(x)\n x\nend\nalias #{n}3 #{n}2") }; end
+p D.new.a(1), D.new.b(1), D.new.a3(2), D.new.b3(2), D.instance_methods(false).sort
+class D; %w[c0 c1 c d].each { |n| class_eval("def #{n}(x)\n #{n < "d" ? "x" : "c(x)"}\nend") }; end; p D.new.d(3)
+class D; %w[r0 r1 r s].each { |n| class_eval("def #{n}(x)\n x > 0 ? #{n}(x - 1) : :#{n}\nend") }; end; p D.new.r(3), D.new.s(3)
+class D; %w[e0 e1 e f].each { |n| p class_eval("def #{n}(x) = binding.eval('__method__')"), new.send(n, 1) }; end
+class D; %w[g0 g1 g h].each { |n| class_eval("def #{n}(x, k: 1, &b) = x") }; end; p D.instance_method(:g).name, D.instance_method(:h), D.new.method(:h).unbind.name
+D.freeze; 4.times { D.class_eval("def g(x) = 1") rescue p $!.class }
+
+### eval_again_backtraces
+def er(s) = eval("raise s", binding, "tpl.erb", 7)
+4.times { |i| er("e#{i}") rescue p $!.message, $!.backtrace[0, 2] }
+4.times { |i| eval("raise 'here'") rescue p $!.backtrace[0] }
+4.times { |i| Class.new { class_eval("def bad#{i}(a)\n  raise 'x'\nend", "t.erb", 10); new.send("bad#{i}", 1) rescue p $!.backtrace[0] } }
+4.times { |i| Class.new { class_eval("def blk#{i}(a)\n  [1].each { raise 'x' }\nend", "t.erb", 10); new.send("blk#{i}", 1) rescue p $!.backtrace[0] } }
+class A; end; class B; end
+[A, B, A, B, A, B].each { |c| c.class_eval("def bad(a)\n  raise 'x'\nend", "t.erb", 10); [A, B].each { |k| k.new.bad(1) rescue p $!.backtrace[0], $!.backtrace_locations[0].base_label } }
+[A, B, A, B, B, A].each { |c| c.instance_eval("def bad(a)\n  raise 'x'\nend", "t.erb", 10); c.bad(1) rescue p $!.backtrace[0] }
+4.times { |i| Object.send(:remove_const, :A); class A; end; A.class_eval("def bad(a)\n  raise 'x'\nend", "t.erb", 10); A.new.bad(1) rescue p $!.backtrace[0] }
+def label = eval("caller_locations(0, 1)[0].label"); 4.times { p label }
+
+### eval_again_jumps
+def ret(x) = (eval("return x * 2 if x > 1"); :no)
+p ret(1), ret(2), ret(3), ret(1), ret(4)
+def yl = eval("yield 3")
+p yl { |x| x + 1 }, yl { |x| x + 2 }, yl { |x| x + 3 }, yl { |x| x * 5 }
+def m1 = eval("__method__"); def m2 = eval("__method__")
+p m1, m2, m1, m2, m1, m2
+p [2, 3, 1, "a", :b, nil].map { |x| x.instance_eval("[self, self.class]") }
+f = Fiber.new { 5.times { |i| eval("Fiber.yield(i); w = i; Fiber.yield(w * 10)") }; :end }; p 11.times.map { f.resume }
+4.times { eval("break") rescue p $!.class; p [1, 2].each { eval("next 5") } } rescue p $!.class
+4.times { |i| eval("1 +") rescue p $!.class; begin; eval("(1"); rescue SyntaxError; p :syntax; end }
+
+### eval_again_warnings
+$stderr = $stdout
+[nil, false, true, nil, nil, true, true, false, false].each { |v| $VERBOSE = v; p v; eval("case 1; when 1; when 1; end", binding, "f.rb", 3); eval("x = 1; 2", nil, "f.rb", 4) }
+
+### eval_again_refinements
+module Rf; refine(Integer) { def tw = self * 2 }; end
+def plain(x) = (x.instance_eval("tw") rescue :none)
+p plain(1), plain(1), plain(1)
+4.times { p eval("using Rf; 4.tw") }
+p plain(1), plain(1), plain(1)
+module Us; using Rf; p 3.instance_eval("tw"), 4.instance_eval("tw"), eval("5.tw"), eval("5.tw"); end
+p plain(1), plain(1), plain(1)
+
+### eval_again_threads
+ths = 8.times.map do |t|
+  Thread.new do
+    200.times.map do |i|
+      bb = binding
+      eval("tv = t * 1000 + i; tv + 1", bb) == t * 1000 + i + 1 && bb.local_variable_get(:tv) == t * 1000 + i &&
+        Class.new { const_set(:Y, i); class_eval("def m#{t}_#{i}(a)\n [a, Y]\nend") }.new.send("m#{t}_#{i}", t) == [t, i]
+    end.all?
+  end
+end
+p ths.map(&:value).all?
+
+### eval_again_threads_constants
+module Pt; end
+cs = 12.times.map { |i| Class.new { const_set(:X, i); const_set(:Pt, Module.new { const_set(:Y, -i) }) } }
+def at(c, code) = c.class_eval(code) # the same place for all
+wrong = 0
+60.times do |n|
+  code = "[X, Pt::Y, #{n}]"
+  3.times { at(cs[0], code) }
+  go = Queue.new
+  ths = cs.each_with_index.map { |c, i| Thread.new { go.pop; 5.times.count { at(c, code) != [i, -i, n] } } }
+  go.close
+  wrong += ths.sum(&:value)
+end
+p wrong
+
+### eval_again_script_compiled
+def ev(b) = eval("sa = 1; sb = sa + 1", b)
+seen = []
+TracePoint.new(:script_compiled) { |t| seen << eval("sc = 5; sc + 1", binding); eval("sd = 1") }.enable do
+  4.times { b = binding; seen << ev(b) << b.local_variable_get(:sb) << b.local_variable_defined?(:sc) }
+end
+p seen
+bb = binding
+eval("se = 1", bb)
+3.times do
+  TracePoint.new(:script_compiled) { raise "no" }.enable { eval("sf = 1; sf", bb) }
+rescue => e
+  p e.message
+end
+p Thread.new { eval("sg = 2; sg", bb) }.join(5)&.value # it has the binding for itself
+same = binding
+TracePoint.new(:script_compiled) { |t| eval("1 + 1; self", same) if t.eval_script.include?("sh") }.enable { 3.times { p eval("sh = 3; sh", same) } }
+
+### eval_again_tracepoint
+def go = eval("a = 1\nb = 2")
+go; go; go
+lines = []
+TracePoint.new(:line) { |t| lines << t.lineno if t.path.start_with?("(eval") }.enable { go; go }
+go
+p lines
+
+### eval_again_erb
+require "erb"
+T = "<% 2.times do |i| %>\n<b><%= x + i %></b>\n<% end %>"
+def show(x) = ERB.new(T, trim_mode: "<>").result(binding)
+5.times { |x| print show(x) }
+e = ERB.new(T, trim_mode: "<>")
+4.times { |x| print e.result_with_hash(x: x * 10) }
+p binding.local_variable_defined?(:x), TOPLEVEL_BINDING.local_variable_defined?(:_erbout)
+4.times { |i| k = Class.new; e.def_method(k, "r#{i}(x)"); print k.new.send("r#{i}", i) }
+
+### eval_again_many
+r = 0; 2500.times { |i| r += eval("i + #{i % 1300}") }; p r
+s = "x" * 1000; p 2500.times.sum { |i| eval("'#{s}'.size + #{i} + i") }
