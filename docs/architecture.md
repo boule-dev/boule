@@ -373,6 +373,12 @@ the code.
 - Ruby compares an Integer and a Float exactly. The typed version compares doubles, so it leaves if the Integer is beyond 2**53 and might be
   rounded (`CheckPrecise`). The ordinary one looks again only when the two are equal as doubles (`RT.CompareEqual`).
 - After code that could redefine `Integer#+` and the like, the typed version asks `RT.OperatorsChanged`.
+- If a loop runs no code that could change an Array or the variable with it, the typed version looks at the Array once, before the first round (`TypedArrays.cs`), and
+  keeps its elements as a span (`RT.SeenOnce`). `a[i]` then only compares the index. `TypePlan.Round` knows for each loop what it assigns and whether it calls anything, so in
+  nested loops the outer one can change what the inner one reads. It works for local variables and for instance variables that the loop does not set.
+  Only the handler of a signal can still run in between, in `Poll`, so after that the loop looks again (`PollRan`). The span is empty if it is no Array.
+  If there are other threads (`RT.Threads`), it is empty, too, and `SeenShared` has the elements with the version of the Array: `SeenElsewhere` reads one and then asks whether the version is
+  still the same. It also gets what the variable has now, because another thread can change that, too. If either is different, `a[i]` is read as in any other place.
 - Attributes, instance variables and `Math.sqrt` can be part of pure code (`Compiler.ReadsOf`, `ChangeOf`). `RT.FindsSlot` and the like look for the slot without
   running any code of the program, `FloatInSlot` takes the double out of it, and `b.x += dx * m` writes it back, all without a `Value`. If there is no slot (another kind of method, a
   frozen object, a new variable), the ordinary version goes on. A name that is also that of a small method of the program is not read like this.

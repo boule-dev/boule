@@ -54,7 +54,7 @@ sealed partial class Fn
         }
         if (plan == null)
         {
-            emit();
+            WithArrays(loop, emit);
             return;
         }
         typed = new(plan);
@@ -63,7 +63,7 @@ sealed partial class Fn
             end = g.DefineLabel();
         int at = line;
         Enter(variables, ordinary);
-        emit();
+        WithArrays(loop, emit);
         WriteBack(variables);
         g.Emit(Br, end);
         EmitExits(variables);
@@ -307,6 +307,8 @@ sealed partial class Fn
     {
         if (want == Known.Float && !precisely && FloatInSlot(TypePlan.Bare(n), exactly, other))
             return;
+        if (NumberSeen(TypePlan.Bare(n), want, exactly, precisely, other))
+            return;
         var got = Pure(n, want);
         if (got == want)
             return;
@@ -322,7 +324,12 @@ sealed partial class Fn
             g.Emit(Conv_R8);
             return;
         }
-        var v = Keep(Known.Any);
+        NumberIn(Keep(Known.Any), want, exactly, precisely, other);
+    }
+
+    /// <summary>Makes a long or double of a value, see Plain, and releases it.</summary>
+    void NumberIn(LocalBuilder v, Known want, bool exactly, bool precisely, OtherOperand? other)
+    {
         if (other is { } either)
         {
             NumberOf(v, either);
@@ -506,6 +513,11 @@ sealed partial class Fn
     /// <summary>a[i] for an Array.</summary>
     void Element(Node array, Node index)
     {
+        if (SeenBefore(array, index) is { } seen)
+        {
+            ElementSeen(array, index, seen);
+            return;
+        }
         Wrap(Pure(array));
         var a = Keep(Known.Any);
         Plain(index, Known.Integer, true);

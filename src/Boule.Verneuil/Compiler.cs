@@ -6379,7 +6379,7 @@ sealed partial class Fn
             g.Emit(Br, c.Nxt);
         g.MarkLabel(top);
         g.MarkLabel(c.Redo);
-        R("Poll");
+        Poll();
         CountBranch(loop, 0);
         if (body != null)
             S(body);
