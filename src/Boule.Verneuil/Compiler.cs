@@ -105,13 +105,13 @@ public sealed class Compiler
 
     /// <summary>The mark of an END { } that has registered its block; the same for both variants of a body.</summary>
     internal FieldBuilder Once(Node n) =>
-        once.TryGetValue(n, out var f) ? f : once[n] = Const(new FlipSite());
+        once.TryGetValue(n, out var f) ? f : once[n] = Const(Literal(n, () => new FlipSite()));
 
-    readonly Dictionary<Node, FieldBuilder> onceRegexps = new();
+    readonly Dictionary<Node, FieldBuilder> keptRegexps = new();
 
-    /// <summary>Where a regexp literal with /o is kept; the same for every time that the literal is emitted.</summary>
-    internal FieldBuilder OnceRegexp(Node n) =>
-        onceRegexps.TryGetValue(n, out var f) ? f : onceRegexps[n] = Const(new RxLitSite());
+    /// <summary>Where a regexp literal is kept, also one with /o; the same for every time that the literal is emitted, such as for Fibers.</summary>
+    internal FieldBuilder KeptRegexp(Node n) =>
+        keptRegexps.TryGetValue(n, out var f) ? f : keptRegexps[n] = Const(Literal(n, () => new RxLitSite()));
 
     /// <summary>What was decided about a loop for the first variant of a body, so the second one need not look again.</summary>
     internal readonly Dictionary<Node, TypePlan> TypePlans = new();
@@ -4320,7 +4320,7 @@ sealed partial class Fn
                 Defd(x.value);
                 break;
             case RegularExpressionNode x:
-                K(C.Literal(n, () => new RxLitSite()));
+                g.Emit(Ldsfld, Measures ? null : C.KeptRegexp(n));
                 if (C.enc == "UTF-8" || System.Text.Ascii.IsValid(x.unescaped) && !x.unescaped.AsSpan().Contains((byte)'\\'))
                 {
                     Str(System.Text.Encoding.UTF8.GetString(x.unescaped));
@@ -4337,7 +4337,7 @@ sealed partial class Fn
                 break;
             case InterpolatedRegularExpressionNode x when (x.Flags & RegularExpressionFlags.ONCE) != 0:
             {
-                var kept = C.OnceRegexp(x);
+                var kept = C.KeptRegexp(x);
                 var t = T();
                 var end = g.DefineLabel();
                 g.Emit(Ldsfld, kept);
@@ -8694,7 +8694,14 @@ sealed partial class Fn
 /// <summary>A def that has been parsed but not yet compiled.</summary>
 public sealed class AstUnit(Compiler compiler, DefNode def, string label, string place, bool refined, bool probes = false) : LazyUnit
 {
-    protected override Code Load() => Compiler.CompileUnit(compiler, def, label, place, refined, probes);
+    Code made;
+
+    /// <summary>Threads that call the method for the first time at once get the same code: what it keeps, such as a Regexp, is there once.</summary>
+    protected override Code Load()
+    {
+        lock (typeof(Compiler)) // not one of its own: whoever compiles can ask for other methods
+            return made ??= Compiler.CompileUnit(compiler, def, label, place, refined, probes);
+    }
 
     protected internal override Signature Signature =>
         compiler.File == FrameInfo.Prelude ? null
@@ -8737,7 +8744,13 @@ public sealed class AstUnit(Compiler compiler, DefNode def, string label, string
 /// <summary>The block of a call that has become a loop, not yet compiled.</summary>
 public sealed class AstBlock(Compiler compiler, Node block) : LateBlock
 {
-    protected override Proc Load() => Compiler.CompileLateBlock(compiler, block);
+    Proc made;
+
+    protected override Proc Load()
+    {
+        lock (typeof(Compiler)) // as in AstUnit
+            return made ??= Compiler.CompileLateBlock(compiler, block);
+    }
 }
 
 public sealed class CompilerHost : ICompilerHost
