@@ -850,6 +850,10 @@ STEPS = [
      ["2 gems installed", "json-99.0.0 is installed without its C extension: no-clang is not installed", "Until then, Boule goes on with its own json 2.", "!ERROR"]),
     (".", "BOULE_CLANG=no-clang boule gem install --local native/native-0.1.0.gem", 0, ["native-0.1.0 is installed without its C extension: no-clang is not installed", "`boule gem pristine native` compiles it", "1 gem installed"]),
     (".", "boule gem list", 0, ["hello (1.2.0)", "json (99.0.0, default: 2.", "bundler (default: 4.0."]),
+    # not the gems that come with Boule, nor the programs of its Bundler. Without a compiler, so that none is downloaded
+    (".", "BOULE_CLANG=no-clang boule gem pristine --all", 0, ["Restored hello-1.2.0", "Restored json-99.0.0", "!rbs", "!bundler", "!csv"]),
+    (".", "boule gem pristine rbs hello bundler && boule gem pristine rbs", 0, ["Skipped rbs-3.10.0, it comes with Boule\n", "Skipped bundler-4.0.", "Restored hello-1.2.0", "!Restored rbs", "!Restored bundler"]),
+    (".", "GEM_HOME=$PWD/no-gems GEM_PATH=$PWD/no-gems boule gem pristine --all", 0, ["There are no gems to restore"]),
     (".", "boule -e 'require \"hello\"; puts Hello.to(1)'", 0, ['{"hello":1}']),
     (".", "hello you", 0, ['{"hello":"you"}']),
     (".", "boule gem install --local hello/hello-1.2.0.gem", 0, ["1 gem installed"]),
