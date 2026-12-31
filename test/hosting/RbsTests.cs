@@ -230,6 +230,18 @@ public class RbsTests
     public void CorrectsTypesThatAreKnownToBeWrong(string directory, string type, string returned, string result) =>
         Assert.StartsWith(result, RunFrom(directory, $"#: {type}\ndef actual_roots = {returned}", "o.actual_roots"));
 
+    [Theory]
+    [InlineData("gems/zeitwerk-2.8.4/lib", "() -> Integer ! TypeError | NameError", "a(*x) = 1", "o.a", "1")] // an exception that it raises
+    [InlineData("gems/zeitwerk-2.8.4/lib", "(String) -> void ! NameError", "a(x) = 1", "o.a(1)", "a: x has to be String, not Integer")]
+    [InlineData("gems/cart-1.0/lib", "(String) -> void ! NameError", "a(x) = 1", "o.a(1)", "1")]
+    [InlineData("gems/pdf-reader-2.16.0/lib", "() -> (\n#|   PDF::Reader::Reference |\n#|   PDF::Reader::Token |\n#|   Numeric |\n#|   String |\n#|   Symbol |\n#|   Array[untyped] |\n#|   Hash[untyped, untyped] |\n#|   nil\n#| )", "parse_token = true", "o.parse_token", "true")] // of several lines
+    [InlineData("gems/faraday-2.17.0/lib", "((String | URI::Generic) url, Integer x) -> URI::Generic", "a(url, x) = url", "o.a(:a, 1)", ":a")] // URIs of another class
+    [InlineData("gems/faraday-2.17.0/lib", "((String | URI::Generic) url, Integer x) -> URI::Generic", "a(url, x) = url", "o.a(:a, :b)", "a: x has to be Integer, not Symbol")]
+    [InlineData("gems/activemodel-8.2.0/lib", "(Hash[String, Type::Value], ?ActiveModel::Type::Value) -> Type::Value", "a(x, y = 2) = 1", "o.a({'a' => 1}, 2)", "1")]
+    [InlineData("gems/activemodel-8.2.0/lib", "(Hash[String, Type::Value]) -> void", "a(x) = 1", "o.a(1)", "a: x has to be Hash[String, untyped], not Integer")]
+    public void CorrectsTypesOfWholeGems(string directory, string type, string method, string call, string result) =>
+        Assert.StartsWith(result, RunFrom(directory, $"#: {type}\ndef {method}", call));
+
     [Fact]
     public void ChecksTheOtherMethodsOfSuchAGem() =>
         Assert.StartsWith("a has to return Array[String], not Hash", RunFrom("gems/zeitwerk-2.8.4/lib", "#: () -> Array[String]\ndef a = {}", "o.a"));
