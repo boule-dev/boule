@@ -184,7 +184,8 @@ sealed class KnownMethod(DefNode def, string label, string place, string file, s
                 case LocalVariableAndWriteNode a when a.name == block:
                 case LocalVariableOperatorWriteNode q when q.name == block:
                 case CallNode c when Compiler.Evaluates(c) != null || Compiler.EvaluatesString(c) != null || Compiler.MaySendEval(c) || Compiler.TakesEval(c):
-                case CallNode { receiver: null, name: "block_given?" or "proc" or "lambda" or "iterator?" }:
+                case CallNode { receiver: null, name: "proc" or "lambda" or "iterator?" }:
+                case CallNode g when Compiler.AsksForBlock(g):
                     return false;
             }
             bool fine = true;
