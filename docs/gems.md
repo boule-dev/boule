@@ -99,6 +99,8 @@ the parts replaced that rely on CRuby's lock ([architecture.md](architecture.md#
 
 With that, Rails 8.1 works as far as tried: `rails new`, a scaffold, migrations with `sqlite3`, and pages and JSON from `puma`. Some types in `zeitwerk` are wrong; Boule knows the right ones
 ([rbs.md](rbs.md)).
+A new app has the gem `openssl`, which is newer than Boule's own. It is compiled if the development package of OpenSSL is there: `libssl-dev` in Debian and Ubuntu, `openssl-dev` in Alpine Linux. Without it, Boule
+gives a warning and uses its own ([below](#newer-versions-of-gems-that-boule-has-itself)).
 The gem `bootsnap`, which new apps have, loads but caches nothing, as in other Rubies that it does not know: Boule has its own [compile cache](../README.md#compile-cache).
 Its command `bootsnap precompile`, which the `Dockerfile` of a new app runs, does nothing.
 
@@ -122,7 +124,7 @@ As with all [libraries that Boule has](status/standard-library.md), `require` al
 | the others with C code that Boule has in C# | is not used, only Boule's own works |
 
 They have what is new in that version, but are slower than Boule's own: `json` takes 1.2 to 4.5 times as long for most things and starts about 0.3 s later, `date` and `stringio` take
-2 to 10 times as long. A compiled `openssl` needs the development package of OpenSSL (in Debian and Ubuntu `libssl-dev`), of the same OpenSSL that .NET finds on that system or an older 3.x, as the gem gets that of .NET when it runs. It has everything that the gem has
+2 to 10 times as long. A compiled `openssl` needs the development package of OpenSSL (in Debian and Ubuntu `libssl-dev`, in Alpine Linux `openssl-dev`), of the same OpenSSL that .NET finds on that system or an older 3.x, as the gem gets that of .NET when it runs. It has everything that the gem has
 in CRuby, also what Boule's own lacks, such as OCSP, PKCS #7 and #12 and TLS sessions, but starts about 0.3 s later. Boule's compiler and `ripper` always use their own Prism.
 Boule's own version of a gem is used, with a warning, without a compiler and in a .NET program that embeds
 Ruby. It is also used in `bundle exec boule -rjson`, since `-r` on the command line comes before Bundler, and there CRuby already takes the installed gem.

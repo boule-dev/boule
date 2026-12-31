@@ -80,6 +80,41 @@ module Gem
     end)
   end
 
+  # `gem pristine` would download the gems that come with Boule, and write over what Boule has changed in them. They change only with Boule.
+  module KeepBouleGems
+    def execute
+      return super if options[:install_dir]
+      own, others = Specification.specification_record.partition { |x| x.default_gem? || x.base_dir == Primitive.bundled_gems }
+      if options[:all]
+        return say("There are no gems to restore: those that come with Boule stay as they are") if others.empty?
+      elsif (args = options[:args]) && !(skipped = own.select { |x| args.include?(x.name) && others.none? { |y| y.name == x.name } }).empty?
+        skipped.each { |x| say("Skipped #{x.full_name}, it comes with Boule") }
+        options[:args] = args - skipped.map(&:name)
+        return if options[:args].empty?
+      end
+      Specification.boule_only_once(SpecificationRecord.new([]).tap { |x| x.all = others })
+      super
+    end
+  end
+  private_constant :KeepBouleGems
+
+  Specification.singleton_class.prepend(Module.new do
+    # The next one who asks gets this record: compiling an extension may need rake, which comes with Boule
+    def boule_only_once(record) = @boule_record = record
+    def specification_record
+      return super unless @boule_record
+      @boule_record.tap { @boule_record = nil }
+    end
+  end)
+
+  module Commands
+    # The command is loaded when it is used
+    def self.const_added(name)
+      super
+      PristineCommand.prepend(KeepBouleGems) if name == :PristineCommand
+    end
+  end
+
   class Ext::Builder
     BOULE_LOCKS = Hash.new { |all, directory| all[directory] = Mutex.new }
     BOULE_LOCK = Mutex.new
