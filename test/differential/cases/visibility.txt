@@ -264,3 +264,24 @@ class D < A; private :two; public :two; end
 p B.new.call
 ### public_methods_of_an_object
 p Object.new.public_methods.sort
+### visibility_in_class_blocks_in_methods
+class A
+  def one = Module.new { private; def a() = 1; [1].each { def b() = 2 } }
+  def two = Class.new { protected; attr_reader :a; public; def b() = 1; private; define_method(:c) { 3 } }
+  def three = Module.new { module_function; def a() = 1 }
+  def four = Class.new.tap { |c| c.class_eval { private; def a() = 1 }; c.class_eval { def b() = 2 }; c.class_exec(1) { private; def c() = 3 } }
+  def five = Object.new.tap { |o| o.instance_eval { def a() = 1 } }
+  def six = Class.new { private; $x = Class.new { def a() = 1 }; def b() = 2 }
+  def self.seven = Class.new { private; def a() = 1; def self.b() = 2 }
+  def eight = Class.new { private; class_eval { def a() = 1 }; def make = self.class.class_eval { def made() = 1 }; public :make }
+  def nine = Class.new { private; def go() = 1; public; def add() = self.class.send(:define_method, :x) { 1 } }
+end
+a = A.new
+def see(c) = p([c.public_instance_methods(false).sort, c.protected_instance_methods(false).sort, c.private_instance_methods(false).sort, c.singleton_methods.sort])
+[a.one, a.two, a.three, a.four, a.six, $x, A.seven, a.eight.tap { _1.new.make }, a.nine.tap { _1.new.add }].each { see _1 }
+p a.five.singleton_methods
+def top = Module.new { private; def a() = 1 }
+see top
+class A; private; def ten = Module.new { def a() = 1 }; def eleven() = 1; end
+see a.send(:ten)
+p A.private_instance_methods(false).sort
