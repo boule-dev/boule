@@ -14,7 +14,7 @@ failed = ran = 0
 for version in sorted(p.parent for p in HERE.glob("*/expected.txt")):
     expected = version / "expected.txt"
     want = {(how, name): out for how, name, out in re.findall(
-        r"^### (\w+) (\S+)\n(.*?^exit code \d+\n)(?=### \w+ |\Z)", expected.read_text(encoding="utf8"), re.M | re.S)}
+        r"^### (\w+) (\S+)\n(.*?^exit code -?\d+\n)(?=### \w+ |\Z)", expected.read_text(encoding="utf8"), re.M | re.S)}
     jobs = [job for job in want if not selected or job[1] in selected]
     with tempfile.TemporaryDirectory() as work:
         with tarfile.open(version / "dlls.tar.gz") as tar:
