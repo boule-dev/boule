@@ -1955,7 +1955,7 @@ public static partial class RT
             var c = new RClass(null, null, true);
             if (s.O != CModule)
                 c.Class = (RClass)s.O;
-            if (ClassOf(c).Find("initialize") is { } own && own.Owner.Is(CModule) && own.Owner != CModule)
+            if (ClassOf(c).Find("initialize") is { } own && own.Owner != CModule)
                 own.CallN(c, b, a);
             else
                 Prepare(c, b, a);
