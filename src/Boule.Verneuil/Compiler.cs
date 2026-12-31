@@ -7952,6 +7952,8 @@ sealed partial class Fn
             R("VisibilityAround");
             return;
         }
+        if (OnArrayLiteral(c))
+            return;
         if (Compiler.MaySetVisibility(c) && av[0] is not HeldNode && !InMethod && C.File != FrameInfo.Prelude)
         {
             var inner = Holding(c, out var held);

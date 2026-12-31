@@ -549,7 +549,7 @@ public static partial class RT
         {
             var h = new HashCode();
             if (v.O is RArray a)
-                h.Add(Whole(a, 0, static (a, _) =>
+                h.Add(Whole(a, 0, static (a, _) => // HashOfElements has to give the same
                 {
                     var h = new HashCode();
                     for (int i = 0; !hashCycle && a.TryGet(i, out var x); i++)
@@ -1289,6 +1289,8 @@ public static partial class RT
         if (n == "freeze")
             freezeDefined = true;
         c.M[n] = m;
+        if (MayBeOnLiterals(c, n))
+            LookForOwnOnLiterals(); // [1, 2].max is an error if max is private
         if (hooked && old.Owner != c)
         {
             Invalidate(null);
