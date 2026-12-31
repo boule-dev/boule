@@ -977,6 +977,25 @@ public static partial class RT
         return Inspected(v, AskNow(v, "inspect", Resolve(v, "inspect", true, false)), out enc);
     }
 
+    // Cmp consists of several methods because .NET optimises each for what a program does first. In one that begins with numbers, all
+    // the rest of a single one would stay slow.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int CmpStrings(RString s, RString t)
+    {
+        (s, t) = RString.Together(s, t);
+        int r = Math.Sign(s.Sp.SequenceCompareTo(t.Sp));
+        // same bytes in incomparable encodings are ordered by encoding
+        if (r == 0 && !StrEq(s, t))
+            r = REnc.All.IndexOf(s.Enc) > REnc.All.IndexOf(t.Enc) ? 1 : -1;
+        return r;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int CmpSymbols(RSymbol p, RSymbol q) =>
+        p.Text == null && q.Text == null
+            ? Math.Sign(string.CompareOrdinal(p.Name, q.Name))
+            : CmpStrings(SymStr(p), SymStr(q));
+
     static Value Cmp(Value a, Value b)
     {
         if (HoldsNumber(a) && HoldsNumber(b))
@@ -1007,17 +1026,16 @@ public static partial class RT
             }
             return CompareCoerced(a, b);
         }
+        return CmpOthers(a, b);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static Value CmpOthers(Value a, Value b)
+    {
         if (a.O is RString s && b.O is RString t)
-        {
-            (s, t) = RString.Together(s, t);
-            int r = Math.Sign(s.Sp.SequenceCompareTo(t.Sp));
-            // same bytes in incomparable encodings are ordered by encoding
-            if (r == 0 && !StrEq(s, t))
-                r = REnc.All.IndexOf(s.Enc) > REnc.All.IndexOf(t.Enc) ? 1 : -1;
-            return (long)r;
-        }
+            return (long)CmpStrings(s, t);
         if (a.O is RSymbol p && b.O is RSymbol q)
-            return p.Text == null && q.Text == null ? (long)Math.Sign(string.CompareOrdinal(p.Name, q.Name)) : Cmp(SymStr(p), SymStr(q));
+            return (long)CmpSymbols(p, q);
         if (a.O is RArray c && Plain(b).O is RArray d)
             return Nested(c, d, 1, (Value)(long)c.Count.CompareTo(d.Count), () => Whole(c, d, static (c, d) =>
             {
@@ -1121,12 +1139,7 @@ public static partial class RT
     internal static int CmpI(Value a, Value b)
     {
         var r = Cmp(a, b);
-        return r.O == null
-            ? Math.Sign(r.N)
-            : throw Err(
-                CArgumentError,
-                $"comparison of {ClassOf(a).Real().Label} with {Shown(b)} failed"
-            );
+        return r.O == null ? Math.Sign(r.N) : SortResult(r, a, b);
     }
 
     static string IvName(Value s, Value v) =>

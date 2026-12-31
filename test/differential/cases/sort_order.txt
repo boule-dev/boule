@@ -1,0 +1,41 @@
+### sort_with_own_order
+class V; attr_reader :n; def initialize(n) = @n = n; def <=>(o) = @n <=> o.n; def inspect = "v#{@n}"; include Comparable; end
+r = Random.new(3); a = Array.new(40) { V.new(r.rand(100)) }
+p a.sort, a.sort_by { _1 }, a.sort!.map(&:n) == a.map(&:n).sort, a.min, a.max, a.minmax
+class W < V; def n = super + 10; def <=>(o) = n <=> o.n; end
+m = [V.new(3), W.new(5), V.new(1), W.new(2)]; p m.sort, m.sort_by { _1 }
+one = V.new(9); def one.<=>(o) = 9 <=> o.n; p [V.new(1), one, V.new(0)].sort
+[1.5, -0.5, 0.0, 2**70, -2**70, 1r].each { |x| c = Class.new { define_method(:<=>) { |o| x }; attr_accessor :i }; l = Array.new(3) { |i| c.new.tap { _1.i = i } }; p l.sort.map(&:i), l.sort_by { _1 }.map(&:i) }
+class H < V; def <=>(o) = (n - o.n) * 0.4; end; h = [3, 1, 2].map { H.new(_1) }; p h.sort, h.max, h.min, h.minmax, h.sort_by { _1 }
+### sort_order_fails
+class Z; def initialize(r) = @r = r; def <=>(o) = ($n += 1; @r.is_a?(Class) ? raise(@r, "from <=>") : @r); def inspect = "z"; end
+[nil, "1", :a, false, [], IOError].each { |r| $n = 0; l = [Z.new(r), Z.new(r)]; p((l.sort rescue [$!.class, $!.message]), $n); p((l.sort_by { _1 } rescue [$!.class, $!.message]), $n) }
+p(([Object.new, Object.new].sort rescue $!.message.gsub(/0x\h+/, ""))); o = Object.new; p [o, o].sort == [o, o]
+p(([1, "a"].sort rescue $!.message), (["a", 1].sort rescue $!.message), ([nil, 1].sort rescue $!.message), ([:a, "a"].sort rescue $!.message))
+class NoCmp; undef <=>; def inspect = "n"; end
+p(([NoCmp.new, NoCmp.new].sort rescue $!.message.gsub(/0x\h+/, "")))
+class Mm; undef <=>; def method_missing(n, *a) = n == :<=> ? 0 : super; def respond_to_missing?(*) = true; end; p [Mm.new, Mm.new].sort.size
+### sort_order_changes
+class C; attr_reader :n; def initialize(n) = @n = n; def <=>(o) = @n <=> o.n; end
+a = [3, 1, 2, 5, 4].map { C.new(_1) }; p a.sort.map(&:n)
+class C; def <=>(o) = o.n <=> @n; end; p a.sort.map(&:n)
+$k = 0
+class C; def <=>(o); C.class_eval { def <=>(o) = @n <=> o.n } if ($k += 1) == 1; @n <=> o.n; end; end
+p a.sort.map(&:n), $k
+class C; remove_method :<=>; end; p((a.sort rescue $!.class))
+module Ord; def <=>(o) = o.n <=> @n; end; class C; include Ord; end; p a.sort.map(&:n)
+a.each { |x| x.extend(Module.new { def <=>(o) = @n <=> o.n }) }; p a.sort.map(&:n)
+### sort_strings
+a = ["b", "a", "B", "ä", "", "a\0", "aa", "\xff", "z" * 30, "a"]
+p a.sort, a.sort_by { _1 }, a.sort { |x, y| x <=> y }, a.sort == a.sort_by(&:itself)
+b = ["\xe4".b, "ä", "\xe4".dup.force_encoding("iso-8859-1"), "a".encode("utf-16le"), "a", "a".b, "\xe4".b]
+p b.sort.map { [_1.b, _1.encoding.to_s] }, b.sort_by { _1 }.map { [_1.b, _1.encoding.to_s] }
+class S < String; def <=>(o) = -super; end
+p [S.new("a"), S.new("b"), S.new("c")].sort, %w[a b c].sort_by { S.new(_1) }
+p %w[c a b].each_with_index.sort_by { |x, i| [x, i] }, %i[c a b].sort, [[2, "b"], [2, "a"], [1, "c"]].sort
+### sort_strings_with_own_order
+class String; def <=>(o) = o.sum - sum; end
+p %w[a c b].sort, %w[a c b].sort_by { _1 }
+class String; def <=>(o) = nil; end
+p((%w[a c b].sort rescue $!.message))
+s = +"q"; def s.<=>(o) = 0; p((["a", s].sort rescue $!.message))
