@@ -13,6 +13,9 @@ sealed class PackedBlock : Proc
     readonly Proc to;
     readonly bool tell;
 
+    /// <summary>The real block.</summary>
+    internal Proc Of => to;
+
     internal PackedBlock(Proc to, bool tell)
     {
         (this.to, this.tell) = (to, tell);

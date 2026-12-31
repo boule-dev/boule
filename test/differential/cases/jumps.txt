@@ -161,3 +161,26 @@ p Fiber.new { deep(3) { Fiber.yield 1; break 8 } }.then { |f| [f.resume, f.resum
 b = proc { break 1 }
 begin; PS.new(b).in1; rescue LocalJumpError => e; p e.message, e.reason; end
 p PS.new(lambda { |x| break x + 1 }).in1
+### jumps_out_of_enumerable
+class E; include Enumerable
+  def initialize(*a) = @a = a
+  def each; @a.each { |x| yield x }; :end; ensure; puts "ensure #{$!.inspect}"; end
+end
+class E2; include Enumerable; def initialize(&b) = @b = b; def each(&b) = (@b.call(b); puts "not here"; self); end
+class E3; include Enumerable; def each; yield 1, 2; yield; yield 3; ensure; puts "e3"; end; end
+class E4; include Enumerable; def each(&) = [[1, 2], [3, 4]].each(&); end
+[E.new(1, 2, 3), E2.new { |b| [4, 5, 6].each(&b) }, E2.new { |b| b.(7); b.(8, 9) }, E3.new, E4.new].each do |e|
+  p e.first, e.first(2), e.find { true }, e.include?(3), e.include?([1, 2]), e.any?, e.all?(Integer), e.none?, e.one?, e.find_index([3, 4]), e.take_while { _1 == 1 }
+  p e.each_with_index.find { |x, i| i == 1 }, e.each_slice(2).first, e.each_entry.first, e.lazy.map { [_1] }.first(1), e.each_cons(2).first
+  p e.each_with_index { |x, i| break [x, i] if i == 0 }, e.inject { |a, b| break [a, b] }, e.each_entry { |x| break x }
+end
+def m(e) = e.each_with_index { |x, i| return [x, i] }
+p m(E.new(5)), m(E3.new), m(E4.new)
+def deep(e) = e.each_entry { |x| e.each_with_index { |y, i| e.find { |z| return [x, y, i, z] } } }
+p deep(E.new(1, 2)), deep(E4.new)
+p catch(:t) { E.new(1).each_entry { throw :t, 5 } }
+e = E.new(1, 2).each_entry; p e.next, e.next, (e.next rescue $!.message)
+pr = E4.new.method(:each_entry).to_proc; p pr.call { |x| break x }
+def keep(&b) = b
+b = nil; E4.new.each_entry { |x| b = keep { break x }; b.call; p :no } rescue p $!.class
+p({ a: 1, b: 2 }.first, { a: 1 }.find { |k, v| v == 1 }, { a: 1 }.each_with_index.find { |(k, v), i| v == 1 }, Struct.new(:a).new(3).find { _1 == 3 }, Struct.new(:a, :b).new(3, 4).first)

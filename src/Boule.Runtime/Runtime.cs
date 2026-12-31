@@ -6152,10 +6152,11 @@ public static partial class RT
 
     /// <summary>
     /// For the jump that a call with <paramref name="given"/> as its block has returned. A method may only return it, too, if
-    /// that is the block it was called with itself. Otherwise its caller does not expect one, so it has to be thrown.
+    /// that is the block it was called with itself, or a PackedBlock for it. Otherwise its caller does not expect one, so it has to be thrown.
     /// </summary>
     [CompiledCode]
-    public static Value JumpFrom(Value jump, Proc given, Proc own) => given != null && given == own ? jump : UnThrow(jump);
+    public static Value JumpFrom(Value jump, Proc given, Proc own) =>
+        given != null && (given == own || given is PackedBlock packed && packed.Of == own) ? jump : UnThrow(jump);
 
     // Break and Return made sure that the target is running, further down this stack.
     static Value UnThrow(Value v)
