@@ -18,7 +18,7 @@ public class InliningTests
     public void Methods_that_compiled_code_calls_are_not_inlined()
     {
         var inlined =
-            from assembly in new[] { typeof(Code).Assembly, Assembly.Load("Boule.StandardLibrary") }
+            from assembly in new[] { typeof(Code).Assembly, Assembly.Load("Boule.StandardLibrary"), Assembly.Load("Boule.Verneuil") }
             from t in assembly.GetTypes()
             where t.IsSubclassOf(typeof(Code)) || t.IsSubclassOf(typeof(Proc)) || t == typeof(Code) || t == typeof(Proc)
             from m in t.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly)

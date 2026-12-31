@@ -139,7 +139,13 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     }
 
     /// <summary>A method in C#, where one Call method may call another.</summary>
-    public bool Builtin => lines == null;
+    public bool Builtin => lines == null && LineOf == null;
+
+    /// <summary>For code that runs step by step: the line of a node. The number of the node stands for an offset then.</summary>
+    internal Func<int, int> LineOf { get; init; }
+
+    /// <summary>Of that, the number of its own node.</summary>
+    internal int FirstNode { get; init; }
 
     /// <summary>Code given to eval</summary>
     public bool InEval;
@@ -260,6 +266,8 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     /// <summary>The blocks around an offset that are part of this body, innermost first.</summary>
     internal IEnumerable<InlineBlock> BlocksAt(bool isAsync, int offset)
     {
+        if (LineOf != null)
+            yield break;
         if (Volatile.Read(ref sync) == null)
             Decode();
         int at = -1;
@@ -275,6 +283,8 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
 
     public int LineAt(bool isAsync, int offset)
     {
+        if (LineOf != null)
+            return LineOf(offset == 0 ? FirstNode : offset);
         if (Volatile.Read(ref sync) == null)
             Decode();
         var t = isAsync ? async : sync;
@@ -291,6 +301,8 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     /// <summary>The number of the node with the call at an offset, 0 if it is not known.</summary>
     internal int NodeAt(bool isAsync, int offset)
     {
+        if (LineOf != null)
+            return offset;
         if (Volatile.Read(ref sync) == null)
             Decode();
         int node = 0;
@@ -311,6 +323,8 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     {
         get
         {
+            if (LineOf != null)
+                return FirstNode;
             if (Volatile.Read(ref sync) == null)
                 Decode();
             return syncNodes is [var first, ..] ? first.Node : 0;
@@ -392,7 +406,7 @@ public sealed class Trace : RBasic
         var own = new List<Backtrace.Entry>();
         foreach (var e in each)
         {
-            var part = e is RubyError error ? error.Entries() : Backtrace.Raw(new(new(e, false), null, null), true);
+            var part = e is RubyError error ? error.Entries() : Backtrace.Raw(new(new(e, false), null, null) { Steps = StepFrame.LeftBy(e) }, true);
             if (own.Count == 0)
                 own = part;
             else
@@ -452,8 +466,11 @@ public static class Backtrace
                     ?? x.GetCustomAttribute<BuiltinFrameAttribute>()?.Info
             );
 
+    /// <summary>The same for a method, block or other body.</summary>
+    internal static FrameInfo InfoOf(object body) => body is ISteps steps ? steps.Info : Find(body.GetType());
+
     /// <summary>The file and line where a block begins, or null.</summary>
-    internal static string PlaceOf(Proc block) => Find(block.GetType()) is { Builtin: false } i ? $"{i.File}:{i.LineAt(false, 0)}" : null;
+    internal static string PlaceOf(Proc block) => InfoOf(block) is { Builtin: false } i ? $"{i.File}:{i.LineAt(false, 0)}" : null;
 
     /// <summary>Where a compiled method or block is and its parameters. Null if Boule comes with it.</summary>
     public static Signature SignatureOf(Type t)
@@ -469,14 +486,14 @@ public static class Backtrace
     /// <summary>The same for code around a string for eval: the file with that.</summary>
     public static string ProgramOf(Code c) =>
         c == null ? MainFile
-        : Find((c is ProcMethod { Block: var block } ? (object)block : c).GetType()) is { } info ? info.InEval ? info.EvaluatedIn : info.File
+        : InfoOf(c is ProcMethod { Block: var block } ? block : c) is { } info ? info.InEval ? info.EvaluatedIn : info.File
         : MainFile;
 
     /// <summary>The line of a method in prelude.rb, 0 for others.</summary>
     internal static int LineInPrelude(Code m) => Find(m.GetType()) is { Internal: true, Builtin: false } info ? info.LineAt(false, 0) : 0;
 
     /// <summary>The file that running code comes from.</summary>
-    internal static string FileOf(Code c) => Find((c is ProcMethod { Block: var block } ? (object)block : c).GetType())?.File;
+    internal static string FileOf(Code c) => InfoOf(c is ProcMethod { Block: var block } ? block : c)?.File;
 
     [UnsafeAccessor(
         UnsafeAccessorKind.Method,
@@ -522,7 +539,8 @@ public static class Backtrace
         var (st, waiting, scheduled) = stack;
         var r = new List<Entry>();
         FrameInfo last = null;
-        int dispatchers = 0;
+        int dispatchers = 0,
+            steps = 0;
         bool seam = false,
             inPiece = false; // then the next frame of the same body is what called the piece
         foreach (var f in waiting == null ? st.GetFrames() : WithWaiting())
@@ -534,6 +552,7 @@ public static class Backtrace
             }
             var m = f.GetMethod();
             var t = m?.DeclaringType;
+            (FrameInfo Info, int At)? step = t == typeof(StepFrame) && m.Name == nameof(StepFrame.Run) && steps < stack.Steps.Length ? stack.Steps[steps++] : null;
             if (below != null)
             {
                 if (t == typeof(RT) && m.Name == below)
@@ -544,7 +563,14 @@ public static class Backtrace
                 break;
             if (fibers > 0)
                 continue;
-            if (t == typeof(RT) && natives.TryGetValue(m.Name, out var native))
+            if (step is var (stepping, node))
+            {
+                r.Add(new(last = stepping, null, false, node));
+                if (innermost)
+                    break;
+                seam = inPiece = false;
+            }
+            else if (t == typeof(RT) && natives.TryGetValue(m.Name, out var native))
                 r.Add(new(last = native, null, false, 0));
             else if (t == typeof(RT) && m.Name == nameof(RT.RunScheduled) && scheduled != null)
             {
@@ -692,7 +718,7 @@ public static class Backtrace
     /// <param name="callers">One that Boule comes with is shown at the place of its caller.</param>
     internal static RubyFrame? FrameOf(object called, List<RubyFrame> callers)
     {
-        if (Find(called.GetType()) is { Internal: false, Builtin: false } info)
+        if (InfoOf(called) is { Internal: false, Builtin: false } info)
             return new(
                 info.File,
                 SignatureOf(called.GetType())?.Line ?? info.LineAt(false, 0),

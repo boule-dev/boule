@@ -120,7 +120,7 @@ public static partial class RT
 public sealed partial class RubyError
 {
     // Where the error was, innermost first: What is the class of a method or block that it left as a result, with the offset in its code, the
-    // FrameInfo of a builtin method, or an ExceptionDispatchInfo with all that .NET noted while it was thrown, and then At is 1 if that begins
+    // FrameInfo of a builtin method or of one that ran step by step, or an ExceptionDispatchInfo with all that .NET noted while it was thrown, and then At is 1 if that begins
     // with the method before it. A Repeat stands for the steps right before it, once more or many times.
     (object What, int At)[] way;
     int steps;
@@ -231,8 +231,8 @@ public sealed partial class RubyError
                 case (Type body, var at):
                     all.Add(new(Backtrace.Find(body), body, false, at));
                     break;
-                case (FrameInfo method, _):
-                    all.Add(new(method, null, false, 0));
+                case (FrameInfo method, var at): // of Boule's own, or one that ran step by step
+                    all.Add(new(method, null, false, at));
                     break;
                 case (ExceptionDispatchInfo seen, var at):
                     Add(Backtrace.Raw(new(TraceOf(seen), null, null), true), at == 1);

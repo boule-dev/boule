@@ -469,14 +469,14 @@ public static partial class RT
     }
 
     /// <summary>Whose class variables the code can use.</summary>
-    static RClass CvScope(Code h)
+    static RClass CvScope(Code h) => CvScopeOrNull(h) ?? throw Err(CRuntimeError, "class variable access from toplevel");
+
+    static RClass CvScopeOrNull(Code h)
     {
         var at = h.Cref;
         while (at != null && (at.C.IsSing || at.OnlyConstants))
             at = at.P;
-        return at?.C
-            ?? (h.Cref?.C.Attached as RClass)
-            ?? throw Err(CRuntimeError, "class variable access from toplevel");
+        return at?.C ?? (h.Cref?.C.Attached as RClass);
     }
 
     internal static RClass[] HoldersOf(RClass c) =>
@@ -543,7 +543,7 @@ public static partial class RT
 
     [CompiledCode(1)]
     public static bool CvDef(Code h, string n) =>
-        h.Cref != null && HoldersOf(CvScope(h)).Any(a => a.K.ContainsKey(n));
+        h.Cref != null && CvScopeOrNull(h) is { } c && HoldersOf(c).Any(a => a.K.ContainsKey(n));
 
     // ---- class and module
 
