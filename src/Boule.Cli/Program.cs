@@ -31,6 +31,7 @@ static class Program
           -r <library>           requires a library first
           -I <directory>         puts a directory in front of $LOAD_PATH
           -n, -p, -a, -l, -F, -0 run the code for each line of the input, as in CRuby
+          -i[<suffix>]           what is printed replaces the files that are read; with a suffix, the originals stay under another name
           -c                     only checks the syntax
           -s                     makes global variables of the options after the program's name
           -S                     searches the program in RUBYPATH and PATH, and then among those of installed gems and of Boule's own, such as rake, rdoc and typeprof

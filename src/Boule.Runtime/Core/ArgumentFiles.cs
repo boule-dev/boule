@@ -27,8 +27,9 @@ public sealed class ArgumentFiles(RClass c) : RObject(c)
 
     /// <summary>What the names of the originals get at the end when print and the like overwrite the files; null if they do not.</summary>
     internal string Backup;
-    internal Value Writer,
-        Before; // $stdout
+    /// <summary>The new file, which is $stdout until the next one, as in CRuby also after the last line of the original.</summary>
+    internal Value Writer;
+    internal Value Before; // $stdout
 }
 
 public static partial class RT
@@ -41,6 +42,8 @@ public static partial class RT
     {
         var names = all.Names;
         bool more = names is { Count: > 0 };
+        if (all.Writer.O is IoObj && !Truthy(Send(all.Writer, "closed?")))
+            Send(all.Writer, "flush"); // like CRuby: whatever ends the process later, these lines are not lost
         if (more && all.From is ArgumentFiles.Source.Unknown or ArgumentFiles.Source.Input)
             all.From = ArgumentFiles.Source.NextFile;
         else if (all.From == ArgumentFiles.Source.Unknown)
@@ -49,19 +52,32 @@ public static partial class RT
         {
             all.Current = GvGet("$stdin");
             all.Name = new RString("-");
+            if (all.Backup != null)
+            {
+                Warn("Can't do inplace edit for stdio");
+                CloseWriter(all);
+            }
         }
         else if (all.From == ArgumentFiles.Source.NextFile)
         {
-            if (!more)
-                return false;
-            var name = Send(names, "shift");
-            var path = ToPath(name);
-            all.Name = name;
-            all.Current = path == "-" ? GvGet("$stdin") : new IoObj((RClass)CObject.K["File"].O, OpenFor(name, null, 0));
+            string path;
+            do
+            {
+                if (names is not { Count: > 0 })
+                    return false;
+                var name = Send(names, "shift");
+                path = ToPath(name);
+                all.Name = name;
+                if (path == "-" && all.Backup != null)
+                {
+                    all.Current = GvGet("$stdin");
+                    Warn("Can't do inplace edit for stdio; skipping");
+                    continue;
+                }
+                all.Current = path == "-" ? GvGet("$stdin") : new IoObj((RClass)CObject.K["File"].O, OpenFor(name, null, 0));
+            } while (all.Backup != null && (path == "-" || !Overwrite(all, path)));
             if (path != "-")
             {
-                if (all.Backup != null)
-                    Overwrite(all, path);
                 if (all.Binary)
                     Send(all.Current, "binmode");
                 if (all.Encodings != null)
@@ -73,27 +89,69 @@ public static partial class RT
     }
 
     /// <summary>From now on $stdout is a new file with this name. The old one can still be read.</summary>
-    static void Overwrite(ArgumentFiles all, string path)
+    /// <returns>False if that cannot be done, which gives a warning. The old one is closed then.</returns>
+    static bool Overwrite(ArgumentFiles all, string path)
     {
         var files = CObject.K["File"];
-        if (all.Backup != "")
-            Send(files, "rename", new RString(path), new RString(path + all.Backup));
-        else
-            Send(files, "delete", new RString(path));
+        CloseWriter(all);
+        var original = Send(all.Current, "stat");
+        // on Windows the name of a file that is deleted while open may stay taken, so it gets another one first
+        string aside = OperatingSystem.IsWindows() && all.Backup == "" ? $"{path}.{Environment.ProcessId}.old" : null;
+        try
+        {
+            if (aside != null)
+                Send(files, "rename", new RString(path), new RString(aside));
+            else if (all.Backup != "")
+                Send(files, "rename", new RString(path), new RString(path + all.Backup));
+            else
+                Send(files, "delete", new RString(path));
+        }
+        catch (RubyError e) when (ClassOf(e.Exc).Is((RClass)CObject.K["SystemCallError"].O))
+        {
+            var why = Send(Send(ClassOf(e.Exc), "new"), "message");
+            Warn($"Can't {(all.Backup != "" ? $"rename {path} to {path}{all.Backup}" : $"remove {path}")}: {why.O}, skipping file");
+            Send(all.Current, "close");
+            return false;
+        }
         all.Before = GvGet("$stdout");
-        all.Writer = Send(files, "open", new RString(path), new RString("w"));
+        try
+        {
+            all.Writer = Send(files, "open", new RString(path), new RString("w"));
+        }
+        catch (RubyError) when (aside != null)
+        {
+            Send(files, "rename", new RString(aside), new RString(path));
+            throw;
+        }
+        if (aside != null)
+            Send(files, "delete", new RString(aside));
+        if (!OperatingSystem.IsWindows())
+        {
+            Send(all.Writer, "chmod", Send(original, "mode"));
+            var now = Send(all.Writer, "stat");
+            if (!Eq(Send(now, "uid"), Send(original, "uid")) || !Eq(Send(now, "gid"), Send(original, "gid")))
+                try
+                {
+                    Send(all.Writer, "chown", Send(original, "uid"), Send(original, "gid"));
+                }
+                catch (RubyError e) when (ClassOf(e.Exc).Is((RClass)CObject.K["SystemCallError"].O)) { } // only root can do that
+        }
         GvSet("$stdout", all.Writer);
+        return true;
+    }
+
+    static void CloseWriter(ArgumentFiles all)
+    {
+        if (all.Writer.O is not IoObj)
+            return;
+        Send(all.Writer, "close");
+        if (GvGet("$stdout").O == all.Writer.O)
+            GvSet("$stdout", all.Before);
+        all.Writer = Nil;
     }
 
     static void LeaveFile(ArgumentFiles all)
     {
-        if (all.Writer.O is IoObj)
-        {
-            Send(all.Writer, "close");
-            if (GvGet("$stdout").O == all.Writer.O)
-                GvSet("$stdout", all.Before);
-            all.Writer = Nil;
-        }
         if (all.Current.O != GvGet("$stdin").O && !Truthy(Send(all.Current, "closed?")))
             Send(all.Current, "close");
         all.From = ArgumentFiles.Source.NextFile;
@@ -179,7 +237,7 @@ public static partial class RT
         D0(c, "inplace_mode", s => All(s).Backup is { } backup ? V(backup) : Nil);
         D1(c, "inplace_mode=", (s, a) =>
         {
-            All(s).Backup = Truthy(a) ? Str(ToStr(a)) : null;
+            All(s).Backup = Truthy(a) ? NoNull(ToStr(a)).ToString() : null;
             return a;
         });
 
@@ -187,7 +245,7 @@ public static partial class RT
         D0(c, "__next", s => FindFile(All(s)));
         D0(c, "__current", s => All(s).Current);
         D0(c, "__name", s => All(s).Name);
-        D0(c, "__writer", s => All(s).Writer.O is IoObj ? All(s).Writer : Nil);
+        D0(c, "__writer", s => All(s) is { Writer.O: IoObj, From: ArgumentFiles.Source.File } all ? all.Writer : Nil);
         D0(c, "__input?", s => All(s).From == ArgumentFiles.Source.Input);
         D0(c, "__file?", s => All(s).From == ArgumentFiles.Source.File);
         D0(c, "__leave", s =>
