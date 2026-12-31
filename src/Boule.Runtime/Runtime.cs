@@ -3574,7 +3574,7 @@ public static partial class RT
     {
         byte b;
         // The first test is for the main thread, which then need not read a [ThreadStatic]
-        if ((nuint)((nint)(&b) - mainLow) >= mainSize && (nint)(&b) < lim)
+        if ((nuint)(mainTop - (nint)(&b)) >= mainSize && (nint)(&b) < lim)
             Deep();
         Poll();
     }
@@ -3586,15 +3586,30 @@ public static partial class RT
     public static unsafe bool StackIsFull()
     {
         byte b;
-        if ((nuint)((nint)(&b) - mainLow) >= mainSize && (nint)(&b) < lim && !MayGoOn())
+        if ((nuint)(mainTop - (nint)(&b)) >= mainSize && (nint)(&b) < lim && !MayGoOn())
             return true;
         Poll();
         return false;
     }
 
-    // The part of the main thread's stack that Ruby code may use
-    static nint mainLow;
+    // The part of the main thread's stack that Ruby code may use for now. The size is all that changes, since other threads read this, too
+    static nint mainTop;
     static nuint mainSize;
+
+    // How much it may use at most
+    static nuint mainMost;
+
+    // Where the stack was full, as a distance from mainTop, or 0. See NoteFreeStack
+    static nuint fullAt;
+
+    /// <summary>So much of the main thread's stack needs no look at it: the smallest methods are not more than <see cref="MostFrames"/> there.</summary>
+    const nuint FirstPart = 4 << 20;
+
+    /// <summary>
+    /// The most methods on the main thread's stack, those in C# included. There is room for ten times as many small ones, but the garbage collector looks at
+    /// each whenever it runs, so that a recursion without end would take many seconds. Large methods need all of the room to get as deep as in CRuby.
+    /// </summary>
+    const int MostFrames = 100_000;
 
     // Set on threads that belong to the embedding program, whose stack size is unknown.
     [ThreadStatic]
@@ -3609,7 +3624,7 @@ public static partial class RT
         const int needed = 128 << 10;
         byte b;
         var at = (nint)(&b);
-        return (nuint)(at - mainLow) < mainSize ? at - mainLow > needed
+        return (nuint)(mainTop - at) < mainMost ? (nuint)(mainTop - at) + needed < (fullAt != 0 ? fullAt : mainMost)
             : measured ? RuntimeHelpers.TryEnsureSufficientExecutionStack()
             : at - lim > needed;
     }
@@ -3631,8 +3646,111 @@ public static partial class RT
             lim = (nint)(&b) - 32768;
             return true;
         }
+        // no other stack is there
+        if ((nuint)(mainTop - (nint)(&b)) < StackSize && MainMayGoOn((nuint)(mainTop - (nint)(&b))))
+            return true;
         Fail(Err(CSystemStackError, "stack level too deep"));
         return false;
+    }
+
+    /// <summary>When a part of the main thread's stack is used up: whether there is another one.</summary>
+    /// <param name="used">How much is in use.</param>
+    static bool MainMayGoOn(nuint used)
+    {
+        // Each ensure on the way out can call a method that comes here again
+        if (fullAt != 0 && CurError?.Class.Is(CSystemStackError) == true)
+        {
+            // It may use what was in use before, also if a collection has made the part smaller since
+            UseMain(fullAt);
+            if (used < fullAt)
+                return true;
+            fullAt = used;
+            return false;
+        }
+        int frames = 0;
+        if (used >= mainMost || (frames = CountFrames()) > MostFrames)
+        {
+            fullAt = used;
+            UseMain(used);
+            return false;
+        }
+        fullAt = 0;
+        // To where there are as many as allowed, if they stay as large. Small ones can lie on top of large ones, so not much further at once.
+        // Windows counts slowly, so not as often
+        double more = 1.1 * (MostFrames - frames) * used / frames;
+        UseMain(Math.Min(used + (nuint)Math.Clamp(more, 1 << 20, OperatingSystem.IsWindows() ? 32 << 20 : 4 << 20), mainMost));
+        return true;
+    }
+
+    /// <summary>How many methods are on the main thread's stack, or some number above <see cref="MostFrames"/>.</summary>
+    /// <remarks>
+    /// Except on Windows, each has the address of the frame of its caller in its own frame, so this can go from one to the next, which takes a few nanoseconds.
+    /// Asking .NET takes a microsecond for each and cannot stop early. That is left for where the way ends: on Windows, and in extensions compiled without frame pointers.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static unsafe int CountFrames()
+    {
+        nint here = 0;
+        var from = (nint*)&here;
+        // The first one is a little above. Other values there that look like it do not lead far
+        for (int i = 1; i < 64; i++)
+        {
+            int frames = 0;
+            var at = (nint)(from + i);
+            while (frames <= MostFrames)
+            {
+                nint next = *(nint*)at;
+                if (next >= mainTop && next - mainTop < 4096)
+                    return Math.Max(frames, 1);
+                if (next <= at || next >= mainTop || (next & 7) != 0)
+                    break;
+                at = next;
+                frames++;
+            }
+            if (frames > MostFrames)
+                return frames;
+        }
+        return new StackTrace(false).FrameCount;
+    }
+
+    static void UseMain(nuint size)
+    {
+        mainSize = size;
+        if (size > FirstPart && Interlocked.Exchange(ref lowering, 1) == 0)
+            _ = new LowerMain();
+    }
+
+    // Whether there is a LowerMain
+    static int lowering;
+
+    /// <summary>
+    /// After a large part of the main thread's stack was in use, a recursion of small methods could get a million deep in it before anything counts them. That matters
+    /// when the garbage collector runs. So its next run ends this object, and the methods are counted again if there is more than the first part.
+    /// </summary>
+    sealed class LowerMain
+    {
+        ~LowerMain()
+        {
+            // In this order, so that a UseMain at the same time makes another one if its size is the one that stays
+            Interlocked.Exchange(ref lowering, 0);
+            mainSize = Math.Min(FirstPart, mainMost);
+        }
+    }
+
+    /// <summary>
+    /// A rescue, an ensure or a block of at_exit begins, which can call methods while a SystemStackError is $!. They may use more of the stack if a good part
+    /// of what was full has become free. But a part that was made large for deeper methods gets small again.
+    /// </summary>
+    internal static unsafe void NoteFreeStack()
+    {
+        byte b;
+        var used = (nuint)(mainTop - (nint)(&b));
+        // on another thread it is more than this one has
+        if (used < mainMost && (fullAt != 0 ? used < fullAt / 4 * 3 : mainSize > used + 2 * FirstPart))
+        {
+            fullAt = 0;
+            UseMain(Math.Min(used + FirstPart, mainMost));
+        }
     }
 
     /// <summary>Must run before Ruby code on a thread that was not started by Boule. Cheap when repeated.</summary>
@@ -3660,8 +3778,10 @@ public static partial class RT
     {
         SetStack(size);
         byte b;
-        mainLow = lim;
-        mainSize = (nuint)((nint)(&b) - lim);
+        mainTop = (nint)(&b);
+        mainMost = (nuint)(mainTop - lim);
+        lim = mainTop; // mainSize says it
+        UseMain(Math.Min(FirstPart, mainMost));
     }
 
     [MethodImpl(256)]
@@ -5856,6 +5976,7 @@ public static partial class RT
     [CompiledCode(1)]
     public static Value ExcVal(Exception e)
     {
+        NoteFreeStack();
         var x = ErrorFrom(e);
         CurError = x;
         EndThrow(e);

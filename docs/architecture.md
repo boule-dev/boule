@@ -1134,11 +1134,17 @@ A throw takes .NET about a microsecond, and more for each method that the except
 - .NET does not see the methods that an error leaves as a result. So the `RubyError` notes them: `Leave` and `Arrive` get the body and the offset in its IL, which is what a stack frame would tell.
   `Caught` puts the trace that .NET has made so far between them, and a new throw begins a new one. `RubyError.Entries` joins it all when somebody asks.
 
-- A recursion without end has hundreds of thousands of methods on the stack, since the main thread has 256 MB. Two things would make its error take seconds, about as long each: .NET needs 2 microseconds for
+- The main thread has a stack of 256 MB, since a long method needs up to 20 KB of it until .NET optimises it, and has to get as deep as in CRuby. Small methods could get a million deep. But the garbage collector looks
+  at the whole stack each time it runs, so a recursion without end that makes objects would take many seconds. So more than 100,000 methods, those in C# included, are a SystemStackError, too. Nothing counts them in
+  ordinary calls: `RT.StackIsFull` compares with the end of the part of the stack that may be used for now. Where that ends, `MainMayGoOn` counts them and allows more.
+  It goes from frame to frame by the frame pointers (`CountFrames`), as .NET's `StackTrace` takes a microsecond for each. Only where that way ends, as on Windows, it asks .NET. The part gets small again at the next
+  `rescue` or garbage collection (`NoteFreeStack`, `LowerMain`), so that small methods do not get a million deep where long ones were before.
+  While a SystemStackError is `$!`, it does not count again until a good part of the stack has become free (`NoteFreeStack`).
+  Other threads have 16 MB and need no such limit.
+- A recursion without end has a hundred thousand methods on the stack. Two things would make its error take long: .NET needs 2 microseconds for
   each method that a thrown exception leaves, and the garbage collector looks at the whole stack each time it runs. So `RT.StackIsFull` begins the error as a result, and `RubyError.Leaves` keeps steps that
   repeat only once (`Repeat`), as an array of all of them would be large enough to start the collector. C# in between that uses `Call*` still makes it a throw, from there on, and so do Fibers.
   A method that is all in a `rescue` or `ensure` uses `RT.Chk`: its throw only gets to the next such method, and its frame stays smaller, so that the recursion can get deeper.
-  A collection that the program itself starts on the way down, because it makes objects, still takes up to two seconds for a million methods.
 
 ## The end of a program
 
