@@ -44,7 +44,7 @@ Also different:
 - An error or `Thread#kill` that arrives while another error is on its way out through an `ensure` can replace that one and get lost. It needs a thread that raises all the time: of 300 `Thread#raise`
   against a loop of `Timeout.timeout(0.0005)`, 19 were lost (CRuby none). Signals are safe from this but for rare cases
 - `Thread#priority` has no effect
-- Finalizers run on a thread of their own, and not at exit
+- Finalizers run on a thread of their own, and at exit on the main thread. There they can start a Thread, which is a ThreadError in CRuby
 
 ## Ractors
 

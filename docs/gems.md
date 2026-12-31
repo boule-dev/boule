@@ -56,12 +56,16 @@ If that fails, because of C++, Rust, assembly, a library of the system, or file 
   runs, too. Boule finds them in MSYS2. Rust is not possible there yet.
 - **An archive with the rest**, 35 to 75 MB, is downloaded the first time.
 - **If a program is missing**, `boule gem install` names all that are, with the command that installs them. The gem is installed without its extension, since some can do without.
-- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs`, `sqlite3`, `nokogiri`, `oj`, `ox`, `bson`, `cbor`, `RedCloth`, `strptime`, `extlz4` and `syck`. With machine code also `pg`, `mysql2`, `snappy`, `openssl`, `hiredis`,
-  `hiredis-client`, `eventmachine`, `google-protobuf` and `nio4r`, and with these `thin` and `puma`. `oj` to `syck`, `hiredis`, `hiredis-client`, `eventmachine`, `google-protobuf` and all on Alpine Linux need a version after 0.1.0-preview.2. `sqlite3` needs `pkg-config` on the machine: without it the
+- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs`, `sqlite3` and `nokogiri`. With machine code also `pg`, `mysql2`, `snappy`, `openssl` and `nio4r`, and with these `puma`. `sqlite3` needs `pkg-config` on the machine: without it the
   extension is not compiled, but the gem still counts as installed, with a warning that says so.
-  The profilers `ruby-prof`, `scout_apm` and `skylight` (this one with machine code) work after 0.1.0-preview.2, too, but count no allocations: Boule has no events for new objects. So does `grpc` with machine code. It compiles its C++ library itself, which takes half an hour.
-- **Does not work**: Boule has about 1000 of the 1400 public functions and variables of CRuby's C API. Missing are those for debuggers and for samples of the stack (`byebug`, `stackprof`), for schedulers of Fibers and for
-  the regular expressions of Onigmo, among others.
+- **Works after 0.1.0-preview.2**: all of these on Alpine Linux, and those with machine code on Windows, except `nio4r`, which has no extension there in CRuby either. Also these, most of them tried on Linux only:
+  - `oj`, `ox`, `bson`, `cbor`, `google-protobuf`, `RedCloth`, `strptime`, `extlz4`, `syck` and `rbtree`
+  - with machine code `hiredis`, `hiredis-client`, `eventmachine` and with it `thin`, `rugged`, `sassc`, `mini_racer`, `libxml-ruby`, `curb`, `rmagick`, `curses`, `raindrops` and `numo-narray` (which needs a program `ruby` in `PATH` while it is compiled)
+  - extensions in Rust, not on Windows: `commonmarker`, `selma`, `css_inline`, `tiktoken_ruby`, `prometheus-client-mmap` and `y-rb`
+  - the profilers `ruby-prof`, `scout_apm` and `skylight`. They count no allocations, as Boule has no events for new objects
+  - `grpc` with machine code. It compiles its C++ library itself, which takes half an hour
+- **Does not work**: Boule has 923 of the 1293 public functions of CRuby's C API. Missing are those for debuggers and for samples of the stack (`byebug`, `stackprof`), for schedulers of Fibers and for
+  the regular expressions of Onigmo, among others. `unicorn` is compiled, but needs `fork`.
 - **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
 - **IL** does not use libraries of the system, even if they are installed, and no environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
 - **Machine code** uses all of these. It is slower than IL when C and Ruby call each other often, and only fits

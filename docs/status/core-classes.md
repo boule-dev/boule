@@ -11,6 +11,7 @@ Part of the [status](../status.md) of Boule. Differences from CRuby 4.0.10.
 
 ## Strings, encodings and regexes
 
+- `[[:punct:]]` and `[[:word:]]` differ for a few characters of ISO-8859-1, such as `§` and `²`
 - All 103 encodings and their conversions are those of CRuby. A few things differ on purpose:
   - Some steps of a conversion copy characters unchanged, for example those to CESU-8, UTF8-MAC and the encodings of Japanese mobile phones. CRuby loses the first bytes of a character there
     if it comes in two pieces, as in `"aéa".encode("CESU-8", xml: :text)`. Boule keeps them

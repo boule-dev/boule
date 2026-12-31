@@ -46,7 +46,7 @@ Such projects (`.rbproj`) use the package `Boule.Sdk`, see [docs/interop.md](doc
 
 ### Good to know first
 
-- **Rails** 8.1 works, but starts in 4 to 5 s where CRuby needs one, and the first two starts take longer. More in [docs/gems.md](docs/gems.md#concurrent-ruby-and-rails).
+- **Rails** 8.1 works, but starts in about 4 s where CRuby needs one, and the first start takes twice as long. More in [docs/gems.md](docs/gems.md#concurrent-ruby-and-rails).
 - **There is no `fork`**: .NET does not allow it. Use `spawn` or `Thread`; servers such as Puma run with threads instead of workers.
 - **Gems with C code** are compiled when they are installed, on Linux, macOS with Apple silicon and Windows with x64, and not all of them work: [docs/gems.md](docs/gems.md#c-extensions).
 - **Windows** on arm64 and Macs with an Intel CPU are tested with a few programs only: [docs/status/platforms.md](docs/status/platforms.md).
@@ -88,10 +88,10 @@ boule bundle exec rake
 to `bin` in the directory that `boule gem env home` prints. These programs need `boule` in `PATH`. To type `gem` and `bundle` alone, put the directory `rubygems/bin` next to Boule into `PATH`.
 
 The C files of gems are compiled to .NET code if `clang` (up to version 22) and `make` are installed (for `nokogiri` also `xz`), on Linux with glibc 2.38 or newer and
-the `libstdc++` of GCC 13.2 or newer (Ubuntu 24.04, Debian 13), on Alpine Linux (after 0.1.0-preview.2), or on macOS with Apple silicon. On Windows, `make` of MSYS2 is enough. If something is missing, `boule gem install` says how to get it. The first time, Boule downloads the rest of the compiler,
+the `libstdc++` of GCC 13.2 or newer (Ubuntu 24.04, Debian 13), on Alpine Linux (after 0.1.0-preview.2), or on macOS with Apple silicon. On Windows, `make` of MSYS2 is enough for these. If something is missing, `boule gem install` says how to get it. The first time, Boule downloads the rest of the compiler,
 35 to 75 MB, to `~/.local/share/boule`. Boule has a part of CRuby's C API so far: `racc`, `bcrypt`, `msgpack` and `nokogiri` work, among others. Other gems are installed without their
 C extension, with a warning; many have Ruby code to use instead. See [examples/c_extension.rb](examples/c_extension.rb).
-Gems with C++ or Rust, or with libraries or file numbers of the system, such as `snappy` and `nio4r`, are compiled to machine code by the system's own compiler (`cc`, `c++`, `cargo`), but not on Windows yet: [examples/cpp_extension.rb](examples/cpp_extension.rb).
+Gems with C++ or Rust, or with libraries or file numbers of the system, such as `snappy` and `nio4r`, are compiled to machine code by the system's own compiler (`cc`, `c++`, `cargo`; on Windows gcc of MSYS2, after 0.1.0-preview.2 and not for Rust): [examples/cpp_extension.rb](examples/cpp_extension.rb).
 See [examples/gems](examples/gems), [examples/installing_gems.rb](examples/installing_gems.rb) and [docs/gems.md](docs/gems.md) for the limits.
 
 A self-contained build with ahead-of-time compiled runtime and prelude, which starts much faster:
@@ -158,7 +158,7 @@ See [docs/interop.md](docs/interop.md) and [examples](examples).
 | `src/Boule.Loupe` | Onigmo-compatible regex engine, with System.Text.RegularExpressions as an optional second engine |
 | `src/Boule.Hosting` | `RubyEngine`, for running Ruby inside a .NET program |
 | `src/Boule.Build` | builds Ruby projects into DLLs for C# and F#: RBS types, public classes |
-| `src/Boule.CApi` | the start of CRuby's C API, for the C extensions of gems, which `boule gem install` compiles to IL |
+| `src/Boule.CApi` | CRuby's C API, for the C extensions of gems, which `boule gem install` compiles to IL or machine code |
 | `src/Boule.Sdk` | the MSBuild SDK behind `.rbproj` |
 | `src/Boule.Cli` | the `boule` command |
 | `test` | differential tests, regex fuzzing and the ruby/spec runner, all judged by a reference Ruby; `test/hosting` covers .NET interop, `test/library` Ruby projects, `test/compat` old DLLs, `test/cache` the compile cache, `test/examples` the examples, `test/console` programs in a terminal, `test/ffi` calls to C, `test/capi` the C API and the lifetime of objects that C extensions use, `test/backtrace` backtraces of hot code |
