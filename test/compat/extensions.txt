@@ -4,6 +4,7 @@ static Boule.CApi.Api.__rilica_malloc(System.Int64) : System.Int64
 static Boule.CApi.Api.__rilica_malloc_usable_size(System.Int64) : System.Int64
 static Boule.CApi.Api.__rilica_realloc(System.Int64, System.Int64) : System.Int64
 static Boule.CApi.Api.__rilica_syscall(System.Int64, System.Int64, System.Int64, System.Int64, System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.boule_add_jobs(System.Int64) : System.Int32
 static Boule.CApi.Api.boule_alias_variable(System.Int64, System.Int64) : System.Void
 static Boule.CApi.Api.boule_allocate(System.Int64) : System.Int64
 static Boule.CApi.Api.boule_ary_len(System.Int64) : System.Int64
@@ -58,11 +59,13 @@ static Boule.CApi.Api.boule_known_symbol(System.Int64) : System.Int64
 static Boule.CApi.Api.boule_leave() : System.Void
 static Boule.CApi.Api.boule_open_mode(System.Int64, System.Int64, System.Int64) : System.Int64
 static Boule.CApi.Api.boule_own_stack(System.Int64) : System.Void
+static Boule.CApi.Api.boule_profile_frame(System.Int64, System.Int32) : System.Int64
 static Boule.CApi.Api.boule_rescue(System.Int64, System.Int64, System.Int64, System.Int64, System.Int32, System.Int64) : System.Int64
 static Boule.CApi.Api.boule_return() : System.Void
 static Boule.CApi.Api.boule_same_type(System.Int64, System.Int64) : System.Int32
 static Boule.CApi.Api.boule_search(System.Int64, System.Int64, System.Int64, System.Int32) : System.Int64
 static Boule.CApi.Api.boule_select(System.Int32, System.Int64, System.Int64, System.Int64, System.Double) : System.Int32
+static Boule.CApi.Api.boule_shared() : System.Int64
 static Boule.CApi.Api.boule_sleep(System.Double) : System.Void
 static Boule.CApi.Api.boule_socket_forget(System.Int32) : System.Int32
 static Boule.CApi.Api.boule_socket_number(System.Int64) : System.Int32
@@ -83,6 +86,7 @@ static Boule.CApi.Api.boule_trace_value(System.Int32) : System.Int64
 static Boule.CApi.Api.boule_wait_begin(System.Int64, System.Int64, System.Int32) : System.Int32
 static Boule.CApi.Api.boule_wait_end(System.Int32) : System.Void
 static Boule.CApi.Api.boule_wait_for_file(System.Int32, System.Int32, System.Double) : System.Int64
+static Boule.CApi.Api.boule_want_jobs(System.Int32, System.Int64) : System.Void
 static Boule.CApi.Api.boule_warn(System.Int64, System.Int32) : System.Void
 static Boule.CApi.Api.boule_write_bytes(System.Int64, System.Int64, System.Int64) : System.Void
 static Boule.CApi.Api.rb_Array(System.Int64) : System.Int64
@@ -246,6 +250,9 @@ static Boule.CApi.Api.rb_int_positive_pow(System.Int64, System.Int64) : System.I
 static Boule.CApi.Api.rb_integer_pack(System.Int64, System.Int64, System.Int64, System.Int64, System.Int64, System.Int32) : System.Int32
 static Boule.CApi.Api.rb_integer_unpack(System.Int64, System.Int64, System.Int64, System.Int64, System.Int32) : System.Int64
 static Boule.CApi.Api.rb_intern2(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_internal_thread_specific_get(System.Int64, System.Int32) : System.Int64
+static Boule.CApi.Api.rb_internal_thread_specific_key_create() : System.Int32
+static Boule.CApi.Api.rb_internal_thread_specific_set(System.Int64, System.Int32, System.Int64) : System.Void
 static Boule.CApi.Api.rb_io_closed_p(System.Int64) : System.Int64
 static Boule.CApi.Api.rb_io_descriptor(System.Int64) : System.Int32
 static Boule.CApi.Api.rb_io_flush(System.Int64) : System.Int64
@@ -311,6 +318,8 @@ static Boule.CApi.Api.rb_prepend_module(System.Int64, System.Int64) : System.Voi
 static Boule.CApi.Api.rb_proc_call(System.Int64, System.Int64) : System.Int64
 static Boule.CApi.Api.rb_proc_call_with_block(System.Int64, System.Int32, System.Int64, System.Int64) : System.Int64
 static Boule.CApi.Api.rb_proc_new(System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.rb_profile_frames(System.Int32, System.Int32, System.Int64, System.Int64) : System.Int32
+static Boule.CApi.Api.rb_profile_thread_frames(System.Int64, System.Int32, System.Int32, System.Int64, System.Int64) : System.Int32
 static Boule.CApi.Api.rb_protect(System.Int64, System.Int64, System.Int64) : System.Int64
 static Boule.CApi.Api.rb_range_values(System.Int64, System.Int64, System.Int64, System.Int64) : System.Int32
 static Boule.CApi.Api.rb_rational_den(System.Int64) : System.Int64

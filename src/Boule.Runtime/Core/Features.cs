@@ -301,7 +301,7 @@ public static partial class RT
     // of files found through a symbolic link, which may be gone later
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> realFiles = new();
 
-    static string RealFile(string file) => realFiles.GetValueOrDefault(file) ?? FromStart(file);
+    internal static string RealFile(string file) => realFiles.GetValueOrDefault(file) ?? FromStart(file);
 
     static string NoteRealFile(string file)
     {
@@ -764,6 +764,7 @@ public static partial class RT
         ("/bootsnap/cli.rb", "boule/bootsnap_cli.rb"),
         ("/mini_racer/version.rb", "boule/mini_racer.rb"),
         ("/rb_sys/mkmf.rb", "boule/rb_sys.rb"),
+        ("/stackprof.rb", "boule/stackprof.rb"),
     ];
 
     /// <summary>What a require does next.</summary>

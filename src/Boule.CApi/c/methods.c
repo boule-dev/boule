@@ -840,8 +840,11 @@ size_t rb_gc_stat(VALUE key)
   VALUE v = CALL(rb_mGC, "stat", 1, key);
   return SYMBOL_P(key) ? NUM2SIZET(v) : 0;
 }
+static VALUE boule_sym_state, boule_sym_none, boule_sym_sweeping; /* find_shared sets them */
 VALUE rb_gc_latest_gc_info(VALUE key)
 {
+  /* stackprof asks this in the handler of a signal, during a dfree, where nothing of .NET can be called */
+  if (key == boule_sym_state && key) return rb_during_gc() ? boule_sym_sweeping : boule_sym_none;
   if (!SYMBOL_P(key) && !RB_TYPE_P(key, T_HASH)) rb_raise(rb_eTypeError, "non-hash or symbol given");
   /* .NET says nothing of these */
   static const char *const names[] = {"major_by", "need_major_by", "gc_by", "have_finalizer", "immediate_sweep", "state", "weak_references_count", "retained_weak_references_count"};

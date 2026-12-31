@@ -63,9 +63,10 @@ If that fails, because of C++, Rust, assembly, a library of the system, or file 
   - `oj`, `ox`, `bson`, `cbor`, `google-protobuf`, `RedCloth`, `strptime`, `extlz4`, `syck` and `rbtree`
   - with machine code `hiredis`, `hiredis-client`, `eventmachine` and with it `thin`, `rugged`, `sassc`, `mini_racer`, `libxml-ruby`, `curb`, `rmagick`, `curses`, `raindrops` and `numo-narray` (which needs a program `ruby` in `PATH` while it is compiled)
   - extensions in Rust, not on Windows: `commonmarker`, `selma`, `css_inline`, `tiktoken_ruby`, `prometheus-client-mmap` and `y-rb`
-  - the profilers `ruby-prof`, `scout_apm` and `skylight`. They count no allocations, as Boule has no events for new objects
+  - the profilers `ruby-prof`, `scout_apm`, `skylight` and `stackprof`. They count no allocations, as Boule has no events for new objects.
+    `stackprof` takes its samples where a program looks for signals, at calls and turns of loops, so methods with many of these get a larger share. In the mode `:wall` it reports half of the samples as missed, but none is: each signal first comes to a thread of .NET, which passes it on
   - `grpc` with machine code. It compiles its C++ library itself, which takes half an hour
-- **Does not work**: Boule has 923 of the 1293 public functions of CRuby's C API. Missing are those for debuggers and for samples of the stack (`byebug`, `stackprof`), for schedulers of Fibers and for
+- **Does not work**: Boule has 923 of the 1293 public functions of CRuby's C API. Missing are those for debuggers and for samples of the stack (`byebug`, `vernier`), for schedulers of Fibers and for
   the regular expressions of Onigmo, among others. `unicorn` is compiled, but needs `fork`.
 - **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
 - **IL** does not use libraries of the system, even if they are installed, and no environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.

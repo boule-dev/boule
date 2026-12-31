@@ -131,9 +131,11 @@ static void start_windows(void);
 #else
 static void start_windows(void) {}
 #endif
+static void find_shared(void); /* in profile.c */
 void boule_start(void)
 {
   start_windows();
+  find_shared();
 #define LOOK_UP(name, constant) name = boule_constant(constant);
   CLASSES(LOOK_UP)
   boule_follow("$stdin", &rb_stdin);
@@ -2233,4 +2235,5 @@ const signed char ruby_digit36_to_number_table[] = {
 #include "windows.c"
 #endif
 #include "trace.c"
+#include "profile.c"
 #include "transcode.c"

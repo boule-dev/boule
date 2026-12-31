@@ -303,6 +303,9 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
         return node;
     }
 
+    /// <summary>Where the method, block or file begins, 0 if that is not known.</summary>
+    internal int FirstLine => Signature?.Line ?? (Builtin ? 0 : LineAt(false, 0));
+
     /// <summary>The number of the node of the method or block.</summary>
     internal int Node
     {

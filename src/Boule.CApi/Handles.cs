@@ -928,6 +928,7 @@ static unsafe class Handles
                 else
                 {
                     Frees = true;
+                    SharedMemory.SetFreeing(true);
                     d.Code.Call(release, at);
                 }
             }
@@ -938,6 +939,7 @@ static unsafe class Handles
             finally
             {
                 Frees = false;
+                SharedMemory.SetFreeing(false);
             }
         }
         dying.Clear();

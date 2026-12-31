@@ -178,7 +178,8 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     [DllImport("libc", EntryPoint = "pthread_threadid_np")]
     static extern int MacThreadId(nint thread, out ulong id);
 
-    static long OwnId()
+    /// <summary>What the system calls the .NET thread that asks.</summary>
+    internal static long OwnId()
     {
         try
         {
@@ -189,6 +190,61 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
         }
         catch (EntryPointNotFoundException) { }
         return Environment.CurrentManagedThreadId;
+    }
+
+    /// <summary>Gets the NativeId of each thread, and whether it begins or ends. Only set with the lock on running.</summary>
+    static Action<long, bool> watcher;
+
+    /// <summary>Tells somebody of all threads that there are, and from now on of each that begins or ends.</summary>
+    internal static void Watch(Action<long, bool> change)
+    {
+        lock (running)
+        {
+            watcher += change;
+            foreach (var t in running)
+                if (t.NativeId != 0)
+                    change(t.NativeId, true);
+            foreach (long number in stacks.Keys)
+                change(number, true);
+            if (Current is { } own && !running.Contains(own)) // it is not from Ruby
+                change(own.NativeId, true);
+        }
+    }
+
+    void Tell(bool begins)
+    {
+        lock (running)
+        {
+            if (begins)
+                NativeId = OwnId();
+            watcher?.Invoke(NativeId, begins);
+        }
+    }
+
+    /// <summary>The .NET threads that run Fibers of others, by what the system calls them.</summary>
+    static readonly Dictionary<long, FiberStack> stacks = [];
+
+    /// <summary>A .NET thread for Fibers begins or ends.</summary>
+    internal static void Tell(FiberStack stack, bool begins)
+    {
+        long number = OwnId();
+        lock (running)
+        {
+            if (begins)
+                stacks[number] = stack;
+            else
+                stacks.Remove(number);
+            watcher?.Invoke(number, begins);
+        }
+    }
+
+    /// <summary>The thread with a NativeId or with a Fiber that runs in a .NET thread with this number, or the main one. 0 is the one that asks.</summary>
+    internal static ThreadObj Numbered(long number)
+    {
+        if (number == 0)
+            return Known ?? Main;
+        lock (running)
+            return running.Find(t => t.NativeId == number) ?? (stacks.TryGetValue(number, out var stack) ? stack.Thread : null) ?? Main;
     }
 
     // ---- its life
@@ -238,7 +294,7 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     {
         SetStack(16 << 20);
         current = this;
-        NativeId = OwnId();
+        Tell(true);
         try
         {
             Check(true);
@@ -301,6 +357,7 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
         }
         lock (running)
             running.Remove(this);
+        Tell(false);
         end.Set();
         try
         {
@@ -656,6 +713,42 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     /// <summary>Thread#raise, for another thread</summary>
     internal void Interrupt(RObject e) => Enqueue(e, this == current);
 
+    /// <summary>
+    /// What it should do itself, between two steps of the program. Meanwhile it does nothing else that others want, so jobs do not run inside of each other.
+    /// Whatever the job raises or throws is dropped, as in CRuby.
+    /// </summary>
+    /// <param name="Done">Gets whether the job came to its end.</param>
+    internal sealed record Job(Action Run, Action<bool> Done);
+
+    internal void Interrupt(Job job) => Enqueue(job);
+
+    bool inJob;
+
+    void Do(Job job)
+    {
+        var (error, wasKilled) = (RT.CurError, killed);
+        bool ends = false;
+        inJob = true;
+        try
+        {
+            Between(job.Run, Traps);
+            ends = true;
+        }
+        catch (Exception e) when (e is RubyError or Unwind)
+        {
+            killed = wasKilled;
+        }
+        finally
+        {
+            inJob = false;
+            RT.CurError = error;
+        }
+        job.Done(ends);
+        lock (gate)
+            if (pending.Count > 0)
+                Flag();
+    }
+
     /// <summary>A signal that Ruby handles, for the main thread.</summary>
     internal void Interrupt(int signal) => Enqueue(signal);
 
@@ -870,6 +963,9 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
                 case Action act:
                     act();
                     break;
+                case Job job:
+                    Do(job);
+                    break;
                 case int signal:
                     RunTrap(signal);
                     break;
@@ -923,10 +1019,13 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     internal void RunTrap(int signal) => InTrap(() => Signals.Run(signal));
 
     /// <summary>Runs the handler of a signal, wherever the thread is, which goes on as if nothing had happened.</summary>
-    internal void InTrap(Action run)
+    internal void InTrap(Action run) => Between(run, true);
+
+    /// <param name="handles">Whether this is for a signal.</param>
+    void Between(Action run, bool handles)
     {
         var (waits, state, woken, keeps, traps) = (blocked, State, Woken, KeepWoken, Traps);
-        Traps = true;
+        Traps = handles;
         Hold();
         lock (gate)
             (blocked, State) = (false, States.Runs);
@@ -975,9 +1074,11 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
 
     bool Allows(object what, bool blocking)
     {
+        if (inJob)
+            return what is Action;
         if (what is int signal)
             return !Traps && !(holdsSignals && Signals.Raises(signal));
-        if (masks == null || what is Action)
+        if (masks == null || what is Action or Job)
             return true;
         // CRuby treats kill like an error of the class Integer
         var c = what is RObject e ? ClassOf(e) : CInteger;

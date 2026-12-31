@@ -377,7 +377,7 @@ public static unsafe partial class Api
 
     public static int rb_block_given_p() => CallFrame.Current.Block != null ? 1 : 0;
 
-    public static long rb_yield(long v) => rb_yield_values2(1, (long)&v);
+    public static long rb_yield(long v) => rb_yield_values2(v == Qundef ? 0 : 1, (long)&v);
 
     public static long rb_yield_splat(long values) =>
         ToRuby(values).O is RArray a ? rb_yield_values2(a.Count, boule_ary_ptr(values)) : throw Err(CArgumentError, "not an array");

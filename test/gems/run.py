@@ -638,6 +638,49 @@ void Init_chooser(void) { rb_define_global_const("CHOSEN", INT2FIX(chosen())); }
 """,
     "chooser/bin/pkg-config": "#!/bin/sh\n[ \"$PKG_CONFIG_PATH\" = here ]\n",
     "chooser/system/chosen.c": "int chosen(void) { return 2; }\n",
+    # a profiler: its timer sends signals, and Boule tells it what it cannot do in their handlers
+    "stackprof/stackprof.gemspec": GEMSPEC.format(name="stackprof", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "stackprof/lib/stackprof.rb": "require 'stackprof/stackprof'\ndef StackProf.use_postponed_job! = puts('uses jobs')\n",
+    "stackprof/ext/extconf.rb": "require 'mkmf'\ncreate_makefile('stackprof/stackprof')\n",
+    "stackprof/ext/stackprof.c": """#include <ruby.h>
+#include <ruby/debug.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/time.h>
+static VALUE label = Qnil;
+static pthread_t ruby;
+static rb_postponed_job_handle_t handle;
+static void job(void *data)
+{
+    VALUE frame;
+    if (rb_profile_frames(0, 1, &frame, NULL)) label = rb_profile_frame_full_label(frame);
+}
+static void sample(int signal)
+{
+    if (ruby_native_thread_p()) rb_postponed_job_trigger(handle);
+    else pthread_kill(ruby, signal);
+}
+static VALUE start(VALUE self)
+{
+    struct sigaction how = { 0 };
+    struct itimerval once = { { 0 }, { 0, 20000 } };
+    how.sa_handler = sample;
+    how.sa_flags = SA_RESTART;
+    ruby = pthread_self();
+    handle = rb_postponed_job_preregister(0, job, NULL);
+    sigaction(SIGALRM, &how, NULL);
+    setitimer(ITIMER_REAL, &once, NULL);
+    return Qnil;
+}
+static VALUE seen(VALUE self) { return label; }
+void Init_stackprof(void)
+{
+    VALUE m = rb_define_module("StackProf");
+    rb_gc_register_address(&label);
+    rb_define_module_function(m, "start", start, 0);
+    rb_define_module_function(m, "seen", seen, 0);
+}
+""",
     "waiter/waiter.gemspec": GEMSPEC.format(name="waiter", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
     "waiter/ext/extconf.rb": "require 'mkmf'\ncreate_makefile('waiter')\n",
     "waiter/ext/waiter.c": """#include <ruby.h>
@@ -1115,6 +1158,8 @@ NATIVE_STEPS = [
      ["waiter-0.1.0 is installed without its C extension", "rb_io_descriptor is for the file numbers of the system, which only machine code can use"]),
     ("waiter", "boule gem pristine waiter", 0, ["waiter-0.1.0 cannot be compiled to IL, so it is compiled to machine code", "!WARNING"]),
     (".", "boule -e 'require \"waiter\"; r, w = IO.pipe; p Waiter.readable(r); w << 1; w.flush; p Waiter.readable(r)'", 0, ["0\n1\n"]),
+    ("stackprof", "boule gem build stackprof.gemspec && boule gem install --local stackprof-0.1.0.gem", 0, ["stackprof-0.1.0 cannot be compiled to IL, so it is compiled to machine code", "!WARNING"]),
+    (".", "boule -e 'require \"stackprof\"; def work(i = 0) = (i += 1 until StackProf.seen || i > 1e9); StackProf.start; work; puts StackProf.seen'", 0, ["uses jobs\nObject#work\n"]),
     ("early", "boule gem build early.gemspec && boule gem install --local early-0.1.0.gem && boule -e 'require \"early\"; p Early::USES, Early.selected(\"\"), Early.selected(\"a\")'", 0,
      ["early-0.1.0 cannot be compiled to IL, so it is compiled to machine code", "!WARNING", "6\n0\n1\n"]),
     # a library that the gem can do without: machine code if the system has it

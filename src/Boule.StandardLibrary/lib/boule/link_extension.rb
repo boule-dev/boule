@@ -88,11 +88,14 @@ FILE_NUMBERS = /rb_(?:io_descriptor|io_open_descriptor|io_fdopen|io_wait_readabl
   name = File.binread(f)[FILE_NUMBERS] and abort("cannot link #{f}: #{name} is for the file numbers of the system, which only machine code can use")
 end
 
+# No signals reach IL, so timers that send one do not exist there
+!program && objects.each { |f| name = File.binread(f)[/setitimer|timer_create/n] and abort("cannot link #{f}: #{name} needs signals, which only machine code gets") }
+
 # These open a library of the system that they bring with them. Others, such as SQLite, can do without dlopen, so its name tells nothing
 !program && objects.any? { |f| File.binread(f).include?("sky_load_libskylight") } and abort("cannot link skylight: only machine code can open its library")
 
 # Some functions of the API are in C. A program that only looks for another one does without them, because compiling them takes a moment
-own = %w[boule.c methods.c trace.c transcode.c st.c].flat_map { |f| File.read("#{C::OWN}/#{f}").scan(/\b(?:rb|ruby|onigenc)_\w+/) }
+own = %w[boule.c methods.c trace.c transcode.c profile.c st.c].flat_map { |f| File.read("#{C::OWN}/#{f}").scan(/\b(?:rb|ruby|onigenc)_\w+/) }
 needs_own = !program || objects.any? { |o| o.match?(/\.c\z/i) && File.read(o).scan(/\b(?:rb|ruby|onigenc)_\w+/).intersect?(own) }
 
 Dir.mktmpdir("boule") do |t|
