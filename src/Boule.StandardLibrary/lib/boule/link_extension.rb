@@ -95,7 +95,7 @@ end
 !program && objects.any? { |f| File.binread(f).include?("sky_load_libskylight") } and abort("cannot link skylight: only machine code can open its library")
 
 # Some functions of the API are in C. A program that only looks for another one does without them, because compiling them takes a moment
-own = %w[boule.c methods.c trace.c transcode.c profile.c scheduler.c regexp.c st.c].flat_map { |f| File.read("#{C::OWN}/#{f}").scan(/\b(?:rb|ruby|onig|onigenc)_\w+/) }
+own = %w[boule.c methods.c trace.c transcode.c profile.c scheduler.c regexp.c memory_view.c st.c].flat_map { |f| File.read("#{C::OWN}/#{f}").scan(/\b(?:rb|ruby|onig|onigenc)_\w+/) }
 needs_own = !program || objects.any? { |o| o.match?(/\.c\z/i) && File.read(o).scan(/\b(?:rb|ruby|onig|onigenc)_\w+/).intersect?(own) }
 
 Dir.mktmpdir("boule") do |t|

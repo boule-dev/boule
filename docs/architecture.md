@@ -906,6 +906,8 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   called with. The String remembers what range it had when C got its address (`RangeForC`), as CRuby's strings do, so scanning a long one does not read all of it for each match,
   until C says that it changes the bytes (`rb_str_modify`, `ENC_CODERANGE_CLEAR`). That is not so for encodings such as EUC-JP, where each match compares or converts all of the text. Only Ruby's syntax is there, and
   options such as `ONIG_OPTION_NOTBOL` give `ONIG_NO_SUPPORT_CONFIG`.
+- **Memory views** (`c/memory_view.c`) are only C. A class keeps the address of its functions as a variable that Ruby code does not see, so extensions of machine code can read each other's memory.
+  An extension that is IL sees only its own, since no other can call its functions by address; for others `rb_memory_view_available_p` is false.
 - **A Fiber from `rb_fiber_new`** begins in C, so it always runs on a stack of its own (`FiberStack`), and `rb_fiber_yield` can leave it from inside of C. A Fiber of Ruby code can do that only with a scheduler.
   Such a stack is a thread of the system. One that never ends keeps it, even if nobody has the Fiber any more, so a program can have as many as the system allows threads (often about 30,000). Then there is a FiberError.
 - **`c/include`** comes before CRuby's headers and includes them. It replaces the macros that read `struct RString` and `struct RArray`. `RSTRING_PTR` is the place of
@@ -928,7 +930,7 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   .NET's OpenSSL is loaded before the first of them, because only one libssl of a name can be in a process, and .NET ends the process if it gets one that does not suit it.
   The file has the same name, `x.so.dll`, and `Extension.Load` looks at how it begins. It uses the same `Api` and the same `Handles`. Added to it are:
   - `c/native_api.c` and `NativeApi.g.cs`, made by `tools/generate-native-api.py`: for each function of `Api` one in C that calls one in C# through a pointer. `Open` fills in the pointers by name, so
-    an extension stays usable as long as the functions that it knows are there. **Run the script after adding a function to `Api`, `boule.c`, `methods.c`, `profile.c`, `regexp.c`, `scheduler.c`, `transcode.c` or `trace.c`.**
+    an extension stays usable as long as the functions that it knows are there. **Run the script after adding a function to `Api`, `boule.c`, `memory_view.c`, `methods.c`, `profile.c`, `regexp.c`, `scheduler.c`, `transcode.c` or `trace.c`.**
     It also makes `c/weak.h`: an extension may have functions with the names of the API itself, for versions of Ruby without them, and its own are used then. All these are hidden as well: macOS
     would otherwise take each weak function from the first extension that has it, for all extensions.
   - `c/native.c`: neither an exception of .NET nor `longjmp` may pass functions of the other side. So `NativeApi` catches the exception and says that it waits, the function in C jumps to where C was entered,

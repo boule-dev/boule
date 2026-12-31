@@ -2246,4 +2246,5 @@ const signed char ruby_digit36_to_number_table[] = {
 #include "profile.c"
 #include "scheduler.c"
 #include "regexp.c"
+#include "memory_view.c"
 #include "transcode.c"
