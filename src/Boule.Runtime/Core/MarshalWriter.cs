@@ -520,6 +520,17 @@ public static partial class RT
                 EncodingAlone(nameEnc);
                 return;
             }
+            if (DisguiseOf(v.O.Class) is { } disguise)
+            {
+                var other = disguise.Dump(v);
+                if (!IsOrdinary(other))
+                    throw Err(CNotImpl, $"Marshal cannot write {v.O.Class.Real().Label} as {ClassOf(other).Label}");
+                Class('o', v.O);
+                var its = VariablesOf(other);
+                Long(its.Count);
+                Variables(its, limit);
+                return;
+            }
             if (IsOrdinary(v))
             {
                 Class('o', v.O);

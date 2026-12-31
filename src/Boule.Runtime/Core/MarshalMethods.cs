@@ -6,6 +6,15 @@ namespace Boule.Runtime;
 /// <summary>The methods with which objects of builtin classes dump and load themselves.</summary>
 public static partial class RT
 {
+    /// <summary>For C: how objects are written as those of another class, and made again from one of these.</summary>
+    internal sealed record Disguise(RClass Class, Func<Value, Value> Dump, Func<Value, Value, Value> Load);
+
+    static (Func<RClass, bool> Fits, Disguise Disguise)[] disguises = [];
+
+    internal static void MarshalAs(Func<RClass, bool> fits, Disguise disguise) => disguises = [(fits, disguise), .. disguises];
+
+    static Disguise DisguiseOf(RClass c) => disguises.Length == 0 ? null : disguises.FirstOrDefault(x => x.Fits(c)).Disguise;
+
     const int FirstDumpedYear = 1900,
         LastDumpedYear = FirstDumpedYear + 0xffff;
 

@@ -556,6 +556,20 @@ public class RClass : RObject
             ? Ancestors().Reverse().SelectMany(m => m.Refines?.All ?? [])
             : throw Err(CTypeError, "wrong argument type Class (expected Module)");
 
+    /// <summary>Makes it a subclass, when it has no superclass yet.</summary>
+    internal void PutBelow(RClass s)
+    {
+        Super = s;
+        lock (sharing)
+        {
+            if (s.Class is { IsSing: true } inherited)
+                Class = inherited;
+            if (s.subclasses.Count == s.subclasses.Capacity)
+                s.subclasses.RemoveAll(c => !c.TryGetTarget(out _));
+            s.subclasses.Add(new(this));
+        }
+    }
+
     public RClass(string n, RClass s, bool mod = false)
         : base(null)
     {
@@ -569,14 +583,7 @@ public class RClass : RObject
         Class = mod ? CModule
             : CClass;
         if (!mod && s != null)
-            lock (sharing)
-            {
-                if (s.Class is { IsSing: true } inherited)
-                    Class = inherited;
-                if (s.subclasses.Count == s.subclasses.Capacity)
-                    s.subclasses.RemoveAll(c => !c.TryGetTarget(out _));
-                s.subclasses.Add(new(this));
-            }
+            PutBelow(s);
         if (mod && Late)
             lock (modules)
             {

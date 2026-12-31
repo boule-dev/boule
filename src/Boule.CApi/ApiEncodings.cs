@@ -105,6 +105,20 @@ public static unsafe partial class Api
         return folded.Length;
     }
 
+    /// <summary>Another name for an encoding, or a dummy one if the original is 0. -1 if there is no such encoding.</summary>
+    public static int boule_enc_add(long name, long original)
+    {
+        var n = Text(name);
+        if (REnc.Find(n) != null)
+            throw Err(CArgumentError, $"encoding {n} is already registered");
+        if (original == 0)
+            return Encodings.IndexOf(REnc.AddDummy(n));
+        if (REnc.Find(Text(original)) is not { } e)
+            return -1;
+        e.AddAlias(n);
+        return Encodings.IndexOf(e);
+    }
+
     public static int boule_enc_dummy(int i) => Encodings.At(i).Dummy ? 1 : 0;
 
     public static long boule_enc_character(int code, int i) => Invoke(ToC((long)(uint)code), "chr", boule_encoding(i));

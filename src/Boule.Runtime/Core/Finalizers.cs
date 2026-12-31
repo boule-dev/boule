@@ -163,6 +163,8 @@ public static partial class RT
             ReportUncaught(e);
     }
 
+    internal static void CopyFinalizers(RBasic from, RBasic to) => Finalizers.Copy(from, to);
+
     static void DefineFinalizers(RClass space)
     {
         static bool Immediate(Value v) => v.O is null or RSymbol || v.IsFlo || v.IsNil || v.O == TrueO || v.O == FalseO;

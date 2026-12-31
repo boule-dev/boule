@@ -223,7 +223,7 @@ public static partial class RT
             var name = EnvText(a[0], "name");
             var value = a[1].IsNil ? null : EnvText(a[1], "value");
             if (name == "" || name.Contains('='))
-                return value == null ? Nil : throw SystemError(22, $"- setenv({name})"); // EINVAL
+                return value == null ? Nil : throw SystemError(22, $"- {(OperatingSystem.IsWindows() ? "ruby_setenv" : "setenv")}({name})"); // EINVAL
             EnvironmentVariables.Set(name, value);
             AfterEnv?.Invoke(name, value);
             return a[1];

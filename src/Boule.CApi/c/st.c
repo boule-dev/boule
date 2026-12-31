@@ -291,3 +291,17 @@ COPY(rb_st_keys, key)
 COPY(rb_st_values, record)
 st_index_t rb_st_keys_check(st_table *t, st_data_t *to, st_index_t n, st_data_t never) { return rb_st_keys(t, to, n); }
 st_index_t rb_st_values_check(st_table *t, st_data_t *to, st_index_t n, st_data_t never) { return rb_st_values(t, to, n); }
+
+/* with VALUEs; the function may add nothing */
+struct safe_foreach { int (*f)(st_data_t, st_data_t, st_data_t); st_data_t arg; };
+static int safe_one(st_data_t k, st_data_t v, st_data_t p, int error)
+{
+  struct safe_foreach *s = (struct safe_foreach *)p;
+  return s->f(k, v, s->arg);
+}
+#undef st_foreach_safe
+void rb_st_foreach_safe(st_table *t, int (*f)(st_data_t, st_data_t, st_data_t), st_data_t arg)
+{
+  struct safe_foreach s = {f, arg};
+  if (rb_st_foreach_check(t, safe_one, (st_data_t)&s, 0)) rb_raise(rb_eRuntimeError, "hash modified during iteration");
+}

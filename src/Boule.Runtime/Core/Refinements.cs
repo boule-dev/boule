@@ -24,7 +24,8 @@ public sealed class Refinement : RClass
         Class = CRefinement;
     }
 
-    public string Label => $"#<refinement:{RT.Inspect(Target)}@{RT.Inspect(DefinedIn)}>";
+    /// <summary>C can make one that refines nothing.</summary>
+    public string Label => Target == null ? base.Label : $"#<refinement:{RT.Inspect(Target)}@{RT.Inspect(DefinedIn)}>";
 }
 
 /// <summary>

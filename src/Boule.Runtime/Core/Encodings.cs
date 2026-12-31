@@ -17,7 +17,7 @@ public sealed class REnc : RObject
     }
 
     public readonly string Name;
-    public readonly string[] Aliases;
+    public string[] Aliases { get; private set; }
     public readonly Shape8 Kind;
     public readonly bool BigEndian,
         Dummy,
@@ -67,6 +67,8 @@ public sealed class REnc : RObject
 
     static REnc Add(string name, Shape8 kind = Shape8.Single, bool big = false, bool dummy = false, string states = null, int max = 1, string[] aliases = null)
     {
+        if (All.Count == byte.MaxValue)
+            throw RT.Err((RClass)RT.CObject.K["EncodingError"].O, "too many encoding (> 256)");
         var e = new REnc(name, kind, big, dummy, aliases ?? [], states, max);
         ByNumber[e.Number = checked((byte)(All.Count + 1))] = e;
         All.Add(e);
@@ -196,6 +198,28 @@ public sealed class REnc : RObject
             return known;
         lock (All)
             return Find(name) ?? Add(name, dummy: true);
+    }
+
+    /// <summary>For C.</summary>
+    internal static REnc AddDummy(string name)
+    {
+        lock (All)
+        {
+            var e = Add(name, dummy: true);
+            AddConstants(name, e);
+            return e;
+        }
+    }
+
+    /// <summary>For C.</summary>
+    internal void AddAlias(string name)
+    {
+        lock (All)
+        {
+            Aliases = [.. Aliases, name];
+            byName[name] = this;
+            AddConstants(name, this);
+        }
     }
 
     public string Label => this == Binary ? "BINARY (ASCII-8BIT)" : Name;

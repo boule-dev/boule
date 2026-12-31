@@ -12,7 +12,7 @@ SIGNATURE = re.compile(r"^    public static (?!unsafe|partial|class)(\w+) (\w+)\
 
 # A function of C with its body, or a macro that makes one
 IN_C = re.compile(r"^(?:(?:HIDDEN )?(?!static|typedef|return|else)[A-Za-z_][\w \t*]*[ *]\(?((?:rb|ruby|onigenc)_\w+)\)?\([^;{}]*\)\s*\{|[A-Z]\w*\(((?:rb|ruby)_\w+)[,)])", re.M)
-OWN = ("boule.c", "methods.c", "trace.c")
+OWN = ("boule.c", "methods.c", "trace.c", "transcode.c")
 
 
 def functions():

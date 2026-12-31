@@ -10,6 +10,9 @@ public static partial class RT
     [ThreadStatic]
     static RBasic lastStatus; // $?
 
+    /// <summary>For C.</summary>
+    internal static void SetLastStatus(int pid, int raw) => lastStatus = new StatusObj(pid, raw);
+
     sealed class StatusObj(RClass c) : RObject(c)
     {
         public int Pid, // only Marshal.load changes these later

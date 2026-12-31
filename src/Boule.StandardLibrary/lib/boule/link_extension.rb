@@ -83,7 +83,7 @@ end
 objects.each { |f| abort("cannot link #{f}: it #{machine_code}") if File.file?(f) && !f.match?(/\.c\z/i) && content(f) == :machine_code }
 
 # The C library of IL numbers the files, pipes and sockets of a C program itself. The numbers of the system, which these functions give or take, mean something else there
-FILE_NUMBERS = /rb_(?:io_descriptor|io_open_descriptor|io_stdio_file|wait_for_single_fd|thread_wait_fd|thread_fd_writable|thread_fd_close|thread_fd_select|fd_select)/n
+FILE_NUMBERS = /rb_(?:io_descriptor|io_open_descriptor|io_fdopen|io_wait_readable|io_wait_writable|io_make_open_file|close_before_exec|io_stdio_file|wait_for_single_fd|thread_wait_fd|thread_fd_writable|thread_fd_close|thread_fd_select|fd_select)/n
 !program && objects.each do |f|
   name = File.binread(f)[FILE_NUMBERS] and abort("cannot link #{f}: #{name} is for the file numbers of the system, which only machine code can use")
 end
@@ -92,7 +92,7 @@ end
 !program && objects.any? { |f| File.binread(f).include?("sky_load_libskylight") } and abort("cannot link skylight: only machine code can open its library")
 
 # Some functions of the API are in C. A program that only looks for another one does without them, because compiling them takes a moment
-own = %w[boule.c methods.c trace.c st.c].flat_map { |f| File.read("#{C::OWN}/#{f}").scan(/\b(?:rb|ruby|onigenc)_\w+/) }
+own = %w[boule.c methods.c trace.c transcode.c st.c].flat_map { |f| File.read("#{C::OWN}/#{f}").scan(/\b(?:rb|ruby|onigenc)_\w+/) }
 needs_own = !program || objects.any? { |o| o.match?(/\.c\z/i) && File.read(o).scan(/\b(?:rb|ruby|onigenc)_\w+/).intersect?(own) }
 
 Dir.mktmpdir("boule") do |t|

@@ -567,7 +567,7 @@ public static partial class RT
     }
 
     /// <summary>Whether a method counts as one in C, whose calls are c_call: it is C# or from prelude.rb, or attr_reader and the like made it.</summary>
-    static bool IsBuiltIn(Code m) => m is AttrR or AttrW || SignatureOf(m) == null;
+    internal static bool IsBuiltIn(Code m) => m is AttrR or AttrW || SignatureOf(m) == null;
 
     const TraceEvents ChangesCalls = TraceEvents.OfMethods | TraceEvents.OfBuiltIns | TraceEvents.OfProbes | TraceEvents.frames;
 

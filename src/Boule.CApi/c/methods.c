@@ -1,3 +1,12 @@
+#include <signal.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+#include <ruby/random.h>
+#include <ruby/thread_native.h>
+
 /* Functions of the API that are methods of Ruby or little more. Part of boule.c */
 
 static VALUE yes_or_no(VALUE v) { return RTEST(v) ? Qtrue : Qfalse; }
@@ -78,8 +87,9 @@ METHOD0(rb_thread_kill, "kill")
 METHOD0(rb_thread_wakeup, "wakeup")
 
 FUNCTION_ANY(rb_f_kill, rb_mProcess, "kill")
-FUNCTION_ANY(rb_f_abort, rb_mKernel, "abort")
-FUNCTION_ANY(rb_f_exit, rb_mKernel, "exit")
+#define NEVER_RETURNS(function, name) VALUE function(int argc, const VALUE *argv) { rb_funcallv(rb_mKernel, rb_intern(name), argc, argv); UNREACHABLE_RETURN(Qnil); }
+NEVER_RETURNS(rb_f_abort, "abort")
+NEVER_RETURNS(rb_f_exit, "exit")
 FUNCTION_ANY(rb_file_s_expand_path, rb_cFile, "expand_path")
 FUNCTION_ANY(rb_file_s_absolute_path, rb_cFile, "absolute_path")
 VALUE rb_f_global_variables(void) { return CALL(rb_mKernel, "global_variables", 0); }
@@ -903,3 +913,706 @@ void rb_define_virtual_variable(const char *name, rb_gvar_getter_t *get, rb_gvar
   rb_define_hooked_variable(name, 0, get ? get : rb_gvar_val_getter, set ? set : rb_gvar_readonly_setter);
 }
 void rb_alias_variable(ID name, ID old) { boule_alias_variable(rb_id2name(name), rb_id2name(old)); }
+
+/* ---- file names. Windows has two separators, drives and names such as //host/share */
+
+#ifdef _WIN32
+#define SEPARATOR(c) ((c) == '/' || (c) == '\\')
+static int has_drive(const char *p) { return ((p[0] | 32) >= 'a' && (p[0] | 32) <= 'z') && p[1] == ':'; }
+/* the end of a name that the system leaves away: dots and spaces, or a stream after a colon */
+#define TRAILING(c) ((c) == '.' || (c) == ' ')
+#else
+#define SEPARATOR(c) ((c) == '/')
+#endif
+static const char *next_character(const char *p, const char *end, rb_encoding *e) { return p + rb_enc_mbclen(p, end, e); }
+
+int rb_is_absolute_path(const char *p)
+{
+#ifdef _WIN32
+  return (has_drive(p) && SEPARATOR(p[2])) || (SEPARATOR(p[0]) && SEPARATOR(p[1]));
+#else
+  return *p == '/';
+#endif
+}
+char *rb_enc_path_next(const char *p, const char *end, rb_encoding *e)
+{
+  while (p < end && !SEPARATOR(*p)) p = next_character(p, end, e);
+  return (char *)p;
+}
+char *rb_enc_path_skip_prefix(const char *p, const char *end, rb_encoding *e)
+{
+#ifdef _WIN32
+  if (p + 2 <= end && SEPARATOR(p[0]) && SEPARATOR(p[1])) {
+    for (p += 2; p < end && SEPARATOR(*p);) p++;
+    if ((p = rb_enc_path_next(p, end, e)) < end && p[0] && p[1] && !SEPARATOR(p[1])) p = rb_enc_path_next(p + 1, end, e);
+  }
+  else if (has_drive(p)) p += 2;
+#endif
+  return (char *)p;
+}
+/* The last separator that something follows, or NULL */
+char *rb_enc_path_last_separator(const char *p, const char *end, rb_encoding *e)
+{
+  const char *last = NULL;
+  while (p < end)
+    if (SEPARATOR(*p)) {
+      const char *from = p;
+      while (p < end && SEPARATOR(*p)) p++;
+      if (p < end) last = from;
+    }
+    else p = next_character(p, end, e);
+  return (char *)last;
+}
+/* Where the separators at the end start */
+static const char *without_separators(const char *p, const char *end, rb_encoding *e)
+{
+  while (p < end)
+    if (SEPARATOR(*p)) {
+      const char *from = p;
+      while (p < end && SEPARATOR(*p)) p++;
+      if (p >= end) return from;
+    }
+    else p = next_character(p, end, e);
+  return p;
+}
+char *rb_enc_path_end(const char *p, const char *end, rb_encoding *e)
+{
+  if (p < end && SEPARATOR(*p)) p++;
+  return (char *)without_separators(p, end, e);
+}
+const char *ruby_enc_find_basename(const char *name, long *base, long *all, rb_encoding *e)
+{
+  const char *end = name + (all ? *all : (long)strlen(name)), *p;
+  name = rb_enc_path_skip_prefix(name, end, e);
+#ifdef _WIN32
+  const char *root = name;
+#endif
+  long n = -1, without = 1;
+  while (name < end && SEPARATOR(*name)) name++;
+  if (name >= end || !*name) { /* only a separator, or a drive */
+    p = name - 1;
+#ifdef _WIN32
+    if (name == root) {
+      if (*p == ':') p++, without = 0;
+      else p = "/";
+    }
+#endif
+  }
+  else {
+    p = rb_enc_path_last_separator(name, end, e);
+    if (!p) p = name;
+    else while (SEPARATOR(*p)) p++;
+    const char *stop = without_separators(p, end, e), *dot = NULL, *q = p;
+#ifdef _WIN32
+    const char *first = p; /* the dots that a name starts with do not count as an ending of it */
+    while (first < stop && *first == '.') first++;
+    for (const char *s = first; s < stop; s = next_character(s, stop, e))
+      if (*s == ':') stop = s;
+    while (stop > first && TRAILING(stop[-1])) stop--;
+#endif
+    n = stop - p;
+    while (q < stop && *q == '.') q++;
+    for (; q < stop; q = next_character(q, stop, e))
+      if (*q == '.') dot = q;
+    without = dot ? dot - p : n;
+  }
+  if (base) *base = without;
+  if (all) *all = n;
+  return p;
+}
+const char *ruby_enc_find_extname(const char *name, long *n, rb_encoding *e)
+{
+  const char *end = name + (n ? *n : (long)strlen(name)), *p = rb_enc_path_last_separator(name, end, e), *dot = NULL;
+  if (p) {
+    while (SEPARATOR(*p)) p++;
+    name = p;
+  }
+  else p = name;
+  while (p < end && *p == '.') p++;
+  while (p < end && *p && !SEPARATOR(*p)) {
+#ifdef _WIN32
+    if (*p == ':') break;
+    if (TRAILING(*p)) {
+      const char *last = p++, *found = last;
+      for (; p < end && TRAILING(*p); p++)
+        if (*p == '.') found = p;
+      if (p >= end || !*p || *p == ':') { p = last; break; }
+      if (*last == '.' || found > last) dot = found;
+      continue;
+    }
+#else
+    if (*p == '.') dot = p;
+#endif
+    p = next_character(p, end, e);
+  }
+  if (n) *n = !dot || dot == name ? 0 : dot + 1 == p ? 1 : p - dot;
+  return dot;
+}
+/* Which of the endings makes it a file that can be loaded, from 1 on. The path is that of the file then */
+int rb_find_file_ext(VALUE *path, const char *const *endings)
+{
+  StringValueCStr(*path);
+  for (int i = 0; endings[i]; i++) {
+    VALUE found = rb_find_file(rb_str_cat_cstr(rb_str_dup(*path), endings[i]));
+    if (!found) continue;
+    *path = found;
+    return i + 1;
+  }
+  return 0;
+}
+
+/* ---- modes of files, and more of IO */
+
+enum rb_io_mode rb_io_modestr_fmode(const char *mode)
+{
+  int all = *mode == 'r' ? FMODE_READABLE : *mode == 'w' ? FMODE_WRITABLE | FMODE_TRUNC | FMODE_CREATE : *mode == 'a' ? FMODE_WRITABLE | FMODE_APPEND | FMODE_CREATE : 0;
+  int fine = all != 0;
+  for (const char *p = mode + 1; fine && *p; p++)
+    if (*p == 'b') all |= FMODE_BINMODE;
+    else if (*p == 't') all |= FMODE_TEXTMODE;
+    else if (*p == '+') all |= FMODE_READWRITE;
+    else if (*p == 'x' && *mode == 'w') all |= FMODE_EXCL;
+    else if (*p == ':') {
+      if (!st_locale_insensitive_strncasecmp(p + 1, "bom|utf-", 8)) all |= FMODE_SETENC_BY_BOM;
+      break;
+    }
+    else fine = 0;
+  if (!fine || ((all & FMODE_BINMODE) && (all & FMODE_TEXTMODE))) rb_raise(rb_eArgError, "invalid access mode %s", mode);
+  return all;
+}
+static int open_flags(int mode)
+{
+  int flags = (mode & FMODE_READWRITE) == FMODE_READWRITE ? O_RDWR : mode & FMODE_WRITABLE ? O_WRONLY : O_RDONLY;
+#ifdef O_BINARY
+  if (mode & FMODE_BINMODE) flags |= O_BINARY;
+#endif
+  return flags | (mode & FMODE_APPEND ? O_APPEND : 0) | (mode & FMODE_TRUNC ? O_TRUNC : 0) | (mode & FMODE_CREATE ? O_CREAT : 0) | (mode & FMODE_EXCL ? O_EXCL : 0);
+}
+int rb_io_modestr_oflags(const char *mode) { return open_flags(rb_io_modestr_fmode(mode)); }
+int rb_io_oflags_fmode(int flags)
+{
+  int how = flags & (O_RDONLY | O_WRONLY | O_RDWR), mode = how == O_RDWR ? FMODE_READWRITE : how == O_WRONLY ? FMODE_WRITABLE : FMODE_READABLE;
+#ifdef O_BINARY
+  if (flags & O_BINARY) mode |= FMODE_BINMODE;
+#endif
+  return mode | (flags & O_APPEND ? FMODE_APPEND : 0) | (flags & O_TRUNC ? FMODE_TRUNC : 0) | (flags & O_CREAT ? FMODE_CREATE : 0) | (flags & O_EXCL ? FMODE_EXCL : 0);
+}
+VALUE rb_io_fdopen(int file, int flags, const char *path)
+{
+  int named = path && strcmp(path, "-");
+  return rb_io_open_descriptor(named ? rb_cFile : rb_cIO, file, rb_io_oflags_fmode(flags), path ? rb_str_new_cstr(path) : Qnil, Qnil, NULL);
+}
+FILE *rb_fdopen(int file, const char *mode)
+{
+  FILE *f = fdopen(file, mode);
+  if (!f) rb_syserr_fail(rb_errno(), NULL);
+  return f;
+}
+/* Whether it says which encodings there are: from the options encoding, external_encoding and internal_encoding */
+int rb_io_extract_encoding_option(VALUE options, rb_encoding **external, rb_encoding **internal, enum rb_io_mode *mode)
+{
+  static const char *const names[] = {"encoding", "external_encoding", "internal_encoding"};
+  VALUE given = rb_hash_new(), any = rb_str_new_cstr("w"); /* w: for reading, some encodings need binmode */
+  int r[5];
+  for (int i = 0; i < 3 && !NIL_P(options); i++) {
+    VALUE name = ID2SYM(rb_intern(names[i])), v = rb_hash_lookup2(options, name, Qundef);
+    if (v != Qundef && (i == 2 || !NIL_P(v))) rb_hash_aset(given, name, v);
+  }
+  if (!RHASH_SIZE(given)) return 0;
+  boule_open_mode(&any, given, r);
+  *external = encoding(r[1]);
+  *internal = encoding(r[2]);
+  if (mode) *mode |= r[0] & FMODE_SETENC_BY_BOM;
+  return 1;
+}
+VALUE rb_io_set_timeout(VALUE io, VALUE timeout) { CALL(io, "timeout=", 1, timeout); return io; }
+VALUE rb_io_ascii8bit_binmode(VALUE io) { return rb_io_binmode(io); }
+void (rb_io_check_initialized)(struct rb_io *file) { if (!file) rb_raise(rb_eIOError, "uninitialized stream"); }
+void (rb_io_synchronized)(struct rb_io *file)
+{
+  (rb_io_check_initialized)(file);
+  CALL(OBJECT_OF(file), "sync=", 1, Qtrue);
+#ifndef BOULE_IL
+  file->mode |= FMODE_SYNC;
+#endif
+}
+int boule_io_unread(VALUE io);
+int (rb_io_read_pending)(struct rb_io *file) { return boule_io_unread(OBJECT_OF(file)); }
+void (rb_io_read_check)(struct rb_io *file) { if (!(rb_io_read_pending)(file)) rb_io_wait(OBJECT_OF(file), INT2FIX(RUBY_IO_READABLE), RUBY_IO_TIMEOUT_DEFAULT); }
+int (rb_io_fptr_finalize)(struct rb_io *file) { return file ? rb_io_close(OBJECT_OF(file)), 1 : 0; }
+
+/* After a call that failed: waits if that can help, and says whether to try again */
+static int wait_after(int file, int events)
+{
+  int error = rb_errno();
+  if (file < 0) rb_raise(rb_eIOError, "closed stream");
+  if (error == EINTR) rb_thread_check_ints();
+  else if (error == EAGAIN || error == EWOULDBLOCK) rb_wait_for_single_fd(file, events, NULL);
+  else return 0;
+  return 1;
+}
+int rb_io_wait_readable(int file) { return wait_after(file, RUBY_IO_READABLE); }
+int rb_io_wait_writable(int file) { return wait_after(file, RUBY_IO_WRITABLE); }
+void rb_close_before_exec(int first, int last, VALUE except)
+{
+#ifdef F_SETFD
+  for (int all = last, file = first; file <= all; file++) {
+    if (!NIL_P(except) && RTEST(rb_hash_lookup(except, INT2FIX(file)))) continue;
+    int flags = fcntl(file, F_GETFD);
+    if (flags == -1) continue;
+    if (!(flags & FD_CLOEXEC)) fcntl(file, F_SETFD, flags | FD_CLOEXEC);
+    if (all < file + 20) all = file + 20; /* there can be more */
+  }
+#endif
+}
+
+VALUE boule_stat_new(const long long *fields);
+VALUE rb_stat_new(const struct stat *s)
+{
+  if (!s) return boule_stat_new(NULL);
+#if defined(__APPLE__)
+#define NANOSECONDS(which) s->st_##which##timespec.tv_nsec
+#elif defined(_WIN32)
+#define NANOSECONDS(which) s->st_##which##timensec /* ruby/win32.h has a struct of its own */
+#else
+#define NANOSECONDS(which) s->st_##which##tim.tv_nsec
+#endif
+#ifdef _WIN32
+#define BLOCKS 0
+#else
+#define BLOCKS s->st_blocks
+#endif
+  long long all[] = {s->st_mode, s->st_size, s->st_nlink, s->st_uid, s->st_gid, s->st_ino, BLOCKS, s->st_atime, NANOSECONDS(a), s->st_mtime, NANOSECONDS(m), s->st_ctime, NANOSECONDS(c)};
+  return boule_stat_new(all);
+}
+#ifndef rb_statx_new
+VALUE rb_statx_new(const rb_io_stat_data *s)
+{
+#ifdef STATX_BASIC_STATS
+  if (!s) return boule_stat_new(NULL);
+  long long all[] = {s->stx_mode, s->stx_size, s->stx_nlink, s->stx_uid, s->stx_gid, s->stx_ino, s->stx_blocks, s->stx_atime.tv_sec, s->stx_atime.tv_nsec,
+                     s->stx_mtime.tv_sec, s->stx_mtime.tv_nsec, s->stx_ctime.tv_sec, s->stx_ctime.tv_nsec};
+  return boule_stat_new(all);
+#else
+  return rb_stat_new(s);
+#endif
+}
+#endif
+
+struct matches { ruby_glob_func *f; VALUE arg; };
+static int glob_all(VALUE pattern, int flags, ruby_glob_func *f, VALUE arg)
+{
+  rb_enc_associate(pattern, rb_ascii8bit_encoding());
+  VALUE all = CALL(rb_cDir, "glob", 2, pattern, INT2NUM(flags));
+  for (long i = 0; i < RARRAY_LEN(all); i++) {
+    VALUE path = rb_ary_entry(all, i);
+    int result = f(StringValueCStr(path), arg, (void *)rb_enc_get(path));
+    if (result) return result;
+  }
+  return 0;
+}
+int ruby_brace_glob(const char *pattern, int flags, ruby_glob_func *f, VALUE arg) { return glob_all(rb_str_new_cstr(pattern), flags, f, arg); }
+int ruby_glob(const char *pattern, int flags, ruby_glob_func *f, VALUE arg) { return ruby_brace_glob(pattern, flags, f, arg); } /* takes braces, too */
+
+/* ---- processes, signals and the environment */
+
+VALUE rb_process_status_wait(rb_pid_t pid, int flags) { return CALL(rb_path2class("Process::Status"), "wait", 2, PIDT2NUM(pid), INT2NUM(flags)); }
+NEVER_RETURNS(rb_f_exec, "exec")
+#ifdef _WIN32
+static VALUE exec_shell(VALUE command) { return CALL(rb_mKernel, "exec", 1, command); }
+#else
+static VALUE exec_shell(VALUE command) { return CALL(rb_mKernel, "exec", 3, rb_ary_new_from_args(2, rb_str_new_cstr("/bin/sh"), rb_str_new_cstr("sh")), rb_str_new_cstr("-c"), command); }
+#endif
+static VALUE number_of_error(VALUE none, VALUE error) { return CALL(error, "errno", 0); }
+int rb_proc_exec(const char *command)
+{
+  int error = ENOENT;
+  if (command[strspn(command, " \t\n")]) {
+    error = NUM2INT(rb_rescue2(exec_shell, rb_str_new_cstr(command), number_of_error, 0, rb_eSystemCallError, (VALUE)0));
+  }
+  rb_errno_set(error);
+  return -1;
+}
+void rb_exit(int status) { rb_exc_raise(CALL(rb_eSystemExit, "new", 2, INT2NUM(status), rb_str_new_cstr("exit"))); }
+void rb_interrupt(void) { rb_exc_raise(rb_exc_new_cstr(rb_eInterrupt, "")); }
+void rb_thread_atfork_before_exec(void) {}
+const char *ruby_signal_name(int number)
+{
+  VALUE name = CALL(rb_path2class("Signal"), "signame", 1, INT2NUM(number));
+  return NIL_P(name) ? NULL : rb_id2name(rb_intern_str(name));
+}
+void ruby_default_signal(int number)
+{
+  signal(number, SIG_DFL);
+  raise(number);
+}
+void ruby_setenv(const char *name, const char *value)
+{
+  CALL(rb_const_get(rb_cObject, rb_intern("ENV")), "[]=", 2, rb_str_new_cstr(name), text_or_nil(value));
+#ifdef BOULE_IL /* C has an environment of its own */
+  if (value) setenv(name, value, 1);
+  else unsetenv(name);
+#endif
+}
+void ruby_unsetenv(const char *name) { ruby_setenv(name, NULL); }
+char *ruby_getcwd(void) { return ruby_strdup(RSTRING_PTR(rb_dir_getwd())); }
+void ruby_each_words(const char *s, void (*f)(const char *, int, void *), void *arg)
+{
+  if (!s) return;
+  while (*s) {
+    while (ISSPACE(*s) || *s == ',') s++;
+    const char *end = s;
+    while (*end && !ISSPACE(*end) && *end != ',') end++;
+    if (end > s) f(s, (int)(end - s), arg);
+    s = end;
+  }
+}
+
+/* ---- locks and conditions of the system, which know nothing of Ruby */
+
+static void works(const char *function, int error) { if (error) rb_bug_errno(function, error); }
+#ifdef _WIN32
+void rb_native_mutex_initialize(rb_nativethread_lock_t *m) { InitializeCriticalSection(&m->crit); }
+void rb_native_mutex_destroy(rb_nativethread_lock_t *m) { DeleteCriticalSection(&m->crit); }
+void rb_native_mutex_lock(rb_nativethread_lock_t *m) { EnterCriticalSection(&m->crit); }
+int rb_native_mutex_trylock(rb_nativethread_lock_t *m) { return TryEnterCriticalSection(&m->crit) ? 0 : EBUSY; }
+void rb_native_mutex_unlock(rb_nativethread_lock_t *m) { LeaveCriticalSection(&m->crit); }
+_Static_assert(sizeof(CONDITION_VARIABLE) <= sizeof(rb_nativethread_cond_t), "room for a condition");
+#define CONDITION(c) ((CONDITION_VARIABLE *)(c))
+void rb_native_cond_initialize(rb_nativethread_cond_t *c) { InitializeConditionVariable(CONDITION(c)); }
+void rb_native_cond_destroy(rb_nativethread_cond_t *c) {}
+void rb_native_cond_signal(rb_nativethread_cond_t *c) { WakeConditionVariable(CONDITION(c)); }
+void rb_native_cond_broadcast(rb_nativethread_cond_t *c) { WakeAllConditionVariable(CONDITION(c)); }
+void rb_native_cond_wait(rb_nativethread_cond_t *c, rb_nativethread_lock_t *m) { SleepConditionVariableCS(CONDITION(c), &m->crit, INFINITE); }
+void rb_native_cond_timedwait(rb_nativethread_cond_t *c, rb_nativethread_lock_t *m, unsigned long ms) { SleepConditionVariableCS(CONDITION(c), &m->crit, ms); }
+rb_nativethread_id_t rb_nativethread_self(void) { return GetCurrentThread(); }
+#else
+void rb_native_mutex_initialize(rb_nativethread_lock_t *m) { works("pthread_mutex_init", pthread_mutex_init(m, NULL)); }
+void rb_native_mutex_destroy(rb_nativethread_lock_t *m) { works("pthread_mutex_destroy", pthread_mutex_destroy(m)); }
+void rb_native_mutex_lock(rb_nativethread_lock_t *m) { works("pthread_mutex_lock", pthread_mutex_lock(m)); }
+int rb_native_mutex_trylock(rb_nativethread_lock_t *m)
+{
+  int error = pthread_mutex_trylock(m);
+  works("pthread_mutex_trylock", error == EBUSY ? 0 : error);
+  return error;
+}
+void rb_native_mutex_unlock(rb_nativethread_lock_t *m) { works("pthread_mutex_unlock", pthread_mutex_unlock(m)); }
+#ifdef __APPLE__ /* conditions have no other clock there */
+#define CLOCK_OF_CONDITIONS CLOCK_REALTIME
+#else
+#define CLOCK_OF_CONDITIONS CLOCK_MONOTONIC
+#endif
+void rb_native_cond_initialize(rb_nativethread_cond_t *c)
+{
+  pthread_condattr_t how;
+  pthread_condattr_init(&how);
+#ifndef __APPLE__
+  pthread_condattr_setclock(&how, CLOCK_OF_CONDITIONS);
+#endif
+  works("pthread_cond_init", pthread_cond_init(c, &how));
+  pthread_condattr_destroy(&how);
+}
+void rb_native_cond_destroy(rb_nativethread_cond_t *c) { works("pthread_cond_destroy", pthread_cond_destroy(c)); }
+void rb_native_cond_signal(rb_nativethread_cond_t *c) { works("pthread_cond_signal", pthread_cond_signal(c)); }
+void rb_native_cond_broadcast(rb_nativethread_cond_t *c) { works("pthread_cond_broadcast", pthread_cond_broadcast(c)); }
+void rb_native_cond_wait(rb_nativethread_cond_t *c, rb_nativethread_lock_t *m) { works("pthread_cond_wait", pthread_cond_wait(c, m)); }
+void rb_native_cond_timedwait(rb_nativethread_cond_t *c, rb_nativethread_lock_t *m, unsigned long ms)
+{
+  struct timespec t;
+  clock_gettime(CLOCK_OF_CONDITIONS, &t);
+  t.tv_sec += ms / 1000;
+  t.tv_nsec += ms % 1000 * 1000000;
+  if (t.tv_nsec >= 1000000000) t.tv_sec++, t.tv_nsec -= 1000000000;
+  int error = pthread_cond_timedwait(c, m, &t);
+  works("pthread_cond_timedwait", error == ETIMEDOUT ? 0 : error);
+}
+rb_nativethread_id_t rb_nativethread_self(void) { return pthread_self(); }
+#endif
+void rb_nativethread_lock_initialize(rb_nativethread_lock_t *m) { rb_native_mutex_initialize(m); }
+void rb_nativethread_lock_destroy(rb_nativethread_lock_t *m) { rb_native_mutex_destroy(m); }
+void rb_nativethread_lock_lock(rb_nativethread_lock_t *m) { rb_native_mutex_lock(m); }
+void rb_nativethread_lock_unlock(rb_nativethread_lock_t *m) { rb_native_mutex_unlock(m); }
+
+/* ---- classes, constants and variables */
+
+VALUE boule_frame_class(void);
+int rb_frame_method_id_and_class(ID *name, VALUE *class)
+{
+  VALUE owner = boule_frame_class();
+  if (!owner) return 0;
+  if (name) *name = rb_frame_this_func();
+  if (class) *class = owner;
+  return 1;
+}
+void rb_freeze_singleton_class(VALUE v)
+{
+  if (RB_SPECIAL_CONST_P(v) || (RB_TYPE_P(v, T_CLASS) && RTEST(CALL(v, "singleton_class?", 0)))) return;
+  VALUE c = rb_class_of(v); /* the singleton class only if there is one */
+  if (RTEST(CALL(c, "singleton_class?", 0))) rb_obj_freeze(c);
+}
+void boule_class_initialize_copy(VALUE to, VALUE from);
+VALUE rb_mod_init_copy(VALUE to, VALUE from) { boule_class_initialize_copy(to, from); return to; }
+void rb_set_class_path(VALUE c, VALUE under, const char *name) { rb_set_class_path_string(c, under, rb_str_new_cstr(name)); }
+VALUE rb_class_path_cached(VALUE c) { return rb_mod_name(c); }
+void rb_clear_constant_cache_for_id(ID name) {} /* Boule notices each change itself */
+VALUE rb_autoload_p(VALUE module, ID name) { return CALL(module, "autoload?", 1, ID2SYM(name)); }
+VALUE rb_autoload_load(VALUE module, ID name)
+{
+  if (NIL_P(rb_autoload_p(module, name))) return Qfalse;
+  rb_const_get(module, name);
+  return Qtrue;
+}
+VALUE rb_cvar_find(VALUE c, ID name, VALUE *front)
+{
+  VALUE v = rb_cvar_get(c, name), all = rb_mod_ancestors(c);
+  *front = 0;
+  if (RTEST(CALL(c, "singleton_class?", 0))) all = rb_ary_plus(all, rb_mod_ancestors(CALL(c, "attached_object", 0)));
+  for (long i = 0; i < RARRAY_LEN(all) && !*front; i++)
+    if (RTEST(rb_ary_includes(CALL(rb_ary_entry(all, i), "class_variables", 1, Qfalse), ID2SYM(name)))) *front = rb_ary_entry(all, i);
+  return v;
+}
+/* Tables with the names of public constants */
+void *rb_mod_const_at(VALUE module, void *table)
+{
+  st_table *t = table ? table : st_init_numtable();
+  VALUE names = CALL(module, "constants", 1, Qfalse);
+  for (long i = 0; i < RARRAY_LEN(names); i++) st_insert(t, SYM2ID(rb_ary_entry(names, i)), 1);
+  return t;
+}
+void *rb_mod_const_of(VALUE module, void *table)
+{
+  VALUE all = rb_mod_ancestors(module);
+  for (long i = 0; i < RARRAY_LEN(all); i++) {
+    VALUE m = rb_ary_entry(all, i);
+    if (m == rb_cObject && module != rb_cObject) break;
+    table = rb_mod_const_at(m, table);
+  }
+  return table;
+}
+static int add_name(st_data_t name, st_data_t one, st_data_t all) { rb_ary_push((VALUE)all, ID2SYM((ID)name)); return ST_CONTINUE; }
+VALUE rb_const_list(void *table)
+{
+  VALUE all = rb_ary_new();
+  if (!table) return all;
+  st_foreach(table, add_name, all);
+  st_free_table(table);
+  return all;
+}
+VALUE rb_f_trace_var(int argc, const VALUE *argv) { return rb_funcall_passing_block(rb_mKernel, rb_intern("trace_var"), argc, argv); }
+VALUE rb_f_untrace_var(int argc, const VALUE *argv) { return rb_funcallv(rb_mKernel, rb_intern("untrace_var"), argc, argv); }
+
+VALUE boule_struct_define_bare(VALUE scope, const char *name, VALUE super, int n, const char **members);
+static VALUE bare_struct(VALUE scope, const char *name, VALUE super, rb_alloc_func_t allocate, int n, const char **members)
+{
+  VALUE c = boule_struct_define_bare(scope, name, super, n, members);
+  if (allocate) rb_define_alloc_func(c, allocate);
+  return c;
+}
+VALUE rb_struct_define_without_accessor(const char *name, VALUE super, rb_alloc_func_t allocate, ...)
+{
+  UNTIL_ZERO(const char *, allocate, members, n)
+  return bare_struct(0, name, super, allocate, n, members);
+}
+VALUE rb_struct_define_without_accessor_under(VALUE scope, const char *name, VALUE super, rb_alloc_func_t allocate, ...)
+{
+  UNTIL_ZERO(const char *, allocate, members, n)
+  return bare_struct(scope, name, super, allocate, n, members);
+}
+
+/* ---- calls */
+
+VALUE rb_funcall_passing_block_kw(VALUE receiver, ID method, int argc, const VALUE *argv, int keywords)
+{
+  return boule_call(receiver, method, argc, argv, rb_block_given_p() ? rb_block_proc() : Qnil, keywords, 1);
+}
+VALUE boule_enumerator(VALUE v, VALUE method, int argc, const VALUE *argv, rb_enumerator_size_func *size, int keywords);
+#undef rb_enumeratorize_with_size_kw
+VALUE rb_enumeratorize_with_size_kw(VALUE v, VALUE method, int argc, const VALUE *argv, rb_enumerator_size_func *size, int keywords)
+{
+  return boule_enumerator(v, method, argc, argv, size, keywords == RB_PASS_CALLED_KEYWORDS ? rb_keyword_given_p() : keywords);
+}
+static VALUE at_top(VALUE code) { return CALL(CALL(rb_const_get(rb_cObject, rb_intern("TOPLEVEL_BINDING")), "dup", 0), "eval", 1, code); }
+VALUE rb_eval_cmd_kw(VALUE command, VALUE arguments, int keywords)
+{
+  Check_Type(arguments, T_ARRAY);
+  if (RB_TYPE_P(command, T_STRING)) return at_top(command);
+  return rb_funcallv_kw(command, rb_intern("call"), RARRAY_LENINT(arguments), RARRAY_CONST_PTR(arguments), keywords);
+}
+/* The code sees a copy of main, and its constants and methods go into a module of their own */
+static VALUE eval_wrapped(VALUE code)
+{
+  VALUE module = rb_module_new(), self = rb_obj_clone(at_top(rb_str_new_cstr("self")));
+  rb_extend_object(self, module);
+  VALUE scope = CALL(CALL(module, "module_eval", 1, rb_str_new_cstr("->(top) { top.instance_eval { binding } }")), "call", 1, self);
+  return CALL(scope, "eval", 2, rb_str_new_cstr((const char *)code), rb_str_new_cstr("eval"));
+}
+VALUE rb_eval_string_wrap(const char *code, int *state)
+{
+  int failed;
+  VALUE v = rb_protect(eval_wrapped, (VALUE)code, &failed);
+  if (state) *state = failed;
+  else if (failed) rb_jump_tag(failed);
+  return v;
+}
+VALUE rb_vrescue2(VALUE (*f)(VALUE), VALUE data, VALUE (*handler)(VALUE, VALUE), VALUE more, va_list given)
+{
+  VALUE classes[64];
+  int n = 0;
+  for (VALUE c; (c = va_arg(given, VALUE)) && n < 64;) classes[n++] = c;
+  return boule_rescue(f, data, handler, more, n, classes);
+}
+VALUE rb_f_require(VALUE self, VALUE file) { return rb_require_string(file); }
+
+/* ---- numbers, symbols and strings */
+
+METHOD1(rb_big_rshift, ">>")
+VALUE rb_complex_polar(VALUE abs, VALUE arg) { return rb_complex_new_polar(abs, arg); }
+VALUE rb_check_to_float(VALUE v)
+{
+  if (RB_FLOAT_TYPE_P(v)) return v;
+  return RTEST(rb_obj_is_kind_of(v, rb_cNumeric)) ? rb_check_convert_type(v, T_FLOAT, "Float", "to_f") : Qnil;
+}
+VALUE rb_check_to_int(VALUE v) { return rb_check_to_integer(v, "to_int"); }
+VALUE rb_num2fix(VALUE v)
+{
+  if (FIXNUM_P(v)) return v;
+  long n = rb_num2long(v);
+  if (!FIXABLE(n)) rb_raise(rb_eRangeError, "integer %ld out of range of fixnum", n);
+  return LONG2FIX(n);
+}
+VALUE rb_enum_values_pack(int argc, const VALUE *argv) { return argc == 0 ? Qnil : argc == 1 ? argv[0] : rb_ary_new_from_values(argc, argv); }
+
+static int is_operator(ID name)
+{
+  static const char *const all[] = {"!", "!=", "!~", "%", "&", "*", "**", "+", "+@", "-", "-@", "/", "<", "<<", "<=", "<=>", "==", "===", "=~", ">", ">=", ">>", "[]", "[]=", "^", "`", "|", "~", "&&", "||", "..", "...", "::"};
+  for (int i = 0; i < (int)(sizeof all / sizeof *all); i++)
+    if (!strcmp(all[i], rb_id2name(name))) return 1;
+  return 0;
+}
+int rb_is_junk_id(ID name) { return *rb_id2name(name) && !boule_id_kind(name) && !is_operator(name); }
+ID rb_id_attrset(ID name)
+{
+  const char *p = rb_id2name(name);
+  if (!strcmp(p, "[]") || !strcmp(p, "[]=")) return rb_intern("[]=");
+  if (is_operator(name)) rb_name_error(name, "cannot make operator ID :%"PRIsVALUE" attrset", rb_id2str(name));
+  return *p && p[strlen(p) - 1] == '=' ? name : rb_intern_str(rb_str_cat_cstr(rb_str_dup(rb_id2str(name)), "="));
+}
+VALUE rb_sym_all_symbols(void) { return CALL(rb_cSymbol, "all_symbols", 0); }
+
+/* Where m bytes are in n others, or -1. In UTF-16 and UTF-32 only between characters */
+long rb_memsearch(const void *what, long m, const void *in, long n, rb_encoding *e)
+{
+  const char *start = in, *p = in, *end = start + n - m;
+  int step = rb_enc_mbminlen(e);
+  if (m > n) return -1;
+  if (m < 1) return 0;
+  while (p <= end && (p = memchr(p, *(const char *)what, end - p + 1))) {
+    if (!((p - start) % step) && !memcmp(p, what, m)) return p - start;
+    p++;
+  }
+  return -1;
+}
+long rb_str_coderange_scan_restartable(const char *p, const char *end, rb_encoding *e, int *range)
+{
+  const char *start = p;
+  int binary = rb_enc_to_index(e) == rb_ascii8bit_encindex(), ascii = rb_enc_asciicompat(e), other = 0;
+  if (*range == ENC_CODERANGE_BROKEN || (binary && *range == ENC_CODERANGE_VALID)) return end - p;
+  while (p < end) {
+    if (ascii && !(*p & 0x80)) { p++; continue; }
+    other = 1;
+    if (binary) break;
+    int n = rb_enc_precise_mbclen(p, end, e);
+    if (!MBCLEN_CHARFOUND_P(n)) {
+      *range = MBCLEN_INVALID_P(n) ? ENC_CODERANGE_BROKEN : ENC_CODERANGE_UNKNOWN;
+      return p - start;
+    }
+    p += MBCLEN_CHARFOUND_LEN(n);
+  }
+  if (binary) *range = other ? ENC_CODERANGE_VALID : ENC_CODERANGE_7BIT;
+  else if (other || !ascii) *range = ENC_CODERANGE_VALID;
+  else if (*range != ENC_CODERANGE_VALID) *range = ENC_CODERANGE_7BIT;
+  return end - start;
+}
+/* What the letters after a regular expression mean. n, e, s and u: an encoding */
+int rb_char_to_option_kcode(int c, int *option, int *encoding)
+{
+  *encoding = c == 'n' ? rb_ascii8bit_encindex() : c == 'e' ? rb_enc_find_index("EUC-JP") : c == 's' ? rb_enc_find_index("Windows-31J") : c == 'u' ? rb_utf8_encindex() : -1;
+  if (*encoding < 0) return *option = c == 'i' ? ONIG_OPTION_IGNORECASE : c == 'x' ? ONIG_OPTION_EXTEND : c == 'm' ? ONIG_OPTION_MULTILINE : 0;
+  if (c == 'n') return *option = 32;
+  *option = 16;
+  return 1;
+}
+int rb_enc_capable(VALUE v)
+{
+  if (RB_SPECIAL_CONST_P(v)) return SYMBOL_P(v);
+  int type = RB_BUILTIN_TYPE(v);
+  return type == T_STRING || type == T_REGEXP || type == T_FILE || type == T_SYMBOL || RTEST(rb_obj_is_kind_of(v, rb_cEncoding));
+}
+int boule_enc_add(const char *name, const char *original);
+int rb_define_dummy_encoding(const char *name) { return boule_enc_add(name, NULL); }
+int rb_enc_alias(const char *name, const char *original) { return boule_enc_add(name, original); }
+
+/* ---- macros that are functions, too, and small things */
+
+#undef rb_check_frozen
+void rb_check_frozen(VALUE v) { rb_check_frozen_inline(v); }
+#undef rb_str_buf_cat2
+VALUE rb_str_buf_cat2(VALUE s, const char *p) { return rb_str_cat_cstr(s, p); }
+#undef rb_str_dup_frozen
+VALUE rb_str_dup_frozen(VALUE s) { return rb_str_new_frozen(s); }
+void rb_ary_modify(VALUE a) { rb_check_frozen(a); }
+VALUE *rb_ary_ptr_use_start(VALUE a) { return (VALUE *)RARRAY_CONST_PTR(a); }
+void rb_ary_ptr_use_end(VALUE a) {}
+void rb_hash_bulk_insert_into_st_table(long n, const VALUE *pairs, VALUE hash) { rb_hash_bulk_insert(n, pairs, hash); }
+void rb_gc_update_tbl_refs(st_table *t) {} /* no object that C has moves */
+void rb_p(VALUE v) { CALL(rb_mKernel, "p", 1, v); }
+bool ruby_free_at_exit_p(void) { return false; }
+void ruby_malloc_add_size_overflow(size_t a, size_t b) { rb_raise(rb_eArgError, "malloc: possible integer overflow (%"PRIuSIZE"+%"PRIuSIZE")", a, b); }
+void rb_write_error(const char *text) { rb_write_error2(text, strlen(text)); }
+void rb_debug_rstring_null_ptr(const char *function)
+{
+  fprintf(stderr, "%s is returning NULL!! SIGSEGV is highly expected to follow immediately.\n"
+                  "If you could reproduce, attach your debugger here, and look at the passed string.\n", function);
+}
+void rb_bug_errno(const char *text, int error)
+{
+  if (!error) rb_bug("%s: errno == 0 (NOERROR)", text);
+  VALUE name = rb_obj_class(rb_syserr_new(error, NULL));
+  rb_bug("%s: %s (%s)", text, strerror(error), strrchr(rb_class2name(name), ':') + 1);
+}
+void rb_assert_failure_detail(const char *file, int line, const char *name, const char *text, const char *format, ...)
+{
+  if (!format || !*format) rb_assert_failure(file, line, name, text);
+  MESSAGE(s, format)
+  rb_bug("Assertion Failed: %s:%d:%s%s%s: %"PRIsVALUE, file, line, name ? name : "", name ? ":" : "", text, s);
+}
+void rb_category_compile_warn(rb_warning_category_t category, const char *file, int line, const char *format, ...)
+{
+  static const char *const names[] = {NULL, "deprecated", "experimental", "performance", "strict_unused_block"};
+  if (NIL_P(rb_gv_get("$VERBOSE"))) return;
+  if ((unsigned)category >= sizeof names / sizeof *names) rb_raise(rb_eArgError, "invalid category: %d", (int)category);
+  MESSAGE(s, format)
+  VALUE options = rb_hash_new(), a[] = {rb_sprintf("%s%s%d: warning: %"PRIsVALUE"\n", file ? file : "", file ? ":" : "", line, s), options};
+  rb_hash_aset(options, ID2SYM(rb_intern("category")), names[category] ? ID2SYM(rb_intern(names[category])) : Qnil);
+  rb_funcallv_kw(rb_path2class("Warning"), rb_intern("warn"), 2, a, RB_PASS_KEYWORDS);
+}
+/* Only for reading */
+VALUE *rb_ruby_debug_ptr(void)
+{
+  static VALUE debug;
+  debug = rb_gv_get("$DEBUG");
+  return &debug;
+}
+
+/* ---- generators of random numbers in C */
+
+void rb_random_base_init(rb_random_t *r) { r->seed = INT2FIX(0); }
+void rb_random_mark(void *r) { rb_gc_mark(((rb_random_t *)r)->seed); }
+void rb_rand_bytes_int32(rb_random_get_int32_func *next, rb_random_t *r, void *to, size_t n)
+{
+  unsigned int bits = 0;
+  for (size_t i = 0; i < n; i++, bits >>= 8) {
+    if (i % 4 == 0) bits = next(r);
+    ((char *)to)[i] = (char)bits;
+  }
+}

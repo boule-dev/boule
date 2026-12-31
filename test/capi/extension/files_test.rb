@@ -3,6 +3,7 @@ require "#{ARGV[0]}/files_test"
 require "tmpdir"
 require "timeout"
 require "socket"
+WINDOWS = RUBY_PLATFORM.include?("mingw")
 T = FilesTest
 
 def t(name = nil)
@@ -126,6 +127,45 @@ Dir.mktmpdir do |d|
     t { f = File.open("/dev/full", "w"); T.print(f, "x", false); f.close } if File.exist?("/dev/full")
 
     t { T.cloexec("a") } unless RUBY_PLATFORM.include?("mingw") # CRuby ends there
+
+    # files that C opens
+    class Port < IO; attr_accessor :name; end
+    [[Port, "a", File::RDONLY], [File, "a", File::RDONLY], [IO, "made", File::RDWR | File::CREAT], [Port, "made", File::WRONLY | File::APPEND]].each do |c, path, flags|
+      t([c, path, flags]) do
+        x = T.make(c, path, flags)
+        x.write("text\nmore\n") unless flags == File::RDONLY
+        x.rewind if flags & File::RDWR != 0
+        r = [x.class, x.sync, x.closed?, (x.gets if flags & File::WRONLY == 0), (x.read(3) if flags & File::WRONLY == 0), T.number(x), T.fields(x)[0, 2], x.to_io.equal?(x)]
+        x.close
+        [*r, x.closed?, (x.read rescue $!.message)]
+      end
+    end
+    t { x = T.make(Port, "a", File::RDONLY); T.make(Port, "missing", File::RDONLY) }
+    # one that nobody uses is closed when it is freed, so that who reads from a pipe learns of its end
+    WINDOWS || t(:freed) do
+      r, w = IO.pipe
+      Thread.new { 20.times { T.make(IO, "/dev/fd/#{w.fileno}", File::WRONLY) }; nil }.join
+      w.close
+      at_end = 100.times.any? { GC.start; Array.new(1000) { "x" * 100 }; sleep 0.01; r.read_nonblock(1, exception: false).nil? }
+      r.close
+      at_end
+    end
+    t { x = T.make_nothing; (x.read rescue $!.class) }
+    t { T.check_uninitialized }
+    t { x = T.fdopen_of("a", File::RDONLY, nil); r = [x.class, x.read, x.path]; x.close; r }
+    t { x = T.fdopen_of("a", File::RDONLY, "some name"); r = [x.class, x.gets, x.path]; x.close; r }
+    t { x = T.fdopen_of("a", File::RDONLY, "-"); r = [x.class, x.gets, x.path]; x.close; r }
+    t { x = T.fdopen_of("made", File::WRONLY | File::TRUNC, nil); x.write("new"); x.close; File.read("made") }
+    t { T.stdio("a") }
+    unless RUBY_PLATFORM.include?("mingw")
+      t { r, w = IO.pipe; Thread.new { sleep 0.05; w.write("ab") }; T.wait_read(r) }
+      t { r, w = IO.pipe; T.wait_write(w) }
+      t { T.wait_closed }
+      t { File.open("a") { |f| [false, true].map { |x| T.before_exec(f, x) } } }
+    end
+    t { File.open("a") { |f| [T.pending(f), f.gets, T.pending(f), f.read, T.pending(f)] } }
+    t { T.finalize(File.open("a")) }
+
     t { T.threads }
     t { Thread.new { T.threads }.value }
   end

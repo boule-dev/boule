@@ -200,6 +200,18 @@ public sealed unsafe partial class FileStatus
     /// <summary>The volume that the file is on, on Windows.</summary>
     public uint Volume { get; private init; }
 
+    /// <summary>From a struct stat that C has: mode, size, links, user, group, number, blocks, and the times of access, writing and change, each with nanoseconds.</summary>
+    internal static FileStatus FromC(ReadOnlySpan<long> s) =>
+        new()
+        {
+            Mode = (int)s[0],
+            Size = s[1],
+            Accessed = new(s[7], (int)s[8]),
+            Modified = new(s[9], (int)s[10]),
+            Changed = new(s[11], (int)s[12]),
+            More = OperatingSystem.IsWindows() ? null : new(new(0, 0), new(0, 0), (ulong)s[5], (uint)s[2], (uint)s[3], (uint)s[4], 0, s[6]),
+        };
+
     /// <param name="follow">Whether to look at what a symbolic link points to.</param>
     public static FileStatus Of(string path, bool follow = true)
     {

@@ -126,12 +126,18 @@ public static unsafe partial class Api
         internal IoFile File;
         internal RString Path;
 
+        /// <summary>For rb_io_make_open_file: the fields with the number of the file and its mode, until Ruby has taken them over.</summary>
+        internal nint Number,
+            Mode;
+
         /// <summary>Tells C that the file was closed, or that it is another one now. Returns the number of an error.</summary>
-        internal int Close(bool goesOn) => At == 0 ? 0 : ((delegate* unmanaged<nint, int, int>)close)(At, goesOn ? 1 : 0);
+        internal int Close(bool goesOn) => Tell(goesOn ? 1 : 0);
+
+        int Tell(int what) => At == 0 ? 0 : ((delegate* unmanaged<nint, int, int>)close)(At, what);
 
         ~IoMemory()
         {
-            Close(false);
+            Tell(Number == 0 ? 0 : -1); // -1: Ruby has never used the file, so it does not close it, either
             NativeMemory.Free((void*)At);
             At = 0; // the finalizer of the file may still come
         }
@@ -141,10 +147,20 @@ public static unsafe partial class Api
 
     /// <summary>Memory that is there as long as the IO, first with zeros, and always at the same place. Only for machine code.</summary>
     /// <param name="close">A function of C that needs nothing of Ruby, as it can run in any thread.</param>
+    /// <returns>The first number of the state is -3 if C is still filling in the memory.</returns>
     public static long boule_io_memory(long io, c_long size, long state, long close)
     {
-        boule_io_state(io, state);
         var v = ToRuby(io);
+        if (ioMemories.TryGetValue(v.O, out var made) && made.Number != 0)
+        {
+            OpenMade((IoObj)v.O);
+            if (made.Number != 0)
+            {
+                *(int*)state = -3;
+                return made.At;
+            }
+        }
+        boule_io_state(io, state);
         var memory = ioMemories.GetValue(v.O, _ => new(size, close));
         if (((int*)state)[0] >= 0 && OwnFileOf(v) is { } file && file != memory.File)
         {
@@ -154,6 +170,27 @@ public static unsafe partial class Api
             file.OfC = memory.Close;
         }
         return memory.At;
+    }
+
+    /// <summary>From now on C writes the number of the file and the mode into these places of its memory, for an IO that is not open.</summary>
+    public static void boule_io_made(long io, long number, long mode)
+    {
+        if (ioMemories.TryGetValue(ToRuby(io).O, out var memory))
+            (memory.Number, memory.Mode) = ((nint)number, (nint)mode);
+        OpenedByC ??= OpenMade;
+    }
+
+    static void OpenMade(IoObj io)
+    {
+        const int sync = 8;
+        if (!ioMemories.TryGetValue(io, out var memory) || memory.Number == 0 || *(int*)memory.Number is var number && number < 0)
+            return;
+        int mode = *(int*)memory.Mode;
+        memory.Number = 0;
+        var how = (mode & 3) switch { 3 => "r+", 2 => (mode & 0x40) != 0 ? "a" : "w", _ => "r" } + ((mode & 4) != 0 ? "b" : "");
+        Run(CIO.Find("initialize"), io, null, [(long)number, new RString(how)]);
+        if ((mode & sync) != 0)
+            Send(io, "sync=", true);
     }
 
     /// <summary>Writes the four numbers of StateOf.</summary>
@@ -172,6 +209,14 @@ public static unsafe partial class Api
             return path == null ? Qnil : ToC(path);
         return ToC(memory.Path = memory.Path is { } old && old.Sp.SequenceEqual(path.Sp) && old.Enc == path.Enc ? old : path);
     }
+
+    /// <summary>Whether something was read from the file that Ruby has not taken yet.</summary>
+    public static int boule_io_unread(long io) => OwnFileOf(ToRuby(io)) is { HasUnread: true } ? 1 : 0;
+
+    /// <param name="fields">Numbers in the order of FileStatus.FromC, or 0 for a File::Stat that knows nothing.</param>
+    public static long boule_stat_new(long fields) => ToC(new StatObj(CStat) { Status = fields == 0 ? null : FileStatus.FromC(new((long*)fields, 13)) });
+
+    public static void rb_last_status_set(int status, int pid) => SetLastStatus(pid, status);
 
     public static long boule_io_writer(long io)
     {
