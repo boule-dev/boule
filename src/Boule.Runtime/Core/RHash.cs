@@ -623,6 +623,23 @@ public sealed class RHash : RShared
         }
     }
 
+    /// <summary>No subclass, default value, compare_by_identity or instance variables.</summary>
+    internal bool IsOrdinary => Class == RT.CHash && Def.IsNil && DefP == null && !ById && !RT.HashVariables;
+
+    /// <summary>A copy as with dup, but without calling initialize_copy: for keywords.</summary>
+    internal RHash CopyForKeywords()
+    {
+        var to = new RHash();
+        to.CopyTable(this);
+        if (!IsOrdinary)
+        {
+            (to.Class, to.Def, to.DefP) = (Class.Real(), Def, DefP);
+            if (RT.HashVariables)
+                RT.CopySide(this, to);
+        }
+        return to;
+    }
+
     /// <summary>Computes all hash codes again, after keys were changed or are to be compared differently.</summary>
     public void Rehash(bool byId)
     {

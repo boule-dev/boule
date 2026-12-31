@@ -50,10 +50,10 @@ public static partial class RT
         return a;
     }
 
-    static RHash OwnKeywords(RHash given)
+    internal static RHash OwnKeywords(RHash given)
     {
-        var h = new RHash { IsKw = true };
-        h.CopyTable(given);
+        var h = given.CopyForKeywords();
+        h.IsKw = true;
         return h;
     }
 

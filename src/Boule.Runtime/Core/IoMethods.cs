@@ -26,6 +26,14 @@ public static partial class RT
     /// <summary>The file behind an IO. For standard output and error it is made on the spot, and has to be kept if it is changed.</summary>
     static IoFile FileOf(Value v)
     {
+        if (v.O.Frozen)
+            Fz(v.O); // as in CRuby, that prevents reading, too
+        return AnyFileOf(v);
+    }
+
+    /// <summary>The same for the few methods that a frozen IO still has.</summary>
+    static IoFile AnyFileOf(Value v)
+    {
         var stream = IoOf(v).Stream;
         return stream as IoFile ?? new IoFile(stream, ((StandardStream)stream).Name) { Sync = true, Ends = OperatingSystem.IsWindows() ? LineEnds.Returns : LineEnds.Same };
     }
@@ -51,7 +59,14 @@ public static partial class RT
 
     internal static IoFile OpenFileOf(Value v)
     {
-        var file = FileOf(v);
+        if (v.O.Frozen)
+            Fz(v.O);
+        return AnyOpenFileOf(v);
+    }
+
+    static IoFile AnyOpenFileOf(Value v)
+    {
+        var file = AnyFileOf(v);
         file.CheckOpen();
         return file;
     }
@@ -668,7 +683,7 @@ public static partial class RT
             f.CloseWriting();
             return CloseIfDone(s, f);
         });
-        D0(io, "autoclose?", s => OpenFileOf(s).AutoClose);
+        D0(io, "autoclose?", s => AnyOpenFileOf(s).AutoClose);
         D1(io, "autoclose=", (s, a) =>
         {
             OpenFileOf(s).AutoClose = Truthy(a);
@@ -686,7 +701,7 @@ public static partial class RT
         });
         D0(io, "fileno", s =>
         {
-            var f = OpenFileOf(s);
+            var f = AnyOpenFileOf(s);
             return (long)HandleOf(f).Number;
         });
         Also(io, "fileno", "to_i");
@@ -696,13 +711,13 @@ public static partial class RT
             return WithHandle(f, SystemCalls.IsTerminal);
         });
         Also(io, "tty?", "isatty");
-        D0(io, "path", s => FileOf(s) is { Path: { } path } file ? AsGiven(path, file.PathEncoding) : Nil);
+        D0(io, "path", s => AnyFileOf(s) is { Path: { } path } file ? AsGiven(path, file.PathEncoding) : Nil);
         Also(io, "path", "to_path");
         D0(io, "inspect", s =>
         {
             if (((IoObj)s.O).Stream == null)
                 return V(AnyS(s));
-            var f = FileOf(s);
+            var f = AnyFileOf(s);
             var what = f.Path ?? (f.IsClosed ? "(closed)" : $"fd {HandleOf(f).Number}");
             var text = new RString($"#<{ClassOf(s).Real().Label}:{what}{(f.IsClosed && f.Path != null ? " (closed)" : "")}>");
             if (text.Ascii)

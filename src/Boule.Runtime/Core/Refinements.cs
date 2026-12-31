@@ -154,18 +154,19 @@ public sealed class Refinements
     }
 
     /// <summary>The method that a super in <paramref name="home"/> means, or null.</summary>
-    internal static Code Super(RClass c, Code home)
+    /// <param name="refined">Whether it can be one of an active refinement.</param>
+    internal static Code Super(RClass c, Code home, bool refined = true)
     {
         if (home.Name == null)
             return null;
         var all = c.Ancestors();
-        var refined = home.Owner as Refinement;
-        int at = Array.IndexOf(all, refined?.Target ?? (RT.AfterAlias(c, home) ? home.Alias.In : home.CopiedFrom ?? home.Owner));
+        var own = home.Owner as Refinement;
+        int at = Array.IndexOf(all, own?.Target ?? (RT.AfterAlias(c, home) ? home.Alias.In : home.CopiedFrom ?? home.Owner));
         if (at < 0 && !RT.OnlyBound(c, home))
             return null;
         // from a refinement on to the class itself, with its prepended modules
-        at = refined != null && at >= 0 ? Start(all, at) : at + 1;
-        var active = home.Refs != null && home.Refs.Now().Names.Contains(home.Name) ? home.Refs : null;
+        at = own != null && at >= 0 ? Start(all, at) : at + 1;
+        var active = refined && home.Refs != null && home.Refs.Now().Names.Contains(home.Name) ? home.Refs : null;
         return First(all, at, home.Name, active, home).Method;
     }
 

@@ -305,11 +305,11 @@ public static partial class RT
                         switch (d.C)
                         {
                             case 'e' or 'f' or 'F':
-                                BinaryPrimitives.WriteSingleLittleEndian(t, (float)fl);
+                                BinaryPrimitives.WriteSingleLittleEndian(t, Single(fl));
                                 o.Write(t[..4]);
                                 break;
                             case 'g':
-                                BinaryPrimitives.WriteSingleBigEndian(t, (float)fl);
+                                BinaryPrimitives.WriteSingleBigEndian(t, Single(fl));
                                 o.Write(t[..4]);
                                 break;
                             case 'G':
@@ -344,6 +344,9 @@ public static partial class RT
     }
 
     static BigInteger PackInt(Value v) => v.IsNil ? throw NoConversion(v, "Integer") : BI(ToInteger(v));
+
+    /// <summary>As in CRuby, all NaN are the same one.</summary>
+    static float Single(double x) => double.IsNaN(x) ? BitConverter.Int32BitsToSingle(0x7FC00000) : (float)x;
 
     static double PackFloat(Value v)
     {

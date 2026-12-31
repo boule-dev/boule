@@ -501,13 +501,12 @@ public static partial class RT
                 return Send(s, "join", sep);
             long n = ToLong(a);
             if (n < 0)
-                throw Err(CArgumentError, "argument must be non-negative");
+                throw Err(CArgumentError, "negative argument");
             var arr = Ar(s).Now;
             if (n * (double)arr.Length > int.MaxValue / 16)
                 throw Err(CArgumentError, "argument too big");
             var r = new Value[arr.Length * n];
-            for (int i = 0; i < n; i++)
-                arr.CopyTo(r.AsSpan(i * arr.Length));
+            Repeat(arr, r.AsSpan());
             return new RArray(r);
         });
         RArray Minus(RArray x, RArray y)

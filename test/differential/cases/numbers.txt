@@ -66,3 +66,10 @@ class Integer; alias == same; end
 Object.send(:remove_const, :Rational)
 Object.send(:remove_const, :Complex)
 p 3r.class, 3i.class, 3r.instance_variables, 3i.instance_variables, eval("4r").equal?(eval("4r"))
+### nan_in_pack
+n = Float::NAN
+p [n].pack("G"), [-n].pack("G"), [n].pack("E"), [n].pack("g"), [-n].pack("g"), [-n].pack("e"), [n].pack("G").unpack1("B12"), ["fff8000000000000"].pack("H*").unpack("G").pack("G")
+### complex_with_large_integers
+[Complex(-1.5, 2), Complex(2, -1.5), Complex(1r, 2), Complex(0, 2.0), Complex(-0.0, 3)].each do |c|
+  [2**62 - 1, 2**62, -2**62, -2**62 - 1, 2**63, 2**70, 3].each { |x| p [x * c, c * x] }
+end

@@ -327,11 +327,11 @@ public static partial class RT
                 : (long)seen;
         });
 
-        D0(io, "timeout", s => FileOf(s).Timeout);
+        D0(io, "timeout", s => AnyFileOf(s).Timeout);
         D1(io, "timeout=", (s, a) =>
         {
             double seconds = Truthy(a) ? Interval(a) : double.PositiveInfinity;
-            var f = FileOf(s);
+            var f = AnyFileOf(s);
             (f.Timeout, f.Patience) = (a, seconds);
             Keep(s, f);
             return s;

@@ -137,10 +137,17 @@ public static partial class RT
     [CompiledCode]
     public static Value KwRest(Value[] given, Value keywords, string names)
     {
-        var rest = new RHash();
         if (keywords.O == null)
-            return rest;
+            return new RHash();
         var known = names == "" ? [] : names.Split(',');
+        if (keywords.O is RHash h && (known.Length == 0 || !h.IsOrdinary))
+        {
+            var some = h.CopyForKeywords();
+            foreach (var name in known)
+                some.Del(RSymbol.Get(name));
+            return some;
+        }
+        var rest = new RHash();
         if (keywords.O is KwNames all)
         {
             int start = all.Start(given);

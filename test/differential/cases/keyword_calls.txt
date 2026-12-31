@@ -60,3 +60,42 @@ p [3, 1].each_slice(1).map { |(x)| x }, [1, 2].sum { |x| ->(k:) { k }.(k: x) }, 
 e = [1, 2].each_with_object([]); def each_kw(a:, b: 1) = block_given? ? (yield a; yield b; self) : to_enum(:each_kw, a: a, b: b); p each_kw(a: 5, b: 6).to_a, each_kw(a: 5).next, each_kw(a: 5).with_index.to_a
 begin; two = method(def zz(a:) = raise("x")); two.call(a: 1); rescue => x; p x.message, x.backtrace.size > 0; end
 trace = []; tp = TracePoint.new(:call) { |ev| trace << [ev.method_id, ev.binding.local_variables.map { |v| [v, ev.binding.local_variable_get(v)] }] }; def tr(x, a: 2, **k) = x; tp.enable { tr(1, a: 3, z: 4) }; p trace
+### only_a_hash_with_two_stars
+class Special < Hash; end
+def show(h) = Hash === h ? [h, h.class, h.compare_by_identity?, h.default, h.default_proc.class, h.instance_variables, h.frozen?] : h
+def all(**h) = show(h)
+def needs(a:, **h) = show(h)
+def one(h) = show(h)
+def rest(*a) = show(a[-1])
+ruby2_keywords def old(*a) = all(*a)
+ruby2_keywords def old_rest(*a) = show(a[-1])
+def forward(...) = all(...)
+def anonymous(**) = all(**)
+def more(**) = all(**, b: 1)
+i = { a: 1 }.compare_by_identity
+i["s"] = 2
+s = Special.new { 7 }
+s[:a] = 1
+s.instance_variable_set(:@x, 1)
+x = { a: 1 }
+x.instance_variable_set(:@y, 2)
+[i, Hash.new(5).merge!(a: 1), s, x.freeze].each do |h|
+  %i[all needs one rest old old_rest forward anonymous more].each { |m| p [m, send(m, **h)] }
+  p all(**h, b: 1), all(b: 1, **h), all(**h, **{}), all(**nil, **h), show({ **h }), show([**h][0])
+  p proc { |**o| show(o) }.call(**h), method(:all).call(**h), method(:all).to_proc.call(**h)
+end
+def change(**h) = (h[:new] = 1; h)
+p change(**x), x, change(**i).compare_by_identity?, i
+class Like
+  def to_hash = Hash.new(3).merge!(a: 1)
+end
+p all(**Like.new), all(**nil)
+### braceless_hash_in_an_array
+def f(*a, **k) = [a, k]
+def m(a, b = 5, **k) = [a, b, k]
+h = { q: 1 }
+x = [a: 1]
+y = [1, b: 2, **h]
+p f(*x), f(x[0]), f(*y), f(*[**h]), f(*[1, **h]), f(*[*x, d: 1]), f(*[a: 1].dup), f([a: 1].last), f(*[a: 1].map { _1 })
+p m(*[a: 1]), m(*[1, a: 1]), [**{}], [1, **{}], [*x, **{}], [a: 1] == [{ a: 1 }]
+p f(*x, b: 1), f(*x, **{}), [1, 2].then { |a| a[0, 1] = [z: 1]; f(*a) }

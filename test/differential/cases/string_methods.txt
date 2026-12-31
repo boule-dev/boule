@@ -173,6 +173,17 @@ a = f; p a, a.frozen?, a.equal?(+a), f.equal?(f); a << "x"; p a, f
 class String; alias old +@; def +@ = "mine"; end
 p +"a", f
 
+### repeated_and_padded
+def t = (yield rescue "#{$!.class}: #{$!.message}")
+all = ("a".."z").to_a.join
+p (0..40).all? { |n| (0..12).all? { |k| all[0, k] * n == Array.new(n, all[0, k]).join && [*0...k] * n == (0...n).flat_map { [*0...k] } } }
+p (0..60).all? { |n| (1..12).all? { |k| q = all[0, k]; "Q".ljust(n + 1, q) == "Q" + (q * 61)[0, n] && "Q".rjust(n + 1, q) == (q * 61)[0, n] + "Q" } }
+["", "a", "é", "a".encode("UTF-16LE"), "\xff", "é".b].each do |s|
+  ["x", "é", "日本語", "", "\xE3", "x".encode("UTF-16LE")].each do |pad|
+    [0, 2, 3, 10].each { |w| p %i[ljust rjust center].map { |m| t { s.send(m, w, pad).then { [_1, _1.encoding] } } } }
+  end
+end
+p t { "a" * -1 }, t { [1] * -1 }, t { "ab" * 2**62 }, t { [1] * 2**62 }, ("é" * 3).encoding, ("a".freeze * 1).frozen?
 ### pack_messages_and_base64
 ["a=b", "abcd=ef", "=", "==ab", "a==b", "ab=c", "abc=d", "ab==cd", "abc", "ab", "a", "YWJj=", "YW=Jj", "=YWJj", "Y=WJj", "YWJjZA==YWJj", "a\nb=c"].each { |s| p s.unpack("m"), (s.unpack("m0") rescue $!.message) }
 ["a\n^", "^\u3042", "^\0", "^\xff", "^\"\t", "^\\\n", "\u3042", "^\e\\"].each { |f| p(([1].pack(f) rescue $!.message)); p(("a".unpack(f) rescue $!.message)) }

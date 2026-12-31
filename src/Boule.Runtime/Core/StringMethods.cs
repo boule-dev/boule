@@ -141,9 +141,8 @@ public static partial class RT
             var str = S(s);
             if (n * (double)str.L > int.MaxValue - 100)
                 throw Err(CArgumentError, "argument too big");
-            var r = new byte[str.L * n];
-            for (int i = 0; i < n && str.L > 0; i++)
-                str.Sp.CopyTo(r.AsSpan(i * str.L));
+            var r = GC.AllocateUninitializedArray<byte>((int)(str.L * n));
+            Repeat(str.Sp, r.AsSpan());
             return str.New(r);
         });
         D1(c, "%", (s, a) =>
@@ -1234,6 +1233,29 @@ public static partial class RT
             yield return p;
     }
 
+    /// <summary>Fills all with copies of some, the last of which may be cut off. Many are made by copying what is there already.</summary>
+    static void Repeat<T>(ReadOnlySpan<T> some, Span<T> all)
+    {
+        if (some.Length == 1)
+        {
+            all.Fill(some[0]);
+            return;
+        }
+        if (some.Length == 0)
+            return;
+        int done = 0;
+        for (int few = 0; few < 8 && done + some.Length <= all.Length; few++, done += some.Length)
+            some.CopyTo(all[done..]);
+        if (done == 0)
+            some[..all.Length].CopyTo(all);
+        else
+            for (int next; done < all.Length; done += next)
+            {
+                next = Math.Min(done, all.Length - done);
+                all[..next].CopyTo(all[done..]);
+            }
+    }
+
     static Value Pad(RString s, long width, RString pad, int where)
     {
         var e = pad == null ? s.Enc : pad.L == 0 ? throw Err(CArgumentError, "zero width padding") : REnc.Need(s, pad);
@@ -1241,25 +1263,17 @@ public static partial class RT
         long n = width - s.Chars();
         if (n <= 0)
             return s.Sub(0, s.L);
-        int pc = pad.Chars();
-        void Fill(RString o, long k)
-        {
-            for (; k >= pc; k -= pc)
-                o.Append(pad.Sp);
-            o.Append(pad.B.AsSpan(0, pad.ByteOff((int)k)));
-        }
-        var r = new RString(new byte[s.L + 16], 0) { Enc = e };
-        if (where == 1)
-            Fill(r, n);
-        else if (where == 2)
-            Fill(r, n / 2);
-        r.Append(s.Sp);
-        if (where == 0)
-            Fill(r, n);
-        else if (where == 2)
-            Fill(r, n - n / 2);
-        r.Enc = e;
-        return r;
+        int pc = pad.L == 1 ? 1 : pad.Chars();
+        if (s.L + (double)n / pc * pad.L > int.MaxValue - 100)
+            throw Err(CArgumentError, "argument too big");
+        int Length(long k) => pad.L == 1 ? (int)k : (int)(k / pc * pad.L) + pad.ByteOff((int)(k % pc));
+        int before = where == 0 ? 0 : Length(where == 1 ? n : n / 2),
+            after = where == 1 ? 0 : Length(where == 0 ? n : n - n / 2);
+        var all = new byte[before + s.L + after];
+        Repeat(pad.Sp, all.AsSpan(0, before));
+        s.Sp.CopyTo(all.AsSpan(before));
+        Repeat(pad.Sp, all.AsSpan(before + s.L));
+        return new RString(all) { Enc = e };
     }
 
     static RString Scrub(RString s, Value rep, Proc block)
