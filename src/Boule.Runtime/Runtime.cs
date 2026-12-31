@@ -3225,6 +3225,12 @@ public sealed class ConstSite(string name)
     /// Used instead inside of class &lt;&lt; object and of a class that was copied, where the same code belongs to several classes.
     /// </summary>
     internal KnownConst InClass;
+
+    /// <summary>For c::n, what it was for one c.</summary>
+    internal KnownAt At;
+
+    /// <summary>How often there was another c than the one before.</summary>
+    internal int OtherModules;
 }
 
 /// <summary>Where code runs that was compiled from a string and is kept for the next time.</summary>
@@ -3264,6 +3270,9 @@ public sealed class CodeUse
 
 /// <summary>The value of a constant for code in one place.</summary>
 sealed record KnownConst(Cref Cref, int Epoch, Value V);
+
+/// <summary>The value of a constant of one module.</summary>
+sealed record KnownAt(RClass Module, int Epoch, Value V);
 
 public sealed partial class RubyError : Exception
 {
@@ -6214,10 +6223,11 @@ public static partial class RT
 
     /// <summary>
     /// For the jump that a call with <paramref name="given"/> as its block has returned. A method may only return it, too, if
-    /// that is the block it was called with itself. Otherwise its caller does not expect one, so it has to be thrown.
+    /// that is the block it was called with itself, or a PackedBlock for it. Otherwise its caller does not expect one, so it has to be thrown.
     /// </summary>
     [CompiledCode]
-    public static Value JumpFrom(Value jump, Proc given, Proc own) => given != null && given == own ? jump : UnThrow(jump);
+    public static Value JumpFrom(Value jump, Proc given, Proc own) =>
+        given != null && (given == own || given is PackedBlock packed && packed.Of == own) ? jump : UnThrow(jump);
 
     // Break and Return made sure that the target is running, further down this stack.
     static Value UnThrow(Value v)

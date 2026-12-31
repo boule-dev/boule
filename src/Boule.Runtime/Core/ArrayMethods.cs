@@ -625,7 +625,7 @@ public static partial class RT
             if (x.All(v => v.O == null) && !BopRedef)
                 Array.Sort(x, (p, q) => p.N.CompareTo(q.N));
             else
-                MergeSort(x, CmpI);
+                SortByOrder(x, x, null);
             return x;
         }
         D0(c, "__sort", s => new RArray(Sorted(Copy(Ar(s)))));
@@ -637,7 +637,7 @@ public static partial class RT
         DA(c, "__sortb", 0, 0, (s, b, a) =>
         {
             var x = Copy(Ar(s));
-            MergeSort(x, (p, q) => SortResult(Un(b.Call2(b.Self, null, p, q)), p, q));
+            MergeSort(x, new ByBlock(b));
             return new RArray(x);
         });
         D0(c, "__own_each?", s => OwnEach(s, CArray));
@@ -661,7 +661,7 @@ public static partial class RT
             var order = new Value[all.Length];
             for (int i = 0; i < order.Length; i++)
                 order[i] = (long)i;
-            MergeSort(order, (p, q) => CmpI(by[p.N], by[q.N]));
+            SortByOrder(order, by, by);
             for (int i = 0; i < result.Length; i++)
                 result[i] = all[order[i].N];
             return new RArray(result);
@@ -839,36 +839,127 @@ public static partial class RT
             : 0;
     }
 
-    /// <summary>Unlike Array.Sort, copes with comparisons that contradict each other or raise.</summary>
-    static void MergeSort(Value[] a, Comparison<Value> cmp)
+    /// <summary>How to sort. As these are structs, .NET compiles MergeSort for each of them, with direct calls.</summary>
+    interface ISortOrder
+    {
+        int Compare(Value a, Value b);
+    }
+
+    /// <summary>By &lt;=&gt;, as CmpI, but it remembers the method of the last class. A String may have another one than the first one, too.</summary>
+    /// <typeparam name="K">Only so that .NET optimises the code for each kind of values apart, not for the one that a program sorts first.</typeparam>
+    struct ByOrder<K> : ISortOrder
+    {
+        RClass of;
+        Code found; // null if CmpI has to do it
+        int epoch;
+
+        public int Compare(Value a, Value b)
+        {
+            if (a.O is RString s)
+            {
+                if (s.Class == CString && plainStringOrder == MethodEpoch)
+                    return b.O is RString t && s.Enc == t.Enc && !Threads ? s.Sp.SequenceCompareTo(t.Sp) : CmpI(a, b);
+                Look(s.Class);
+            }
+            else if (a.O is RObject o)
+                Look(o.Class);
+            else
+                return a.O is RSymbol p && b.O is RSymbol q ? CmpSymbols(p, q) : CmpI(a, b);
+            if (found == null)
+                return CmpI(a, b);
+            var r = found.Call1(a, null, b);
+            return r.O == null ? Math.Sign(r.N) : SortResult(r, a, b);
+        }
+
+        void Look(RClass c)
+        {
+            if (c == of && epoch == MethodEpoch)
+                return;
+            epoch = Volatile.Read(ref MethodEpoch); // before looking: a change from now on makes it stale
+            of = c;
+            var m = c.Find("<=>");
+            found = m != null && !IsFirst(m, CKernel) && !IsFirst(m, CString) ? m.Traced() : null;
+            if (c == CString && found == null)
+                plainStringOrder = epoch;
+        }
+    }
+
+    /// <summary>What MethodEpoch was when String was last seen to have its first &lt;=&gt;.</summary>
+    static int plainStringOrder;
+
+    readonly struct ByBlock(Proc b) : ISortOrder
+    {
+        public int Compare(Value x, Value y) => SortResult(Un(b.Call2(b.Self, null, x, y)), x, y);
+    }
+
+    /// <summary>For indexes of these keys.</summary>
+    struct ByKeys<K>(Value[] keys) : ISortOrder
+    {
+        ByOrder<K> order;
+
+        public int Compare(Value x, Value y) => order.Compare(keys[x.N], keys[y.N]);
+    }
+
+    struct SortsStrings;
+
+    struct SortsObjects;
+
+    struct SortsOthers;
+
+    /// <param name="values">What is compared.</param>
+    /// <param name="keys">The same if a has indexes of them, else null.</param>
+    static void SortByOrder(Value[] a, Value[] values, Value[] keys)
     {
         if (a.Length < 2)
             return;
-        var t = new Value[a.Length];
-        void Go(int lo, int hi)
+        // sorts any other values that follow just as well
+        if (values[0].O is RString)
+            Sort<SortsStrings>();
+        else if (values[0].O is RObject)
+            Sort<SortsObjects>();
+        else
+            Sort<SortsOthers>();
+
+        void Sort<K>()
         {
-            if (hi - lo < 8)
-            {
-                for (int i = lo + 1; i < hi; i++)
-                {
-                    var x = a[i];
-                    int j = i;
-                    for (; j > lo && cmp(a[j - 1], x) > 0; j--)
-                        a[j] = a[j - 1];
-                    a[j] = x;
-                }
-                return;
-            }
-            int m = (lo + hi) / 2;
-            Go(lo, m);
-            Go(m, hi);
-            if (cmp(a[m - 1], a[m]) <= 0)
-                return;
-            Array.Copy(a, lo, t, lo, hi - lo);
-            for (int i = lo, l = lo, r = m; i < hi; i++)
-                a[i] = r >= hi || l < m && cmp(t[l], t[r]) <= 0 ? t[l++] : t[r++];
+            if (keys == null)
+                MergeSort(a, new ByOrder<K>());
+            else
+                MergeSort(a, new ByKeys<K>(keys));
         }
-        Go(0, a.Length);
+    }
+
+    /// <summary>Unlike Array.Sort, copes with comparisons that contradict each other or raise.</summary>
+    static void MergeSort<T>(Value[] a, T order)
+        where T : struct, ISortOrder
+    {
+        if (a.Length > 1)
+            MergeSort(a, a.Length < 8 ? null : new Value[a.Length], 0, a.Length, ref order);
+    }
+
+    static void MergeSort<T>(Value[] a, Value[] t, int lo, int hi, ref T order)
+        where T : struct, ISortOrder
+    {
+        if (hi - lo < 8)
+        {
+            for (int i = lo + 1; i < hi; i++)
+            {
+                var x = a[i];
+                int j = i;
+                for (; j > lo && order.Compare(a[j - 1], x) > 0; j--)
+                    a[j] = a[j - 1];
+                a[j] = x;
+            }
+            return;
+        }
+        int m = (lo + hi) / 2;
+        MergeSort(a, t, lo, m, ref order);
+        MergeSort(a, t, m, hi, ref order);
+        if (order.Compare(a[m - 1], a[m]) <= 0)
+            return;
+        Array.Copy(a, lo, t, lo, hi - lo);
+        for (int i = lo, l = lo, r = m; i < hi; i++)
+            a[i] = r >= hi || l < m && order.Compare(t[l], t[r]) <= 0 ? t[l++] : t[r++];
     }
 
     /// <summary>Array#sum: exact for integers, compensated (Kahan-Babuska) once a float turns up.</summary>

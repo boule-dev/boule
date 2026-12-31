@@ -19,8 +19,27 @@ sealed class Autoload(string path) : RBasic
 /// <summary>autoload. All that looks for a constant in one class goes through TryOwnConst, HasOwnConst or PeekOwnConst.</summary>
 public static partial class RT
 {
-    /// <summary>How many constants there are in Autoload.Defined. Until there are none, call sites do not remember constants.</summary>
+    /// <summary>
+    /// How many constants there are in Autoload.Defined, and how many threads are between BeginConstants and EndConstants. Until there are none, call sites
+    /// do not remember constants.
+    /// </summary>
     static int undisclosed;
+
+    /// <summary>
+    /// To call before a constant changes. What call sites know counts no longer, and until EndConstants they remember nothing: a slow thread could remember the
+    /// old value when another one has already seen the new one, and that one would then see the old value again.
+    /// </summary>
+    static void BeginConstants()
+    {
+        Interlocked.Increment(ref undisclosed);
+        Interlocked.Increment(ref ConstEpoch);
+    }
+
+    static void EndConstants()
+    {
+        Interlocked.Increment(ref ConstEpoch); // first
+        Interlocked.Decrement(ref undisclosed);
+    }
 
     /// <summary>What an autoload of this thread is requiring.</summary>
     [ThreadStatic]
@@ -249,13 +268,13 @@ public static partial class RT
                 by.Defined.Add((c, n, a));
             }
             (a.Place, a.Defined) = (place, v);
+            Interlocked.Increment(ref ConstEpoch);
+            return;
         }
-        else
-        {
-            c.K[n] = v;
-            c.Constants[n] = InfoAt(c, n, place);
-        }
-        Interlocked.Increment(ref ConstEpoch);
+        BeginConstants();
+        c.K[n] = v;
+        c.Constants[n] = InfoAt(c, n, place);
+        EndConstants();
     }
 
     /// <summary>The file has run, so all threads may see its constants. If it failed, the next use of a constant runs it again.</summary>

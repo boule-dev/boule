@@ -3827,6 +3827,7 @@ sealed partial class Fn
                 }
                 else
                     E(x.parent);
+                var site = Measures ? null : C.Const(C.ConstantHere(x.name));
                 if (A && !C.InPrelude)
                 {
                     var module = T();
@@ -3835,7 +3836,7 @@ sealed partial class Fn
                         "ConstAtWaits",
                         () =>
                         {
-                            K(C.ConstantHere(x.name));
+                            KeptIn(site);
                             L(module);
                         },
                         "LoadConstAt",
@@ -3848,8 +3849,8 @@ sealed partial class Fn
                     L(module);
                     free.Push(module);
                 }
-                Str(x.name);
-                R("ConstAt");
+                KeptIn(site);
+                R("ConstAtSite");
                 break;
             case LocalVariableWriteNode x:
                 W(x, x.value);
