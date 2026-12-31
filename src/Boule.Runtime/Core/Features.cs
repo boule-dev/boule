@@ -784,6 +784,7 @@ public static partial class RT
         ("/bootsnap/cli.rb", "boule/bootsnap_cli.rb"),
         ("/mini_racer/version.rb", "boule/mini_racer.rb"),
         ("/rb_sys/mkmf.rb", "boule/rb_sys.rb"),
+        ("/rake/baseextensiontask.rb", "boule/rake_compiler.rb"),
         ("/io/event/selector.rb", "boule/io_event.rb"),
         ("/stackprof.rb", "boule/stackprof.rb"),
     ];
