@@ -493,8 +493,8 @@ method if there is no scheduler, so a program without one pays only for that loo
 - **Closing.** `IO#close` interrupts the Fibers that wait for the file with `fiber_interrupt`, and closes it when they have left it.
 - **The end.** `CloseScheduler` runs `scheduler_close`, or `close`, at the end of the thread, before `at_exit` in the main one.
 
-Other than in CRuby: `io_wait` gets the `timeout` of the IO, not nil. `read_nonblock` does not call `io_read`. `io_pread`, `io_pwrite`, `io_close` and
-`blocking_operation_wait` are never called, and `IO::Buffer#read` and `write` do not ask the scheduler. Names of hosts are looked up without letting others go on, unless the scheduler has `address_resolve`.
+Other than in CRuby: `io_wait` gets the `timeout` of the IO, not nil. `read_nonblock` does not call `io_read`. `io_pread` and `io_pwrite` are called only by
+`IO::Buffer`, `io_close` and `blocking_operation_wait` only by C extensions. Names of hosts are looked up without letting others go on, unless the scheduler has `address_resolve`.
 
 ### Large methods
 
@@ -898,6 +898,9 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   `rb_during_gc` and `ruby_native_thread_p` read memory in which `SharedMemory` notes the numbers of the threads, also of those that run Fibers (`FiberStack`). Jobs do not run inside of each other (`ThreadObj.Job`). So a sample shows where the program is a moment later, and signals that come before the job runs count
   as one. `rb_profile_frames` cannot run in a handler, so `lib/boule/stackprof.rb` tells the gem stackprof to use jobs. `ProfiledCode` is what profilers count: a method with all its blocks. Functions of
   extensions are not in a stack, as in backtraces. No signals reach IL, so `link_extension.rb` refuses to link timers to it.
+- **Fiber schedulers** (`c/scheduler.c`, `ApiFibers.cs`): `rb_fiber_scheduler_*` call the methods of the scheduler, as CRuby does. `rb_nogvl` with `RB_NOGVL_OFFLOAD_SAFE` gives its function to `blocking_operation_wait`, whose
+  thread may be one that Ruby does not know; IL cannot run there, so an extension that is IL runs the function itself after the scheduler was asked. `rb_io_buffer_*` give C the memory of an `IO::Buffer`: a String or
+  array of .NET stays pinned as long as the buffer has it.
 - **A Fiber from `rb_fiber_new`** begins in C, so it always runs on a stack of its own (`FiberStack`), and `rb_fiber_yield` can leave it from inside of C. A Fiber of Ruby code can do that only with a scheduler.
   Such a stack is a thread of the system. One that never ends keeps it, even if nobody has the Fiber any more, so a program can have as many as the system allows threads (often about 30,000). Then there is a FiberError.
 - **`c/include`** comes before CRuby's headers and includes them. It replaces the macros that read `struct RString` and `struct RArray`. `RSTRING_PTR` is the place of
@@ -920,7 +923,7 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   .NET's OpenSSL is loaded before the first of them, because only one libssl of a name can be in a process, and .NET ends the process if it gets one that does not suit it.
   The file has the same name, `x.so.dll`, and `Extension.Load` looks at how it begins. It uses the same `Api` and the same `Handles`. Added to it are:
   - `c/native_api.c` and `NativeApi.g.cs`, made by `tools/generate-native-api.py`: for each function of `Api` one in C that calls one in C# through a pointer. `Open` fills in the pointers by name, so
-    an extension stays usable as long as the functions that it knows are there. **Run the script after adding a function to `Api`, `boule.c`, `methods.c`, `profile.c`, `transcode.c` or `trace.c`.**
+    an extension stays usable as long as the functions that it knows are there. **Run the script after adding a function to `Api`, `boule.c`, `methods.c`, `profile.c`, `scheduler.c`, `transcode.c` or `trace.c`.**
     It also makes `c/weak.h`: an extension may have functions with the names of the API itself, for versions of Ruby without them, and its own are used then. All these are hidden as well: macOS
     would otherwise take each weak function from the first extension that has it, for all extensions.
   - `c/native.c`: neither an exception of .NET nor `longjmp` may pass functions of the other side. So `NativeApi` catches the exception and says that it waits, the function in C jumps to where C was entered,

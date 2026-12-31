@@ -16,6 +16,7 @@
 #endif
 #include <ruby.h>
 #include <ruby/encoding.h>
+#include <ruby/fiber/scheduler.h>
 #include <ruby/io.h>
 #include <ruby/ractor.h>
 #include <ruby/re.h>
@@ -59,6 +60,7 @@
   X(rb_cFloat, "Float") \
   X(rb_cHash, "Hash") \
   X(rb_cIO, "IO") \
+  X(rb_cIOBuffer, "IO::Buffer") \
   X(rb_cInteger, "Integer") \
   X(rb_cMatch, "MatchData") \
   X(rb_cMethod, "Method") \
@@ -1288,6 +1290,14 @@ void boule_wait_end(int check);
 
 void *rb_nogvl(void *(*f)(void *), void *data, rb_unblock_function_t *unblock, void *more, int flags)
 {
+  if (flags & RB_NOGVL_OFFLOAD_SAFE) {
+    VALUE scheduler = rb_fiber_scheduler_current();
+    struct rb_fiber_scheduler_blocking_operation_state state = {0};
+    if (!NIL_P(scheduler) && !RB_UNDEF_P(rb_fiber_scheduler_blocking_operation_wait(scheduler, f, data, unblock, more, flags, &state))) {
+      rb_errno_set(state.saved_errno);
+      return state.result;
+    }
+  }
   int fail = flags & RB_NOGVL_INTR_FAIL;
   if (!boule_wait_begin((void *)unblock, more, fail)) return NULL;
   void *result = f(data);
@@ -1626,8 +1636,6 @@ VALUE rb_ractor_stderr(void) { return rb_gv_get("$stderr"); }
 void rb_ractor_stdin_set(VALUE io) { rb_gv_set("$stdin", io); }
 void rb_ractor_stdout_set(VALUE io) { rb_gv_set("$stdout", io); }
 void rb_ractor_stderr_set(VALUE io) { rb_gv_set("$stderr", io); }
-
-HIDDEN VALUE rb_fiber_scheduler_current(void) { return Qnil; } /* Boule has none */
 
 /* ---- other functions that are methods of Ruby */
 
@@ -2236,4 +2244,5 @@ const signed char ruby_digit36_to_number_table[] = {
 #endif
 #include "trace.c"
 #include "profile.c"
+#include "scheduler.c"
 #include "transcode.c"

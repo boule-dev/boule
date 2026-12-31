@@ -681,6 +681,18 @@ void Init_stackprof(void)
     rb_define_module_function(m, "seen", seen, 0);
 }
 """,
+    # its selectors in C are slower in Boule than the one in Ruby, which is the default there
+    "selector/io-event.gemspec": GEMSPEC.format(name="io-event", version="0.1.0", more=""),
+    "selector/lib/io/event/selector.rb": """module IO::Event
+  module Selector
+    class EPoll; end
+    class Select; end
+    def self.default(env = ENV) = env["IO_EVENT_SELECTOR"] ? const_get(env["IO_EVENT_SELECTOR"]) : EPoll
+    def self.nonblock(io) = raise
+  end
+end
+""",
+    "selector/lib/io/event/selector/nonblock.rb": "def (IO::Event::Selector).nonblock(io) = yield\n",
     "waiter/waiter.gemspec": GEMSPEC.format(name="waiter", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
     "waiter/ext/extconf.rb": "require 'mkmf'\ncreate_makefile('waiter')\n",
     "waiter/ext/waiter.c": """#include <ruby.h>
@@ -912,6 +924,9 @@ STEPS = [
     (".", "boule -e 'require \"newer\"; p NEWER, JSON::VERSION'", 0, ['"1"', '"2.', "warning: a gem needs json (>= 50), but Boule uses its own json 2."]),
     (".", "boule -e 'require \"json\"; gem \"json\"; require \"newer\"; p NEWER'", 0, ['"1"', "warning: a gem needs json (>= 50)"]),
     ("decimal/99.0.0", "boule gem build bigdecimal.gemspec && boule gem install --local bigdecimal-99.0.0.gem", 0, ["1 gem installed", "!WARNING:  Boule", "!C extension"]),
+    ("selector", "boule gem build io-event.gemspec && boule gem install --local io-event-0.1.0.gem", 0, ["1 gem installed"]),
+    (".", "boule -e 'require \"io/event/selector\"; S = IO::Event::Selector; p S.default, S.default({\"IO_EVENT_SELECTOR\" => \"EPoll\"}), S.nonblock($stdin) { 1 }'", 0,
+     ["IO::Event::Selector::Select\nIO::Event::Selector::EPoll\n1\n"]),
     ("console", "boule gem build io-console.gemspec && boule gem install --local io-console-0.9.6.gem", 0, ["1 gem installed", "!WARNING:  Boule"]),
     ("console", "boule app.rb", 0, ['IO::Console::Mode\nNotImplementedError\n"0.9.6"\nfalse\n1\ntrue\nfalse\n"unknown tty type: :x"\n255\n(1/2)\nfalse\n(51/2)\n0\n']),
     ("console", "boule -rio/console -e 'p IO::ConsoleMode::VERSION, $stdin.respond_to?(:input_pending?)'", 0, ['"0.8.2"', "false"]),

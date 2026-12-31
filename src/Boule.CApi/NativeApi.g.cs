@@ -13,11 +13,16 @@ static unsafe class NativeApi
         ["boule_allocate"] = (nint)(delegate* unmanaged<long, long>)&boule_allocate,
         ["boule_ary_len"] = (nint)(delegate* unmanaged<long, long>)&boule_ary_len,
         ["boule_ary_ptr"] = (nint)(delegate* unmanaged<long, long>)&boule_ary_ptr,
+        ["boule_buffer_bytes"] = (nint)(delegate* unmanaged<long, int, long, long, int>)&boule_buffer_bytes,
+        ["boule_buffer_lock"] = (nint)(delegate* unmanaged<long, int, int>)&boule_buffer_lock,
+        ["boule_buffer_locked_error"] = (nint)(delegate* unmanaged<long>)&boule_buffer_locked_error,
+        ["boule_buffer_new"] = (nint)(delegate* unmanaged<long, long, int, long>)&boule_buffer_new,
         ["boule_bug"] = (nint)(delegate* unmanaged<long, void>)&boule_bug,
         ["boule_call"] = (nint)(delegate* unmanaged<long, long, int, long, long, int, int, long>)&boule_call,
         ["boule_category_warn"] = (nint)(delegate* unmanaged<long, int, int, void>)&boule_category_warn,
         ["boule_check_file"] = (nint)(delegate* unmanaged<long, int, int, void>)&boule_check_file,
         ["boule_class_initialize_copy"] = (nint)(delegate* unmanaged<long, long, void>)&boule_class_initialize_copy,
+        ["boule_closed_elsewhere"] = (nint)(delegate* unmanaged<void>)&boule_closed_elsewhere,
         ["boule_constant"] = (nint)(delegate* unmanaged<long, long>)&boule_constant,
         ["boule_default_encoding"] = (nint)(delegate* unmanaged<int, int>)&boule_default_encoding,
         ["boule_define"] = (nint)(delegate* unmanaged<long, long, long, int, int, void>)&boule_define,
@@ -67,6 +72,9 @@ static unsafe class NativeApi
         ["boule_rescue"] = (nint)(delegate* unmanaged<long, long, long, long, int, long, long>)&boule_rescue,
         ["boule_return"] = (nint)(delegate* unmanaged<void>)&boule_return,
         ["boule_same_type"] = (nint)(delegate* unmanaged<long, long, int>)&boule_same_type,
+        ["boule_scheduler"] = (nint)(delegate* unmanaged<long, long>)&boule_scheduler,
+        ["boule_scheduler_used"] = (nint)(delegate* unmanaged<int>)&boule_scheduler_used,
+        ["boule_scheduler_uses"] = (nint)(delegate* unmanaged<long, long, void>)&boule_scheduler_uses,
         ["boule_search"] = (nint)(delegate* unmanaged<long, long, long, int, long>)&boule_search,
         ["boule_select"] = (nint)(delegate* unmanaged<int, long, long, long, double, int>)&boule_select,
         ["boule_shared"] = (nint)(delegate* unmanaged<long>)&boule_shared,
@@ -90,6 +98,7 @@ static unsafe class NativeApi
         ["boule_wait_begin"] = (nint)(delegate* unmanaged<long, long, int, int>)&boule_wait_begin,
         ["boule_wait_end"] = (nint)(delegate* unmanaged<int, void>)&boule_wait_end,
         ["boule_wait_for_file"] = (nint)(delegate* unmanaged<int, int, double, long>)&boule_wait_for_file,
+        ["boule_wake_signal"] = (nint)(delegate* unmanaged<int>)&boule_wake_signal,
         ["boule_want_jobs"] = (nint)(delegate* unmanaged<int, long, void>)&boule_want_jobs,
         ["boule_warn"] = (nint)(delegate* unmanaged<long, int, void>)&boule_warn,
         ["boule_write_bytes"] = (nint)(delegate* unmanaged<long, long, long, void>)&boule_write_bytes,
@@ -458,6 +467,34 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static int boule_buffer_bytes(long a, int b, long c, long d)
+    {
+        try { return Api.boule_buffer_bytes(a, b, c, d); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_buffer_lock(long a, int b)
+    {
+        try { return Api.boule_buffer_lock(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long boule_buffer_locked_error()
+    {
+        try { return Api.boule_buffer_locked_error(); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long boule_buffer_new(long a, long b, int c)
+    {
+        try { return Api.boule_buffer_new(a, b, c); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
     static void boule_bug(long a)
     {
         try { Api.boule_bug(a); }
@@ -489,6 +526,13 @@ static unsafe class NativeApi
     static void boule_class_initialize_copy(long a, long b)
     {
         try { Api.boule_class_initialize_copy(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    static void boule_closed_elsewhere()
+    {
+        try { Api.boule_closed_elsewhere(); }
         catch (Exception error) { NativeExtension.Wait(error); }
     }
 
@@ -836,6 +880,27 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static long boule_scheduler(long a)
+    {
+        try { return Api.boule_scheduler(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_scheduler_used()
+    {
+        try { return Api.boule_scheduler_used(); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static void boule_scheduler_uses(long a, long b)
+    {
+        try { Api.boule_scheduler_uses(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
     static long boule_search(long a, long b, long c, int d)
     {
         try { return Api.boule_search(a, b, c, d); }
@@ -993,6 +1058,13 @@ static unsafe class NativeApi
     static long boule_wait_for_file(int a, int b, double c)
     {
         try { return Api.boule_wait_for_file(a, b, c); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_wake_signal()
+    {
+        try { return Api.boule_wake_signal(); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 

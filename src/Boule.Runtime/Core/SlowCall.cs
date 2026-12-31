@@ -49,6 +49,8 @@ static class SlowCall
         throw new InvalidOperationException("no free signal");
     });
 
+    internal static int Signal => signal.Value;
+
     /// <summary>For Wake, the thread that calls this.</summary>
     internal static nint Self() => UnixSelf();
 
