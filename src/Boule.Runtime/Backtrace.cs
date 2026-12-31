@@ -763,7 +763,7 @@ public static class Backtrace
         }
         int nl = message.IndexOf('\n');
         var first = nl < 0 ? message : message[..nl];
-        var rest = nl < 0 ? "" : message[nl..];
+        var rest = nl < 0 || nl == message.Length - 1 ? "" : message[nl..]; // the end of the only line does not count
         var shown = name[0] == '#' ? "" : highlight ? $" (\e[1;4m{name}\e[m\e[1m)" : $" ({name})"; // not if the class has no name
         if (!highlight)
             return first + shown + rest;
@@ -777,7 +777,7 @@ public static class Backtrace
         if (options == null)
         {
             options = new RHash();
-            options.Set(RSymbol.Get("highlight"), false);
+            options.Set(RSymbol.Get("highlight"), RT.ErrorsOnTerminal);
         }
         var given = new RHash { IsKw = true };
         given.CopyTable(options);
@@ -962,13 +962,13 @@ public static partial class RT
             IvPut((RObject)s.O, TraceVar, v);
             return v;
         });
-        D0(Sing(x), "to_tty?", s => !Console.IsErrorRedirected);
+        D0(Sing(x), "to_tty?", s => ErrorsOnTerminal);
         DA(x, "full_message", 0, 1, (s, b, a) =>
         {
             var options = new RHash();
             if (Options(ref a) is { } given)
                 options.CopyTable(given);
-            bool highlight = Highlight(options, !Console.IsErrorRedirected);
+            bool highlight = Highlight(options, ErrorsOnTerminal);
             var order = options.Try(RSymbol.Get("order"), out var o) ? o : Nil;
             bool bottom =
                 !order.IsNil

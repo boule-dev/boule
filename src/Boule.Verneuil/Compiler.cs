@@ -4242,6 +4242,7 @@ sealed partial class Fn
                 }
                 else
                 {
+                    Mark(x.Line, x);
                     NoPat(v, why);
                     Nl();
                     St(res);
@@ -4287,6 +4288,7 @@ sealed partial class Fn
                 Fr(kept);
                 g.Emit(Br, end);
                 g.MarkLabel(no);
+                Mark(x.Line, x);
                 NoPat(v, why);
                 g.MarkLabel(end);
                 Nl();

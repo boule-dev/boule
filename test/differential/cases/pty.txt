@@ -143,3 +143,29 @@ results = [12, *0..12].map do |spare|
 end
 results.shift # the first time, .NET opens some of its own
 p results.first, results.last, results.map { it[2..] }.uniq, results.map(&:first).uniq
+### errors_on_a_terminal
+# in bold, syntax errors in red
+require "pty"
+require "tempfile"
+def show(code, *options, **env)
+  Tempfile.create("case") do |file|
+    file.write(code)
+    file.close
+    PTY.spawn(env.transform_keys(&:to_s), RbConfig.ruby, *options, file.path) do |out, _, pid|
+      text = +""
+      loop { text << out.readpartial(9999) } rescue 0
+      Process.wait(pid)
+      puts text.gsub(file.path, "FILE").inspect
+    end
+  end
+end
+show "def f = raise('a')\nf"
+show "raise ArgumentError, %(a\nb\nc)"
+show "begin; raise 'a'; rescue; raise ''; end"
+show "$stderr = STDOUT; p Exception.to_tty?; raise 'a'"
+show "STDERR.reopen('/dev/null'); p Exception.to_tty?; puts RuntimeError.new('a').full_message"
+show "begin; raise 'a'; rescue => e; p e.full_message, e.detailed_message; end"
+show "x = (1 + \n) 'abc' 5"
+show "x = (1 + \n) 'abc' 5", "--disable=syntax_suggest"
+show "a\n" * 9 + "foo(1 2)\n" + "b\n" * 9 + "'#{"x" * 99}' 'y' )", "--disable=syntax_suggest", NO_COLOR: "1"
+show "begin; eval('1 + )'); rescue SyntaxError => e; p e.message; $stderr = $stdout; begin; eval('1 + )'); rescue SyntaxError => e; p e.message; end; end"

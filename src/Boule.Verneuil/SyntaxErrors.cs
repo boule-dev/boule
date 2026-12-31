@@ -20,6 +20,14 @@ public sealed class SyntaxErrors(byte[] source, int[] lines, int firstLine, stri
 
     readonly List<Mistake> mistakes = [];
 
+    // For the terminal, the colors are in the message itself, as in CRuby. A C# program may put it somewhere else
+    readonly bool colored = RT.ErrorsOnTerminal && !RT.Embedded;
+
+    /// <summary>What marks a mistake: red, or only bold.</summary>
+    string Marked(string text) => !colored ? text : (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NO_COLOR")) ? "\e[1;31m" : "\e[1m") + text + "\e[m";
+
+    string Faint(string text) => colored ? "\e[2m" + text + "\e[m" : text;
+
     public void Add(string text, int start, int length, int level)
     {
         int line = LineAt(start),
@@ -91,8 +99,8 @@ public sealed class SyntaxErrors(byte[] source, int[] lines, int firstLine, stri
     void Show(Writer to, List<Mistake> sorted, bool withText)
     {
         int digits = Math.Clamp(Math.Max(Width(sorted[0]), Width(sorted[^1])), 1, 5);
-        string blank = new string(' ', digits) + " | ",
-            divider = "  " + new string('~', Math.Min(digits + 4, 8)) + "\n";
+        string blank = Faint(new string(' ', digits) + " | "),
+            divider = Faint("  " + new string('~', Math.Min(digits + 4, 8))) + "\n";
 
         int lastLine = -1,
             shownFrom = 0;
@@ -108,7 +116,7 @@ public sealed class SyntaxErrors(byte[] source, int[] lines, int firstLine, stri
             {
                 shownFrom = m.Column;
                 int end = sorted.Skip(i).TakeWhile(o => o.Line == m.Line).Max(o => o.EndColumn);
-                ShowLine(to, "> ", digits, m.Line, m.Column, end);
+                ShowLine(to, Marked("> "), digits, m.Line, m.Column, end);
             }
             int start = lines[m.Line];
             if (start == source.Length)
@@ -123,9 +131,10 @@ public sealed class SyntaxErrors(byte[] source, int[] lines, int firstLine, stri
             }
             for (; column < m.Column; column += CharAt(start + column))
                 to.Add(" ");
-            to.Add("^");
+            var under = new StringBuilder("^");
             for (column += CharAt(start + column); column < m.EndColumn; column += CharAt(start + column))
-                to.Add("~");
+                under.Append('~');
+            to.Add(Marked(under.ToString()));
             to.Add(withText ? $" {m.Text}\n" : "\n");
 
             // and up to two lines after it
@@ -150,7 +159,7 @@ public sealed class SyntaxErrors(byte[] source, int[] lines, int firstLine, stri
     /// <param name="to">Where the last one ends, or 0 to show all of the line.</param>
     void ShowLine(Writer text, string mark, int digits, int line, int from, int to)
     {
-        text.Add(mark + (line + firstLine).ToString().PadLeft(digits) + " | ");
+        text.Add(mark + Faint((line + firstLine).ToString().PadLeft(digits) + " | "));
         int start = lines[line],
             end = EndOf(line);
         bool cut = to != 0 && end - (start + to) >= Context;

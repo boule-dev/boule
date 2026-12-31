@@ -3843,10 +3843,7 @@ public static partial class RT
     static void IvSetSlow(IvSite s, Value self, Value v)
     {
         if (self.O == null || IsFrozen(self.O))
-            throw Err(
-                CFrozenError,
-                "can't modify frozen " + ClassOf(self).Real().Label + ": " + InspectFrozen(self)
-            );
+            throw FrozenErr(self);
         if (self.O is not RObject o)
         {
             var all = side.GetOrCreateValue(self.O);
@@ -4390,7 +4387,7 @@ public static partial class RT
     public static void NoPatWhy(Value v, Value why)
     {
         if (why.O is not PatMismatch miss)
-            throw Err(CNoPat, Inspect(v));
+            throw Err(CNoPat, v.IsNil ? CNoPat.Label : ToS(v)); // as in CRuby, only the message for a single pattern shows it like inspect
         string message = miss.Message;
         if (message.Contains("{size}"))
             message = miss.B.O is RArray given
@@ -4921,11 +4918,16 @@ public static partial class RT
     {
         if (o.O is RString { Locked: true })
             return Err(CRuntimeError, "can't modify string; temporarily locked");
-        var e = MkExc(
-            CFrozenError,
+        return FrozenErr(
+            o,
             $"can't modify frozen {ClassOf(o).Real().Label}: {InspectFrozen(o)}"
                 + (o.O is RString { FromNet: true } ? " (a .NET string; change a copy, +str, or pass a RubyString)" : "")
         );
+    }
+
+    static RubyError FrozenErr(Value o, string message)
+    {
+        var e = MkExc(CFrozenError, message);
         IvPut(e, "@__receiver", o);
         return new(e);
     }

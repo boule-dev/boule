@@ -10,6 +10,9 @@ module Gem
   def self.default_bindir = File.join(default_dir, "bin")
   def self.default_specifications_dir = File.join(RbConfig::CONFIG["rubylibprefix"], "specifications", "default")
 
+  # Its RubyGems and Bundler belong to a version of Boule: a newer one from rubygems.org lacks what they need here, and would mix with these files.
+  self.disable_system_update_message = "Boule comes with its own RubyGems. To get a newer one, update Boule itself."
+
   # Making documents takes many times as long as installing, and few people read them there.
   def self.platform_defaults = { "install" => "--no-document", "update" => "--no-document" }
 
