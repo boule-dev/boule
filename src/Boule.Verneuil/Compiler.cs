@@ -168,6 +168,45 @@ public sealed class Compiler
     BindObj B;
     internal bool InEval => B != null;
 
+    /// <summary>The code is from a string, so its methods run step by step at first. See StepUnit.</summary>
+    internal bool Steps { get; private init; }
+
+    /// <summary>One for the methods in a string that runs step by step itself, or needs no running.</summary>
+    internal static Compiler ForSteps(ProgramNode root, string file, BindObj b, CodeUse use, Func<int, string[]> variablesAt) =>
+        new()
+        {
+            File = file,
+            use = use,
+            enc = root.Encoding,
+            Refined = b.Home.Refs != null,
+            KeepsAll = root.AsksBlocks,
+            variablesAt = variablesAt,
+            Steps = true,
+            literals = [],
+        };
+
+    internal Func<int, string[]> VariablesAtNode => variablesAt;
+
+    Dictionary<Node, object> literals; // for code that runs step by step at first
+
+    /// <summary>What is the same object each time the code runs, step by step or compiled.</summary>
+    internal T Literal<T>(Node n, Func<T> make)
+    {
+        if (literals == null)
+            return make();
+        lock (literals)
+            return (T)(literals.TryGetValue(n, out var known) ? known : literals[n] = make());
+    }
+
+    /// <summary>Whether a method with these parameters takes so many arguments, if it takes no keywords.</summary>
+    internal static bool Fits(ParametersNode ps, int given)
+    {
+        if (ps == null)
+            return given == 0;
+        int least = ps.requireds.Length + ps.posts.Length;
+        return given >= least && (ps.rest != null || ps.keyword_rest is ForwardingParameterNode || given <= least + ps.optionals.Length);
+    }
+
     bool keep;
     string via;
     Func<int, string[]> variablesAt; // for code given to eval
@@ -543,6 +582,7 @@ public sealed class Compiler
                 ScopedBlocks = from.ScopedBlocks,
                 KeepsAll = from.KeepsAll && (!from.onlyWhereItStops || probes),
                 variablesAt = from.variablesAt,
+                literals = from.literals,
                 Evaluated = from.Evaluated,
                 Probes = probes,
                 NotesFrames = from.NotesFrames,
@@ -579,6 +619,8 @@ public sealed class Compiler
             variablesAt = variablesAt,
             Counts = counts,
             Evaluated = evaluated,
+            Steps = true,
+            literals = [],
         };
         return (Proc)((Holder)c.Run(root)).O2;
     }
@@ -622,15 +664,7 @@ public sealed class Compiler
             return null;
         if (root.WantsTraces)
             RT.NeedTraces();
-        var compiler = new Compiler
-        {
-            File = file,
-            use = use,
-            enc = root.Encoding,
-            Refined = b.Home.Refs != null,
-            KeepsAll = root.AsksBlocks,
-            variablesAt = variablesAt,
-        };
+        var compiler = ForSteps(root, file, b, use, variablesAt);
         var scope = new Scope { N = root, Block = true, P = b.S };
         var around = b.S;
         while (around.Block && around.P != null)
@@ -717,7 +751,7 @@ public sealed class Compiler
             );
     }
 
-    static IEnumerable<string> PNames(Node n)
+    internal static IEnumerable<string> PNames(Node n)
     {
         if (n == null)
             yield break;
@@ -3557,7 +3591,7 @@ sealed partial class Fn
     /// <summary>The parts of A::B::C belong to the whole, because CRuby finds such a constant at once.</summary>
     bool inPath;
 
-    static bool IsPath(Node n) => n is ConstantPathNode { parent: null or ConstantReadNode } || n is ConstantPathNode { parent: ConstantPathNode p } && IsPath(p);
+    internal static bool IsPath(Node n) => n is ConstantPathNode { parent: null or ConstantReadNode } || n is ConstantPathNode { parent: ConstantPathNode p } && IsPath(p);
 
     void ValueOf(Node n)
     {
@@ -3576,10 +3610,10 @@ sealed partial class Fn
                 Stmts(Parts(x));
                 break;
             case RationalNode x:
-                K(Number(x));
+                K(C.Literal(x, () => Number(x)));
                 break;
             case ImaginaryNode x:
-                K(Number(x));
+                K(C.Literal(x, () => Number(x)));
                 break;
             case ParenthesesNode x:
                 E(x.body);
@@ -3603,7 +3637,7 @@ sealed partial class Fn
                 }
                 else
                 {
-                    K(Number(x));
+                    K(C.Literal(x, () => Number(x)));
                 }
                 break;
             case FloatNode x:
@@ -3683,7 +3717,7 @@ sealed partial class Fn
                 break;
             case RangeNode { left: null or NilNode or IntegerNode, right: null or NilNode or IntegerNode } x
                 when Fixnum(x.left) is { } from && Fixnum(x.right) is { } to: // the same object each time
-                K(new RRange(from, to, (x.Flags & RangeFlags.EXCLUDE_END) != 0));
+                K(C.Literal(x, () => new RRange(from, to, (x.Flags & RangeFlags.EXCLUDE_END) != 0)));
                 g.Emit(Newobj, VO);
                 break;
             case RangeNode x:
@@ -4149,7 +4183,7 @@ sealed partial class Fn
                 Defd(x.value);
                 break;
             case RegularExpressionNode x:
-                K(new RxLitSite());
+                K(C.Literal(n, () => new RxLitSite()));
                 if (C.enc == "UTF-8" || System.Text.Ascii.IsValid(x.unescaped) && !x.unescaped.AsSpan().Contains((byte)'\\'))
                 {
                     Str(System.Text.Encoding.UTF8.GetString(x.unescaped));
@@ -4512,7 +4546,7 @@ sealed partial class Fn
         }
     }
 
-    static Value Number(Node n) =>
+    internal static Value Number(Node n) =>
         n switch
         {
             RationalNode x => RT.RatLit(RT.BigLit(x.numerator.ToString()), RT.BigLit(x.denominator.ToString())),
@@ -4600,7 +4634,7 @@ sealed partial class Fn
     }
 
     /// <summary>The value of an Integer literal of up to 64 bits, or of nil. Otherwise null.</summary>
-    static Value? Fixnum(Node n) =>
+    internal static Value? Fixnum(Node n) =>
         n switch
         {
             null or NilNode => RT.Nil,
@@ -7583,7 +7617,7 @@ sealed partial class Fn
         foreign; // the block came with &
 
     /// <summary>The number of arguments and whether the block is passed on with &amp;, as one number. -1 if a splat decides the arguments.</summary>
-    static int ShapeOf(Node[] arguments, Node block)
+    internal static int ShapeOf(Node[] arguments, Node block)
     {
         if (arguments.Any(x => x is SplatNode or ForwardingArgumentsNode || x is KeywordHashNode h && h.elements.Any(e => e is AssocSplatNode)))
             return -1;
@@ -8506,20 +8540,42 @@ public sealed class AstUnit(Compiler compiler, DefNode def, string label, string
 {
     protected override Code Load() => Compiler.CompileUnit(compiler, def, label, place, refined, probes);
 
-    protected override Signature Signature =>
+    protected internal override Signature Signature =>
         compiler.File == FrameInfo.Prelude ? null
         : signature ??= new(compiler.File, def.Line, Compiler.WordsOf(def), def.LastLine, probes ? Compiler.EventsIn(def, CoveragePlan.LinesOf(def)) : null) { Covered = compiler.Counts?.MethodOf(def) };
 
     Signature signature;
 
-    protected override bool WantsProbes => compiler.Probes;
+    bool? steps;
 
-    protected override LazyUnit ForTracePoint() =>
+    private protected override bool CanStep =>
+        steps ??= compiler.Steps && !refined && !probes && compiler.Counts == null && !Compiler.NoLazy && StepCheck.AllowsMethod(def);
+
+    FrameInfo info;
+
+    internal override FrameInfo StepInfo => info ??= StepUnit.ForMethods(compiler).InfoFor(def, MethodPlaces.Join(label, place));
+
+    /// <param name="arguments">If their number is wrong, the compiled method has to say that.</param>
+    private protected override StepFrame StepsFor(Code method, Value self, Proc block, Value[] arguments) =>
+        !Compiler.Fits(def.parameters as ParametersNode, arguments.Length) ? null
+            : new Stepper(StepUnit.ForMethods(compiler), StepInfo, null, def.locals, def.body)
+            {
+                Self = self,
+                Home = method,
+                Block = block,
+                Method = def,
+                InMethod = true,
+                Arguments = arguments,
+            };
+
+    protected internal override bool WantsProbes => compiler.Probes;
+
+    protected internal override LazyUnit ForTracePoint() =>
         probes ? this
         : compiler.InPrelude ? null
         : new AstUnit(compiler.WithProbes(), def, label, place, refined, true);
 
-    protected override LazyUnit ForRefinements() => refined ? this : new AstUnit(compiler, def, label, place, true, probes);
+    protected internal override LazyUnit ForRefinements() => refined ? this : new AstUnit(compiler, def, label, place, true, probes);
 }
 
 /// <summary>The block of a call that has become a loop, not yet compiled.</summary>
@@ -8613,6 +8669,15 @@ public sealed class CompilerHost : ICompilerHost
             known?.Keep(root, VariablesAt, units);
             literal = defined;
             return null;
+        }
+        // one that comes again is worth compiling
+        if (
+            known == null && counts == null && !(keep && root.locals.Length > 0)
+            && StepUnit.For(root, Compiler.ForSteps(root, file, binding, null, VariablesAt), binding, via, VariablesAt, around.N is DefNode) is { } steps
+        )
+        {
+            binding.Extends = false;
+            return steps;
         }
         Proc code;
         lock (typeof(Compiler))

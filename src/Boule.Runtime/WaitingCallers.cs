@@ -10,12 +10,16 @@ namespace Boule.Runtime;
 /// <param name="Scheduled">From the Fiber.</param>
 sealed record CallStack(StackTrace Running, List<Exception> Waiting, ScheduledCall Scheduled)
 {
+    /// <summary>The bodies in it that run step by step, which .NET knows nothing about. Innermost first.</summary>
+    internal (FrameInfo Info, int At)[] Steps { get; init; } = [];
+
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static CallStack Now() => new(new StackTrace(false), RT.CurFiber?.Suspended is { } body ? WaitingCallers.Of(body) : null, RT.CurFiber?.Scheduled);
+    internal static CallStack Now() =>
+        new(new StackTrace(false), RT.CurFiber?.Suspended is { } body ? WaitingCallers.Of(body) : null, RT.CurFiber?.Scheduled) { Steps = StepFrame.Now() };
 
     /// <summary>The same with all that wait, for a Fiber further down on the stack.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static CallStack AllFor(FiberObj f) => new(new StackTrace(false), WaitingCallers.Of(null) ?? [], f.Scheduled);
+    internal static CallStack AllFor(FiberObj f) => new(new StackTrace(false), WaitingCallers.Of(null) ?? [], f.Scheduled) { Steps = StepFrame.Now() };
 }
 
 /// <summary>A method that a Fiber scheduler does the waiting for. Many share the C# code, so the stack does not tell which it is.</summary>
