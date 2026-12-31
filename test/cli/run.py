@@ -247,6 +247,22 @@ def large_objects(folder):
     env = {name: value for name, value in os.environ.items() if name != "DOTNET_GCLOHThreshold"}
     return int(subprocess.run([*boule, "-e", code], stdout=subprocess.PIPE, cwd=folder, env=env, text=True, timeout=60).stdout)
 
+def kept(folder):
+    """How many MB stay after things that a program throws away: classes with a method from a string, structs, blocks from symbols"""
+    code = """def used = DotNet::System::GC.get_total_memory(true)
+def measure(times)
+  yield 0
+  before = used
+  times.times { |i| yield i }
+  puts (used - before) >> 20
+end
+body = "[1, 2].map { |x| x + 1 }; " * 20
+measure(100) { |i| c = Class.new; c.class_eval("def m#{i} = (#{body})"); c.new.send("m#{i}") }
+measure(3000) { Struct.new(:a, :b).new(1, 2) }
+measure(100_000) { [1].map(&"succ".to_sym) }
+"""
+    return [int(x) for x in subprocess.run([*boule, "-e", code], stdout=subprocess.PIPE, cwd=folder, text=True, timeout=60).stdout.split()]
+
 with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     folder = pathlib.Path(folder)
     for name, text in FILES.items():
@@ -325,9 +341,12 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     if wrong := youngest_generation(folder):
         failed += 1
         print(f"FAIL the size of the youngest generation: {wrong}")
+    if len(sizes := kept(folder)) != 3 or max(sizes) > 8:
+        failed += 1
+        print(f"FAIL classes, structs or blocks that nothing uses stay in memory: {sizes} MB")
     if not 4_000_000 < (size := large_objects(folder)) <= 4 << 20:
         failed += 1
         print(f"FAIL the size of large objects: {size}")
-    count = len(COMMANDS) + 12
+    count = len(COMMANDS) + 13
     print(f"{count - failed}/{count} commands")
     sys.exit(failed > 0)

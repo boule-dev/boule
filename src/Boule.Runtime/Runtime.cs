@@ -1849,8 +1849,21 @@ public sealed class CodeProc : BN
     [MethodImpl(256)]
     Code Target(Value r)
     {
-        var m = active == null ? Look(site, r) : LookOn(site, r, active, null);
+        var m = active != null ? LookOn(site, r, active, null) : Look(site.Many ? OwnSite() : site, r);
         return m.V == Vis.Protected ? NotCallable(r, site.Name, m) : m;
+    }
+
+    int calls;
+
+    /// <summary>
+    /// When the site that the blocks of a symbol share sees many classes, a block that is called often gets one of its own, as it may see only a few.
+    /// For others that would take longer than it saves.
+    /// </summary>
+    Site OwnSite()
+    {
+        if (!site.Owned && ++calls > 32)
+            site = Site.OfObject(site.Name, false);
+        return site;
     }
 
     (Value, Value[]) Split(Value[] a)
@@ -1860,14 +1873,20 @@ public sealed class CodeProc : BN
         return (a[0], RT.Copied(a.AsSpan(1)));
     }
 
-    public static CodeProc FromSym(string n, Refinements active = null) =>
+    /// <summary>These stay for ever, like the symbols.</summary>
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<RSymbol, Site> ofSymbols = new();
+
+    public static CodeProc FromSym(string n, Refinements active = null) => FromSym(RSymbol.Get(n), active);
+
+    internal static CodeProc FromSym(RSymbol symbol, Refinements active = null) =>
         new()
         {
             active = active,
             Sym = true,
             Lambda = true,
             Arity = -2,
-            site = new Site { Name = n },
+            // Without refinements all blocks of a symbol share a site, as a program may make one for each call: map(&name.to_sym)
+            site = active == null ? ofSymbols.GetOrAdd(symbol, static x => new() { Name = x.Name }) : Site.OfObject(symbol.Name, false),
         };
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2376,7 +2395,7 @@ public sealed class AttrW : M1
 [StackTraceHidden]
 public sealed class New : MN
 {
-    static Site S(RClass c) => c.InitSite ??= new Site { Name = "initialize", Fcall = true };
+    internal static Site S(RClass c) => c.InitSite ??= Site.OfObject("initialize", true);
 
     public override bool TakesNames => true;
 
@@ -2901,8 +2920,14 @@ public sealed class Site
     public bool Fresh;
     public bool Reg;
 
-    /// <summary>It is in RT.filledSites.</summary>
+    /// <summary>It is in RT.filledSites, or in filledOwned.</summary>
     internal bool Filled;
+
+    /// <summary>
+    /// It belongs to an object and not to compiled code, which stays for ever. RT then only has weak references to it, or it would keep the object, and the class
+    /// that was called here last with all its methods.
+    /// </summary>
+    internal bool Owned;
 
     /// <summary>More classes come here than an Entry can remember, so the methods of others are looked up in the classes. That takes no lock.</summary>
     internal volatile bool Many;
@@ -2924,6 +2949,15 @@ public sealed class Site
         Name = name;
         Fcall = Core = true;
     }
+
+    /// <summary>For the calls that an object makes, such as those of a class to initialize.</summary>
+    internal static Site OfObject(string name, bool fcall) =>
+        new()
+        {
+            Name = name,
+            Fcall = fcall,
+            Owned = true,
+        };
 
     [CompiledCode(1)]
     public Site(string name, bool fcall, bool vcall, bool fresh)
@@ -3257,6 +3291,44 @@ public static partial class RT
 
     /// <summary>Those that know a method. Only they have to forget something when ancestors change, which a large program does thousands of times while it starts.</summary>
     static readonly List<Site> filledSites = [];
+
+    /// <summary>The same two for sites that belong to an object.</summary>
+    static readonly Dictionary<string, OwnedSites> ownedSites = [];
+
+    static readonly OwnedSites filledOwned = new();
+
+    /// <summary>Forgets those whose object is gone. That is looked for when the list is twice as long as it was after the last time.</summary>
+    sealed class OwnedSites
+    {
+        readonly List<WeakReference<Site>> all = [];
+        int most = 16;
+
+        public void Add(Site s)
+        {
+            if (all.Count >= most)
+            {
+                all.RemoveAll(static w => !w.TryGetTarget(out _));
+                most = Math.Max(16, 2 * all.Count);
+            }
+            all.Add(new(s));
+        }
+
+        public void Reset(bool unfill)
+        {
+            foreach (var w in all)
+                if (w.TryGetTarget(out var s))
+                    RT.Reset(s, unfill);
+            if (unfill)
+                all.Clear();
+        }
+    }
+
+    static void Reset(Site s, bool unfill)
+    {
+        (s.E, s.Many, s.At, s.Attributes, s.Moves) = (Entry.Invalid, false, AttributeAt.Never, 0, 0);
+        if (unfill)
+            s.Filled = false;
+    }
 
     // ---- fast paths, inlined into emitted IL by the JIT
     [MethodImpl(256)]
@@ -4598,9 +4670,18 @@ public static partial class RT
             if (!s.Reg)
             {
                 s.Reg = true;
-                if (!sites.TryGetValue(s.Name, out var l))
-                    sites[s.Name] = l = new();
-                l.Add(s);
+                if (s.Owned)
+                {
+                    if (!ownedSites.TryGetValue(s.Name, out var owned))
+                        ownedSites[s.Name] = owned = new();
+                    owned.Add(s);
+                }
+                else
+                {
+                    if (!sites.TryGetValue(s.Name, out var l))
+                        sites[s.Name] = l = new();
+                    l.Add(s);
+                }
             }
             if (epoch == MethodEpoch) // otherwise t may be out of date already
             {
@@ -4613,7 +4694,10 @@ public static partial class RT
                 if (!s.Filled)
                 {
                     s.Filled = true;
-                    filledSites.Add(s);
+                    if (s.Owned)
+                        filledOwned.Add(s);
+                    else
+                        filledSites.Add(s);
                 }
             }
         }
@@ -4723,12 +4807,18 @@ public static partial class RT
             if (n == null)
             {
                 foreach (var s in filledSites)
-                    (s.E, s.Many, s.At, s.Attributes, s.Moves, s.Filled) = (Entry.Invalid, false, AttributeAt.Never, 0, 0, false);
+                    Reset(s, true);
                 filledSites.Clear();
+                filledOwned.Reset(true);
             }
-            else if (sites.TryGetValue(n, out var l))
-                foreach (var s in l)
-                    (s.E, s.Many, s.At, s.Attributes, s.Moves) = (Entry.Invalid, false, AttributeAt.Never, 0, 0);
+            else
+            {
+                if (sites.TryGetValue(n, out var l))
+                    foreach (var s in l)
+                        Reset(s, false);
+                if (ownedSites.TryGetValue(n, out var owned))
+                    owned.Reset(false);
+            }
         }
     }
 
@@ -5704,7 +5794,7 @@ public static partial class RT
             return p;
         }
         if (v.O is RSymbol s)
-            return CodeProc.FromSym(s.Name);
+            return CodeProc.FromSym(s);
         // unlike in other conversions, a method that exists needs no respond_to?
         if ((ClassOf(v).Find("to_proc") != null ? Send(v, "to_proc") : CallIfAnswers(v, "to_proc")) is not { } converted)
             throw Err(CTypeError, $"no implicit conversion of {Kind(v)} into Proc");

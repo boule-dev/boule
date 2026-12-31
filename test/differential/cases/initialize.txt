@@ -43,3 +43,38 @@ t("not frozen") { a = Object.new; def a.x = 1; a.freeze; c = a.clone(freeze: fal
 t("defines") { a = Object.new; def a.x = 1; def a.initialize_copy(o) = (def self.x = 2); [a.clone.x, a.x] }
 t("Struct") { s = Struct.new(:a).new([1]); def s.initialize_copy(o) = (super; self.a = tag); def s.tag = :t; [s.clone.a, s.dup.a] }
 t("undef") { a = Object.new; class << a; undef initialize_copy; end; a.clone }
+### methods_changed_after_the_calls_of_objects
+class A; def initialize = @a = 1; def x = 1; end
+class B < A; end
+f = :x.to_proc
+p B.new.instance_variables, f.(B.new)
+class A; def initialize = @b = 1; def x = 2; end
+p B.new.instance_variables, f.(B.new)
+module M; def initialize = (super; @m = 1); def x = super + 10; end
+B.include M; p B.new.instance_variables, f.(B.new)
+A.prepend M; p B.new.instance_variables, f.(A.new)
+class T < Thread; def initialize(*) = super; end
+p T.new { 1 }.value
+class T; def initialize(*, &b) = super() { b.() + 1 }; end
+p T.new { 1 }.value
+1000.times { |i| c = Class.new(B); c.new; %w[x hash].map { |s| f2 = s.to_sym.to_proc; f2.(B.new) } }
+GC.start
+B.class_eval { def x = 5 }
+p f.(B.new), B.new.then(&:x)
+fs = 8.times.map { |i| Thread.new { 2000.times.sum { |j| [B.new].sum(&"x#{"" if i}".to_sym) } } }
+20.times { |i| B.class_eval("def x = 5"); B.include(Module.new); sleep 0.002 }
+p fs.map(&:value).uniq
+### blocks_of_a_symbol_for_many_classes
+all = 20.times.map { |i| Class.new { define_method(:go) { i } }.new }
+go = "go".to_sym
+p all.map(&go)
+one = [all[3]] * 100
+kept = go.to_proc
+p one.map(&go).uniq, one.map(&kept).uniq
+all[3].class.define_method(:go) { :new }
+p one.map(&go).uniq, one.map(&kept).uniq, all.map(&kept)
+all[3].class.include(Module.new { def go = 0 })
+all[3].class.remove_method(:go)
+p one.map(&kept).uniq
+all[3].class.send(:protected, :go)
+begin; one.map(&kept); rescue NoMethodError => e; puts e.message[/\A\w+ method '\w+'/]; end

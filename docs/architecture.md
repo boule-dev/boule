@@ -182,6 +182,9 @@ Every method and block becomes a sealed class that overrides `Raw0..3/RawN` **an
   version check. It remembers eight classes. When more come, it becomes `Site.Many`: the first eight stay, and all others are looked up with
   `RClass.Find`, or `FindForPrelude` in prelude.rb. Neither takes a lock, which `RT.Miss` does.
   `include`, `extend` and `prepend` reset all that know a method (`filledSites`), not all there are: Rails has far over 10,000 of them and calls these thousands of times while it starts.
+- RT has lists of all call sites, to reset them. Compiled code is never unloaded, so its sites may stay there. One that belongs to an object, such as that of a class for `initialize`, is made with
+  `Site.OfObject`: the lists only have a weak reference to it. Otherwise they would keep the object, and the class that was called there last with its methods and their syntax trees. Nothing else that
+  grows with what a program makes may keep a method or class either (`BuiltinFrames.Shorten`). `kept` in `test/cli/run.py` checks this.
 - A call site of `send`, `public_send` or `respond_to?` has its own copy of that method (`Send.ForSite`, `RespondTo.ForSite`), with what it found for up to four pairs of class and
   Symbol (`FoundByName`), valid for one `RT.MethodEpoch`. It remembers nothing while a TracePoint traces calls or where refinements are active, nor that
   `respond_to?` is false where the class has its own `respond_to_missing?`.

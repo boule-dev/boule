@@ -1208,7 +1208,7 @@ public static partial class RT
         DefOwn(own, "new", new PassesOn((s, b, a) =>
         {
             var t = Alloc((RClass)s.O);
-            Un(Look(new Site { Name = "initialize", Fcall = true }, t).CallN(t, b, a));
+            Un(Look(New.S((RClass)s.O), t).CallN(t, b, a));
             Th(t);
             return t;
         }));

@@ -263,3 +263,17 @@ p SizedQueue.instance_methods(false).sort, SizedQueue.new(1).push(1).clear.close
     [[], [1]].each { |args| list.send(name, *args) { puts caller(0).filter_map { it[/'(.*)'/, 1] }.first(3).join(" < "); 1 } }
   end
 end
+### methods_of_many_structs
+def names = caller_locations.map(&:label).first(4)
+class Shown; def inspect = $names = caller_locations.map(&:label).first(3); def ==(o) = $names = caller_locations.map(&:label).first(3); end
+s = nil
+trace = -> do
+  s = Struct.new(:a, :b)
+  p s.new(1, 2).each { break names }
+  s.new(Shown.new, 1) == s.new(1, 1); p $names
+  begin; s.new(1, 2, 3); rescue ArgumentError => e; p e.backtrace_locations.map(&:label); end
+  begin; s.new(1, 2).freeze.a = 1; rescue FrozenError => e; p e.backtrace_locations.map(&:label); end
+end
+trace.()
+3000.times { s = Struct.new(:a, :b).new(1, 2) }
+trace.()

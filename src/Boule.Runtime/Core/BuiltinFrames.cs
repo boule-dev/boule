@@ -9,7 +9,28 @@ namespace Boule.Runtime;
 static class BuiltinFrames
 {
     // By the C# method that defines them, which is in the names of its lambdas: asking a delegate for its method takes time, and there are thousands.
-    static readonly Dictionary<string, List<(Code Method, Delegate Function)>> waiting = [];
+    static readonly Dictionary<string, Waiting> waiting = [];
+
+    sealed class Waiting : List<(Code Method, Delegate Function)>
+    {
+        internal int Most = 1000; // Boule itself has fewer in each
+    }
+
+    /// <summary>
+    /// Struct.new makes the same methods for each class. Of only asks whether all with one function are the same method, so two that differ are enough.
+    /// All of them would keep every class that a program ever makes.
+    /// </summary>
+    static void Shorten(Waiting all)
+    {
+        var kept = all.GroupBy(x => x.Function.Method)
+            .SelectMany(same => same.Take(1).Concat(same.Where(x => !IsSame(x, same.First())).Take(1)))
+            .ToList();
+        all.Clear();
+        all.AddRange(kept);
+        all.Most = Math.Max(1000, 2 * all.Count);
+    }
+
+    static bool IsSame((Code Method, Delegate Function) a, (Code Method, Delegate Function) b) => a.Method.Owner == b.Method.Owner && a.Function == b.Function;
     static readonly Dictionary<MethodBase, FrameInfo> found = [];
 
     /// <summary>CRuby removes these from the trace, or takes the trace after they have returned.</summary>
@@ -35,7 +56,9 @@ static class BuiltinFrames
         lock (waiting)
         {
             if (!waiting.TryGetValue(by, out var all))
-                waiting[by] = all = [];
+                waiting[by] = all = new();
+            if (all.Count >= all.Most)
+                Shorten(all);
             all.Add((method, inFiber ?? method.Frame));
         }
     }
@@ -68,7 +91,7 @@ static class BuiltinFrames
                     var label = Backtrace.LabelOf(first);
                     // Several names of one function are shown as the first. But a lambda in a loop, with a variable of that, is a different
                     // method each time, and the stack does not tell which.
-                    bool one = same.All(x => x.Method.Owner == first.Owner && x.Function == function);
+                    bool one = same.All(x => IsSame(x, (first, function)));
                     bool shown = one && (!first.Internal || label == Backtrace.SortKeys) && !Hidden.Contains(label) && !label.StartsWith("Primitive.");
                     found[same.Key] = shown ? new(FrameInfo.Prelude, others.GetValueOrDefault(label, label), null) : null;
                 }
