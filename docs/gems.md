@@ -58,7 +58,8 @@ If that fails, because of C++, Rust, assembly, a library of the system, or file 
 - **If a program is missing**, `boule gem install` names all that are, with the command that installs them. The gem is installed without its extension, since some can do without.
 - **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs`, `sqlite3` and `nokogiri`. With machine code also `pg`, `mysql2`, `snappy`, `openssl` and `nio4r`, and with these `puma`. `sqlite3` needs `pkg-config` on the machine: without it the
   extension is not compiled, but the gem still counts as installed, with a warning that says so.
-- **Works after 0.1.0-preview.2**: all of these on Alpine Linux, and those with machine code on Windows, except `nio4r`, which has no extension there in CRuby either. Also these, most of them tried on Linux only:
+  All of these work on Alpine Linux and Windows, too, except `nio4r` on Windows, which has no extension there in CRuby either.
+- **Works as well**, but most of these were tried on Linux only:
   - `oj`, `ox`, `bson`, `cbor`, `google-protobuf`, `RedCloth`, `strptime`, `extlz4`, `syck` and `rbtree`
   - with machine code `hiredis`, `hiredis-client`, `eventmachine` and with it `thin`, `rugged`, `sassc`, `mini_racer`, `libxml-ruby`, `curb`, `rmagick`, `curses`, `raindrops` and `numo-narray` (which needs a program `ruby` in `PATH` while it is compiled)
   - extensions in Rust, not on Windows: `commonmarker`, `selma`, `css_inline`, `tiktoken_ruby`, `prometheus-client-mmap` and `y-rb`
@@ -99,7 +100,7 @@ the parts replaced that rely on CRuby's lock ([architecture.md](architecture.md#
 With that, Rails 8.1 works as far as tried: `rails new`, a scaffold, migrations with `sqlite3`, and pages and JSON from `puma`. Some types in `zeitwerk` are wrong; Boule knows the right ones
 ([rbs.md](rbs.md)).
 The gem `bootsnap`, which new apps have, loads but caches nothing, as in other Rubies that it does not know: Boule has its own [compile cache](../README.md#compile-cache).
-Its command `bootsnap precompile`, which the `Dockerfile` of a new app runs, does nothing. In 0.1.0-preview.2 and older, it ends with an error: take its two calls out of the `Dockerfile` there.
+Its command `bootsnap precompile`, which the `Dockerfile` of a new app runs, does nothing.
 
 It takes longer to start than in CRuby. In a new app with a scaffold, `rails runner 'p Post.count'` took 8 s the first time after `boule bundle install`, which compiles the gems, and 4 s from then on (4 vCPUs, 2026-12-30). CRuby
 needs about 0.9 s. Without the [compile cache](../README.md#compile-cache) that `bundle install` leaves, as after an update of Boule, the first time takes 21 s and the second 8 s. `rails server` took 10 s until its first page the first time, and 5 s from then on.
