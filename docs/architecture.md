@@ -1194,6 +1194,9 @@ garbage collection happens in between, it takes what was there before for an obj
 - `NetMethod.Guard` is the way out to .NET. It unpacks a `RubyException` again, so a Ruby error crosses .NET frames unchanged. Other
   exceptions are only registered in an exception filter and pass through the Ruby frames, which keeps their stack trace whole.
   `RT.ExcVal` finds their Ruby object when Ruby rescues them, `RT.ErrorOf` anywhere else.
+- After 200 calls of a .NET method, `NetCall` compiles the next ones to direct calls, one for each kind of arguments that it gets. The kind is all that the choice of the overload can depend on: for an Integer the
+  types that can hold it, for a .NET object its type. A new rule in `RT.TryToNet` or `NetMethod.Best` that depends on more has to be a kind, too, or `NetCall.Kind` gives 0. What `NetCall` does not know still goes
+  through reflection: blocks, more than three arguments, `params`, arrays and hashes, extension methods. `NetCallTests` compares both ways.
 - The runtime's own frames between Ruby methods are `[StackTraceHidden]`.
 - `NetClass` is an `RClass` that is filled by reflection when a type is first needed and published complete, so it never
   resets call sites. `NetNamespace` finds its constants on demand.

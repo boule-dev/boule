@@ -108,6 +108,96 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
             )
             .ToArray();
 
+    // Replaced as a whole. If two threads add one at the same time, one gets lost and is made again.
+    NetCall[] compiled = [];
+    int calls;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw0(Value self, Proc block) =>
+        block == null && Find(0, default, default, default) is { } known ? Run(known, self, default, default, default) : RawN(self, block, []);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw1(Value self, Proc block, Value x) =>
+        block == null && compiled.Length > 0
+        && NetCall.Kind(x) is > 0 and var a
+        && Find(a, x, default, default) is { } known
+            ? Run(known, self, x, default, default)
+            : RawN(self, block, [x]);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw2(Value self, Proc block, Value x, Value y) =>
+        block == null && compiled.Length > 0
+        && NetCall.Kind(x) is > 0 and var a
+        && NetCall.Kind(y) is > 0 and var b
+        && Find(a | NetCall.With(b, 1), x, y, default) is { } known
+            ? Run(known, self, x, y, default)
+            : RawN(self, block, [x, y]);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw3(Value self, Proc block, Value x, Value y, Value z) =>
+        block == null && compiled.Length > 0
+        && NetCall.Kind(x) is > 0 and var a
+        && NetCall.Kind(y) is > 0 and var b
+        && NetCall.Kind(z) is > 0 and var c
+        && Find(a | NetCall.With(b, 1) | NetCall.With(c, 2), x, y, z) is { } known
+            ? Run(known, self, x, y, z)
+            : RawN(self, block, [x, y, z]);
+
+    NetCall Find(uint kinds, Value x, Value y, Value z)
+    {
+        foreach (var known in compiled)
+            if (known.Takes(kinds, x, y, z))
+                return known.CanRun ? known : null;
+        return null;
+    }
+
+    /// <summary>The same as RawN once it has chosen.</summary>
+    Value Run(NetCall known, Value self, Value x, Value y, Value z)
+    {
+        var target = (self.O as NetObject)?.Target;
+        if (target != null)
+            Walk.BeforeChange((NetObject)self.O);
+        RT.Out.TryFlush();
+        Exception thrown;
+        try
+        {
+            return known.Run(self, target, x, y, z);
+        }
+        catch (NetCall.Changed)
+        {
+            thrown = null;
+        }
+        catch (RubyException e)
+        {
+            thrown = new RubyError(e.Exc);
+        }
+        catch (Exception e) when (e is not Unwind && Jump(e) != null)
+        {
+            thrown = Jump(e);
+        }
+        catch (Exception e) when (RT.Note(e))
+        {
+            throw; // never reached
+        }
+        if (thrown == null)
+            return RawN(self, null, new[] { x, y, z }[..known.Count]);
+        throw thrown;
+    }
+
+    /// <summary>Compiles this call for the next time.</summary>
+    void Compile(MethodBase chosen, Value[] args)
+    {
+        var known = compiled;
+        if (known.Length >= NetCall.Most)
+            return;
+        uint kinds = NetCall.Kinds(args);
+        if (kinds == 0 && args.Length > 0)
+            return;
+        var (x, y, z) = (args.ElementAtOrDefault(0), args.ElementAtOrDefault(1), args.ElementAtOrDefault(2));
+        if (!Array.Exists(known, k => k.Takes(kinds, x, y, z)))
+            compiled = [.. known, NetCall.Make(kinds, args, chosen, given => Best(given, null, out _)?.Overload.Member)];
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value RawN(Value self, Proc block, Value[] args)
     {
@@ -139,10 +229,14 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
             if (extension)
                 args = [self, .. args];
             var (method, values) = Choose(args, block);
-            return RT.ToRuby(
+            if (block == null && !extension && args.Length <= NetCall.MaxArgs && (calls >= NetCall.After || ++calls >= NetCall.After))
+                Compile(method, args);
+            return NetCall.Back(
                 method is ConstructorInfo c
                     ? c.Invoke(BindingFlags.DoNotWrapExceptions, null, values, null)
-                    : method.Invoke(target, BindingFlags.DoNotWrapExceptions, null, values, null)
+                    : method.Invoke(target, BindingFlags.DoNotWrapExceptions, null, values, null),
+                self,
+                target
             );
         }
         catch (RubyException e)
@@ -220,7 +314,13 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
             && t.GetGenericTypeDefinition() == into.GetGenericTypeDefinition()
             && t.GetGenericArguments().Zip(into.GetGenericArguments()).All(x => x.First == x.Second || IntForLong(x.First, x.Second));
 
-    (MethodBase, object[]) Choose(Value[] args, Proc block)
+    (MethodBase, object[]) Choose(Value[] args, Proc block) =>
+        Best(args, block, out bool ambiguous) is { } one ? (one.Overload.Member, one.Values)
+        : ambiguous ? throw RT.Err(RT.CArgumentError, $"ambiguous call to .NET method {Title} with ({Given(args, block)})")
+        : throw NoMatch(args, block);
+
+    /// <summary>The overload that applies best, or null if there is none or no single one.</summary>
+    Choice Best(Value[] args, Proc block, out bool ambiguous)
     {
         var best = new List<Choice>();
         int bestCost = int.MaxValue;
@@ -233,17 +333,11 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
             best.Add(choice);
             bestCost = cost;
         }
-        if (best.Count == 0)
-            throw NoMatch(args, block);
         int count = block == null ? args.Length : args.Length + 1;
         // where the types do not decide, one that is not generic goes first
         var one = Winner(best, count) ?? Winner(best.FindAll(c => !c.Overload.Generic), count);
-        return one != null
-            ? (one.Overload.Member, one.Values)
-            : throw RT.Err(
-                RT.CArgumentError,
-                $"ambiguous call to .NET method {Title} with ({Given(args, block)})"
-            );
+        ambiguous = one == null && best.Count > 0;
+        return one;
     }
 
     static Choice Winner(List<Choice> all, int args) =>
