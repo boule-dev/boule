@@ -1,0 +1,24 @@
+### new_of_deep_and_changed_classes
+class A; attr_reader :x; def initialize(x = 1) = @x = x; end
+class B < A; end; class C < B; end; class D < C; def initialize(x) = super(x + 1); end
+def make(c, *a) = c.new(*a)
+3.times { |i| p make(A).x, make(D, i).x, make(C, i).x, A.allocate.x, D.allocate.class }
+module M; def initialize(x = 5) = super(x * 2); end
+class B; prepend M; end
+p make(C, 4).x, make(D, 4).x, make(A, 4).x
+p C.dup.new(3).x, C.clone.allocate.class.superclass == C.superclass, Class.new(D).new(1).x
+### new_of_classes_that_are_not_plain
+3.times { p Object.new.class, Class.new(String).new("a"), Class.new(Array).new(2, 1), Class.new(Hash).new(3)[1], Struct.new(:a).new(1).a, Class.new(StandardError).new("m").message }
+[Integer, Symbol, NilClass, Method, Data, Proc].each { |c| 2.times { p((c.allocate rescue [$!.class, $!.message])) } }
+2.times { p((Object.new.singleton_class.new rescue [$!.class, $!.message])), (Class.allocate.new rescue [$!.class, $!.message]) }
+2.times { p Class.new(Range).new(1, 2), Class.new(Random).new(3).seed, Class.new(Set).new([1]).size, Class.new(Regexp).new("a").source, Class.new(Module).new.class.superclass, Class.new(Time).at(0).utc.year }
+### new_after_a_library_with_classes_of_its_own
+class Before; def initialize(a) = @a = a; end
+p Before.new(1).inspect.sub(/0x\h+/, "")
+require "stringio"; require "strscan"; require "date"; require "monitor"
+p Before.new(2).inspect.sub(/0x\h+/, "")
+2.times { p Class.new(StringIO).new("ab").read, Class.new(StringScanner).new("ab").scan(/a/), Class.new(Date).new(2026, 1, 2).to_s, Class.new(Monitor).new.synchronize { 1 } }
+### new_in_threads
+class T0; attr_reader :a; def initialize(a) = @a = a; end
+cs = (1..20).map { Class.new(T0) }
+p 4.times.map { |t| Thread.new { cs.sum { |c| 200.times.sum { |i| c.new(i).a } } } }.map(&:value)

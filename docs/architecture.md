@@ -577,6 +577,8 @@ collection looks through all of it, so that takes minutes. In a thread with a sm
   `Enumerator.produce({a: 1})` starts with that Hash, which CRuby takes for keywords.
 - C# methods show up in backtraces: those made with `D0`, `DN` and the like through their lambda (`BuiltinFrames`), so it must be written in the call.
   One that is a class of its own needs `[BuiltinFrame("Hash#fetch")]`, and its `Raw*` must not be inlined.
+- Which kind of object `new` makes depends on the superclasses: one of them can have an `Allocator`. `RT.Alloc` remembers that a class makes plain objects (`RClass.MakesPlain`) until any class
+  gets an allocator, because looking takes longer than making the object.
 - The fields of a Struct are the first slots of its object, in front of the instance variables, so reading one costs no lookup.
   `StructFields` describes them for all objects of a class.
 - Arguments go through `Convert.cs` (`ToLong`, `ToStr`, `ToAry`...), which implements `to_int`, `to_str` and `to_ary` with Ruby's
