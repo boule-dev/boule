@@ -49,8 +49,9 @@
     <BouleAssembly Include="boule.dll;Boule.Verneuil.dll;Boule.Runtime.dll;Boule.Loupe.dll;Boule.StandardLibrary.dll;boule.prelude.dll;boule.rubylib.dll" />
   </ItemGroup>
 
-  <!-- in boule.runtimeconfig.json, which programs of `boule build` get, too. See "Large objects" in docs/architecture.md -->
+  <!-- in boule.runtimeconfig.json, which programs of `boule build` get, too. See "The size of the youngest generation" and "Large objects" in docs/architecture.md -->
   <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="16777216" />
     <RuntimeHostConfigurationOption Include="System.GC.LOHThreshold" Value="4194304" />
   </ItemGroup>
 

@@ -1350,8 +1350,22 @@ On Linux and macOS with arm64 the command `boule` is a small C program, `eng/lau
   single pauses are longer if many old objects are in use and change: 28 ms instead of 18 with 300,000 of them, 80 to 87 instead of 43 with 3 million.
 - Not taken: 64 MB, which needs more memory and makes the log program 10% slower; and turning off the collection in the background (`System.GC.Concurrent`), after which .NET allows 128 MB, but
   pauses with 3 million old objects are 0.6 s and programs that copy large Arrays run at a third of the speed or less.
-- On x64 .NET's launcher stays: only a machine with an unusually large cache has been measured, and there 16 MB made large trees slower.
+- On x64 .NET's launcher stays: .NET knows the size of the cache there, and `boule.runtimeconfig.json` has a limit for very large ones, see the next section.
 - `boule build` makes the launchers of its programs from this one, so it has the same place for the path of the DLL as .NET's. Programs that the .NET SDK makes have .NET's own launcher.
+
+### The size of the youngest generation
+
+How much a program allocates until .NET collects the youngest generation depends on the largest cache of the processor. A server can have a cache of 504 MB; .NET then takes 252 MB, and any program that allocates much needs
+more than 300 MB of memory, even if it keeps nothing. `boule.runtimeconfig.json` therefore sets `System.GC.Gen0MaxBudget` to 16 MB, which is what .NET takes with a cache of 32 MB, and what the launcher above sets. Programs of
+`boule build` and Boule.Sdk get it in the same way as the setting of the next section.
+
+- It is more than a limit: .NET starts with its own size, or 16 MB if that is less, and if many objects stay in use, it may go up to this value, also where it would have stayed below. So a larger value costs memory on computers
+  with small caches. With 64 MB and a cache of 32 MB, programs needed up to 43% more and most were not faster. On arm64, 64 MB took the place of the launcher's 16 MB as soon as objects stayed in use.
+- Measured on x64 with the cache of 504 MB, together with the setting for large objects below: ten larger programs need 0.45 times as much memory in about the same time on average. Rails needs 690 to 740 MB instead of 845, and the
+  slowest of 100 requests 68 ms instead of 110. The cost: 15 to 20% fewer requests in a second, and the median is 23 ms instead of 11.
+- Programs with many objects that live for a while are slower there, because .NET copies them more often: splay takes 1.8 times as long, and one that replaces 400,000 small Arrays at random 3 times.
+- With a cache of 32 MB or less nearly nothing changes (measured on x64, with .NET told of a smaller cache).
+- `DOTNET_GCGen0MaxBudget` (in hexadecimal, with a capital G) goes before it, and `0` gives .NET's own choice back. It also holds for `DOTNET_GCgen0size`: to have more than 16 MB, set both.
 
 ### Large objects
 
