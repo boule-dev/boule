@@ -24,9 +24,10 @@ The next 8 bytes are one word (`RBasic.Word`), at the same place in all objects:
 type has to know, such as the slots of an `RObject`. An object gets a number when somebody asks, from a counter of which each thread takes some at once. The
 number is written with a compare-and-swap of the word, as another thread may freeze the object. `LayoutTests` checks the places and the sizes of the objects.
 
-An object has room for as many instance variables as its class needs (`ObjectSlots.cs`), 0 to 8, and the rest go into `MoreSlots`. A class learns the
-number from its first four objects, which get room for eight; the fields of a Struct are counted. The .NET types for this have one field, the
-slots, which therefore is at the same offset in all of them. .NET types with fields of their own, such as `RMatch`, have no slots inside.
+An object has room for as many instance variables as its class needs (`ObjectSlots.cs`), 0 to 64, and the rest go into `MoreSlots`. A class learns the
+number from its first four objects: the very first gets room for 64 (1 KB), because the class with the most variables often has one object only, and the others for eight or what the ones before have used.
+An object with more variables than the others of its class does not make all of them large: later objects get one step more for each object that had too little room. The fields of a Struct
+are counted, up to eight. The .NET types for this have one field, the slots, which therefore is at the same offset in all of them. .NET types with fields of their own, such as `RMatch`, have no slots inside.
 
 Hashes (`RHash`) keep their entries in insertion order in one array, with a bucket index once there are more than eight. Hash codes
 are stored, so growing never calls a key's `hash` again. `Iterating` counts running iterations: it forbids new keys and keeps

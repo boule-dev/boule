@@ -1013,7 +1013,7 @@ public static partial class RT
     {
         if (wrap == null)
             return Main;
-        var self = RObject.New(CObject, RObject.MostInside);
+        var self = RObject.New(CObject, RObject.UsuallyInside);
         var own = Sing(self);
         foreach (var (n, m) in Sing(Main).M)
             Def(own, n, m.Clone());
