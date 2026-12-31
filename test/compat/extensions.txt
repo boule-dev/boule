@@ -62,9 +62,14 @@ static Boule.CApi.Api.boule_io_unread(System.Int64) : System.Int32
 static Boule.CApi.Api.boule_io_writer(System.Int64) : System.Int64
 static Boule.CApi.Api.boule_known_symbol(System.Int64) : System.Int64
 static Boule.CApi.Api.boule_leave() : System.Void
+static Boule.CApi.Api.boule_memory(System.Int64, System.Int64, System.Int64) : System.Int64
 static Boule.CApi.Api.boule_open_mode(System.Int64, System.Int64, System.Int64) : System.Int64
 static Boule.CApi.Api.boule_own_stack(System.Int64) : System.Void
 static Boule.CApi.Api.boule_profile_frame(System.Int64, System.Int32) : System.Int64
+static Boule.CApi.Api.boule_regexp_groups(System.Int64) : System.Int32
+static Boule.CApi.Api.boule_regexp_match(System.Int64, System.Int64, System.Int64, System.Int64, System.Int64, System.Int32, System.Int32, System.Int64) : System.Int64
+static Boule.CApi.Api.boule_regexp_prepare(System.Int64, System.Int64) : System.Int32
+static Boule.CApi.Api.boule_regexp_warning(System.Int64, System.Int32, System.Int64) : System.Int64
 static Boule.CApi.Api.boule_rescue(System.Int64, System.Int64, System.Int64, System.Int64, System.Int32, System.Int64) : System.Int64
 static Boule.CApi.Api.boule_return() : System.Void
 static Boule.CApi.Api.boule_same_type(System.Int64, System.Int64) : System.Int32
@@ -80,6 +85,7 @@ static Boule.CApi.Api.boule_socket_number(System.Int64) : System.Int32
 static Boule.CApi.Api.boule_socket_of(System.Int32) : System.Int64
 static Boule.CApi.Api.boule_stat_new(System.Int64) : System.Int64
 static Boule.CApi.Api.boule_str_add(System.Int64, System.Int64, System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.boule_str_changed(System.Int64) : System.Void
 static Boule.CApi.Api.boule_str_convert(System.Int64, System.Int32, System.Int32) : System.Int64
 static Boule.CApi.Api.boule_str_len(System.Int64) : System.Int64
 static Boule.CApi.Api.boule_str_ptr(System.Int64) : System.Int64

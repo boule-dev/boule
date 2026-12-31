@@ -21,7 +21,7 @@ public static unsafe partial class Api
         if (RT.Threads)
             return (long)SeenString.Of(v, s).Address;
         if (!s.Frozen)
-            s.Touch(); // C may write there
+            s.TouchForC(); // C may write there
         return (long)Handles.Bytes((byte*)v, s);
     }
 
@@ -349,7 +349,14 @@ public static unsafe partial class Api
     }
 
     /// <summary>C is about to write into it.</summary>
-    public static void rb_str_modify(long v) => Writable(String(v));
+    public static void rb_str_modify(long v) => Writable(String(v)).Touch();
+
+    /// <summary>C says that the bytes have changed, or is about to change them.</summary>
+    public static void boule_str_changed(long v)
+    {
+        if (ToRuby(v).O is RString s)
+            s.Touch();
+    }
 
     // ---- encodings
 

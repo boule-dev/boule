@@ -582,6 +582,48 @@ public sealed class RString : RShared
             facts = 0;
     }
 
+    /// <summary>
+    /// Among the facts, for the ranges 1 to 3: this was the range when C got the address. CRuby still believes that until C says that it has changed the
+    /// bytes, and so do matches that C asks for. Otherwise each of them would have to read all of a long string again.
+    /// </summary>
+    static int Before(int range) => range + 1 << 2;
+
+    /// <summary>Touch, when C gets the address and could write there.</summary>
+    internal void TouchForC()
+    {
+        using (Hold())
+        {
+            int known = facts & ~Untouched;
+            if (known != Before(1) && known != Before(2) && known != Before(3))
+                facts = (known & 3) is var range and not 0 ? Before(range) : 0;
+            else
+                facts = known;
+        }
+    }
+
+    /// <summary>For a match that C asks for: 1 ASCII only, 2 valid, 3 broken.</summary>
+    internal int RangeForC
+    {
+        get
+        {
+            int known = facts & ~Untouched;
+            if ((known & 3) != 0)
+                return known & 3;
+            if (known == Before(1) || known == Before(2) || known == Before(3))
+                return (known >> 2) - 1;
+            if (!CanChange)
+                return Range;
+            var now = Settled;
+            int range = now.Range;
+            if (TryHoldAt(now.VersionOfOrigin))
+            {
+                facts = Before(range);
+                Release(now.VersionOfOrigin); // the contents are still the same
+            }
+            return range;
+        }
+    }
+
     /// <summary>Appends bytes, and returns how long it is then.</summary>
     public int Append(ReadOnlySpan<byte> s)
     {
