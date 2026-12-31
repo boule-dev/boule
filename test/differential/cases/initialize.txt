@@ -12,6 +12,24 @@ t(Thread) { }; t(Fiber) { }; t(Enumerator) { }; t(Enumerator::Yielder) { }
 File.open(__FILE__) { |f| t IO, f.fileno, autoclose: false }
 t Time; t Time, 2026, 1, 2; t Date, 2026; t Date, 2026, 1, 2; t DateTime, 2026; t Digest::MD5
 t Socket, :INET, :STREAM; t UDPSocket; t TCPServer, "127.0.0.1", 0; t Addrinfo, ["AF_INET", 80, "a", "127.0.0.1"]; t Addrinfo, Socket.sockaddr_in(80, "127.0.0.1")
+### module_class_with_included_initialize
+module Two
+  def initialize(a, b, &c) = (@two = [a, b]; super(&c))
+  attr_reader :two
+end
+class Inc < Module; include Two; end
+class Pre < Module; prepend Two; end
+class Own < Module
+  include Two
+  def initialize(a) = super(a, 2) { def x = 5 }
+end
+class Sub < Inc; end
+p Inc.new(1, 2).two, Pre.new(1, 2).two, Own.new(1).two, Sub.new(1, 2).two
+p Object.new.extend(Own.new(1)).x, Object.new.extend(Inc.new(1, 2) { def y = 6 }).y
+[-> { Inc.new }, -> { Pre.new(1) }, -> { Class.new(Module).new(1) }].each { |f| f.call rescue p $!.class, $!.message }
+p Module.new.instance_of?(Module), Class.new(Module) { include Comparable }.new.class.superclass
+Object.class_eval { private def initialize(*) = super() }
+p Module.new { def z = 1 }.instance_methods(false)
 ### super_in_initialize_of_libraries
 require "zlib"; require "openssl"; require "stringio"; require "pty"
 def t(c, *a)
