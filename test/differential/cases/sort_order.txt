@@ -39,3 +39,14 @@ p %w[a c b].sort, %w[a c b].sort_by { _1 }
 class String; def <=>(o) = nil; end
 p((%w[a c b].sort rescue $!.message))
 s = +"q"; def s.<=>(o) = 0; p((["a", s].sort rescue $!.message))
+### max_of_strings_and_symbols
+kinds = ["b", "a".b, "\u00e9", "\u00e9".b, "\xE9".dup.force_encoding("iso-8859-1"), "", "b\0", "ab".encode("utf-16le"), :b, :"\u00e9", :a, :"b c"]
+kinds.product(kinds) do |x, y|
+  puts "#{x.inspect} #{y.inspect}: " + %i[max min minmax].map { |m| [x, y].send(m).then { |r| [r].flatten.map { |v| [v.inspect, v.encoding] }.inspect } rescue $!.class }.join(" ")
+end
+class Name < String; def <=>(other) = -super; end
+p [Name.new("a"), Name.new("b")].sort { |a, b| b <=> a }
+p(["b", 1].max) rescue p $!.class
+p([:b, "a"].max) rescue p $!.class
+p(["b", nil].min) rescue p $!.class
+p %w[b a c].max { |a, b| b <=> a }, %w[b a c].minmax, %w[bb a ccc].max_by(&:size), ("a".."c").max

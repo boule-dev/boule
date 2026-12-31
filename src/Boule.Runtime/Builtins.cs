@@ -1138,6 +1138,11 @@ public static partial class RT
 
     internal static int CmpI(Value a, Value b)
     {
+        // here and not only in Cmp, which is several calls away from comparing them
+        if (a.O is RString s && b.O is RString t && s.Enc == t.Enc && !Threads)
+            return Math.Sign(s.Sp.SequenceCompareTo(t.Sp));
+        if (a.O is RSymbol p && b.O is RSymbol q)
+            return CmpSymbols(p, q);
         var r = Cmp(a, b);
         return r.O == null ? Math.Sign(r.N) : SortResult(r, a, b);
     }

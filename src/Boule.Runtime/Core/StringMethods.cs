@@ -111,7 +111,7 @@ public static partial class RT
         D1(c, "<=>", (s, a) =>
         {
             if (a.O is RString)
-                return Cmp(s, a);
+                return (long)CmpStrings((RString)s.O, (RString)a.O);
             if (TryStrItself(a) is { } text)
                 return Cmp(s, text);
             return Guarded(s.O, a.O, 4, Nil, () => Send(a, "<=>", s)) is { IsNil: false } r ? -(long)SortResult(r, s, a) : Nil;
