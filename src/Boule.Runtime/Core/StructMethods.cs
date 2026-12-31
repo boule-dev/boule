@@ -21,7 +21,7 @@ sealed class StructFields
         Members = members;
         KeywordInit = keywordInit;
         foreach (var m in members)
-            Shape = Shape.Writing("@__ " + m.Name, Shape.NumberOf("@__ " + m.Name)).To;
+            Shape = Shape.Writing("@__ " + m.Name).To;
         if (members.Length > 8)
             index = members.Index().ToDictionary(x => x.Item, x => x.Index);
     }

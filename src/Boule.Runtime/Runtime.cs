@@ -226,7 +226,10 @@ public sealed class Shape
     // Sites get the same object each time, because one that sees several classes asks again and again.
     public IvSite.Reading Reading(int i) => readings[i] ??= new(this, i);
 
-    public IvSite.Writing Writing(string name, int number)
+    public IvSite.Writing Writing(string name) => Writing(name, NumberOf(name));
+
+    /// <param name="number">That of the name, from NumberOf.</param>
+    internal IvSite.Writing Writing(string name, int number)
     {
         if (Find(number) is >= 0 and var i)
             return writings[i] ??= new(this, this, i);
