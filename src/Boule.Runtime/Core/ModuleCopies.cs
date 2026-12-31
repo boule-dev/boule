@@ -81,7 +81,7 @@ public static partial class RT
             Def(to, n, copy);
             // super goes on from the same place
             copy.Name = m.Name;
-            copy.V = m.V;
+            copy.V = AlwaysPrivate(n) && !m.Follows ? Vis.Private : m.V; // also those of one object, which are public there
             copy.Follows = m.Follows;
             copy.Internal = m.Internal;
             if (m.Owner != from)

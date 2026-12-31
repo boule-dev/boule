@@ -514,7 +514,7 @@ public static partial class RT
         });
         InFiber(CHash, "dig", async (s, b, a) =>
         {
-            var v = await Resolve(s, "[]", true, false).ACall1(s, null, a[0]);
+            var v = s.O is RHash h ? await ElementAsync(h, a[0]) : await Resolve(s, "[]", true, false).ACall1(s, null, a[0]);
             return a.Length == 1 || v.IsNil ? v
                 : Responds(v, "dig") ? await Resolve(v, "dig", true, false).ACallN(v, null, a[1..])
                 : throw Err(CTypeError, $"{Named(v)} does not have #dig method");

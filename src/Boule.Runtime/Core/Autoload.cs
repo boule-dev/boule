@@ -300,7 +300,7 @@ public static partial class RT
         c ??= ClassAround(from);
         Changing(c);
         var n = Str(a[0]);
-        if (!StartsWithUpper(n))
+        if (!IsConstantName(n))
             throw Err(CNameError, "autoload must be constant name: " + n);
         var path = ToPath(a[1]);
         if (path == "")

@@ -4709,10 +4709,7 @@ public static partial class RT
     [CompiledCode(1)]
     public static Value ConstTry(Value c, string n)
     {
-        if (!TryOwnConst((RClass)c.O, n, out var v))
-            return Nil;
-        Used((RClass)c.O, n);
-        return v;
+        return TryConstAt(ModuleOf(c), n, out var v, out _) ? v : Nil;
     }
 
     [CompiledCode(1)]
@@ -4908,6 +4905,9 @@ public static partial class RT
         }
     }
 
+    /// <summary>Whether a method of this name is private in a class or module, however the program defines it.</summary>
+    static bool AlwaysPrivate(string n) => n is "initialize" or "initialize_copy" or "initialize_dup" or "initialize_clone" or "respond_to_missing?";
+
     public static void Def(RClass c, string n, Code m)
     {
         m.Owner = c;
@@ -4918,8 +4918,13 @@ public static partial class RT
         m.Internal = !preludeDone && IsInternalName(n);
         if (Booted)
             Changing(c);
-        if (n is "initialize" or "initialize_copy" or "initialize_dup" or "initialize_clone" or "respond_to_missing?")
+        if (!c.IsSing && AlwaysPrivate(n))
             m.V = Vis.Private;
+        if (preludeDone)
+            if (n is "hash" or "eql?")
+                classesCompare |= c.IsSing || c.IsMod || CClass.Is(c);
+            else if (n == "require_relative")
+                ownRequireRelative = true;
         if (c is Refinement)
             Refinements.NoteName(n);
         if (preludeDone && m is not Undef && (Truthy(Verbose) || n is "object_id" or "__id__" or "__send__" or "initialize" && !Verbose.IsNil))

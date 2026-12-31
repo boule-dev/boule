@@ -77,3 +77,108 @@ p DateTime.xmlschema("2020-01"), DateTime.xmlschema, DateTime.jisx0301("H31.04.3
 p Date.parse("2020-01-02"), Date.strptime("2020-01-02", "%F")
 [-> { DateTime.iso8601("x") }, -> { DateTime.strptime("x") }, -> { DateTime.xmlschema("1" * 200) }, -> { DateTime.jisx0301(5) }].each { |f| p f.call rescue p $!.class, $!.message }
 p DateTime.iso8601("2020-01-01" + " " * 200, limit: nil) rescue p $!.class
+### hidden_variables
+class Two; def initialize = (@a, @__b, @__value = 1, 2, 3); end
+class Two; @__c = 1; end
+class OwnError < StandardError; def initialize(a) = (@__more_of_it = a; super("text")); end
+two = Two.new
+p two.instance_variables, Two.instance_variables, Marshal.load(Marshal.dump(two)).instance_variables, two.dup.instance_variables
+two.remove_instance_variable(:@__b)
+p two.instance_variables, OwnError.new(1).instance_variables, RuntimeError.new("m").instance_variables
+begin; {}.fetch(:a); rescue => e; p e.instance_variables; end
+p [3r, 2i, 1.step(3, 1), [1].each, [1].lazy, Struct.new(:a).new(1)].map { it.instance_variables }
+s = +"x"; s.instance_variable_set(:@__value, 1); p s.instance_variables.size
+p Object.const_source_location("Enumerator"), Object.const_source_location("String")
+### keys_with_their_own_hash
+class Named; def self.hash = 5; def self.eql?(other) = true; end
+module Other; def self.hash = 5; def self.eql?(other) = true; end
+class Proxy < BasicObject
+  def initialize(x) = @x = x
+  def method_missing(name, *a) = @x.__send__(name, *a)
+end
+class Emptied
+  instance_methods.each { |name| undef_method(name) unless name.to_s =~ /\A(__|object_id|instance_)/ }
+  def initialize(x) = @x = x
+  def method_missing(name, *a) = @x.__send__(name, *a)
+end
+class Without; undef hash; end
+class Bare < BasicObject; end
+def try = (p yield) rescue p($!.class, $!.message)
+try { {Named => 1}.key?(Other) }
+try { {Other => 1}[Named] }
+try { [[Named, Other].uniq, [Named] - [Other], [Named] & [Other], [Named].hash == [Other].hash] }
+try { {Named => 1}.compare_by_identity.key?(Other) }
+[Proxy, Emptied].each do |c|
+  try { {"text" => 1}.key?(c.new("text")) }
+  try { {c.new("text") => 1}.key?("text") }
+  try { {c.new("text") => 1}.key?(c.new("text")) }
+  try { [c.new("text"), c.new("text")].uniq.size }
+end
+try { {Without.new => 1} }
+try { {Bare.new => 1} }
+try { {1 => 2}.key?(Without.new) }
+### dig_in_subclasses
+class Loud < Hash; def [](key) = "over"; end
+class Default < Hash; def default(key = nil) = "default of #{key}"; end
+class Digs < Hash; def dig(*keys) = [:own, keys]; end
+class LoudArray < Array; def [](key) = "over"; end
+LoudStruct = Struct.new(:q) { def [](key) = "over" }
+h = Loud.new; h.store(:a, {b: 1})
+p h.dig(:a, :b), {x: h}.dig(:x, :a, :b), h.dig(:zz), Default.new.dig(:zz), {x: Digs.new}.dig(:x, :y), Fiber.new { h.dig(:a, :b) }.resume
+h.default = "d"; p h.dig(:zz)
+p LoudArray.new([[1]]).dig(0, 0), LoudStruct.new([5]).dig(:q, 0)
+### own_require_relative
+class Loader; def require_relative(x) = [:mine, x]; def go = require_relative("zz"); def in_eval = eval('require_relative "zz"'); end
+p Loader.new.go, Loader.new.in_eval, Fiber.new { Loader.new.go }.resume
+o = Object.new; def o.require_relative(x) = [:single, x]
+p o.instance_eval { require_relative "zz" }
+begin; require_relative "zz"; rescue LoadError; p $!.class; end
+### private_constants_and_autoload
+require "tmpdir"
+Dir.mktmpdir do |d|
+  File.write("#{d}/x.rb", "module Out; X = 1; private_constant :X; end")
+  module Out; A = 1; private_constant :A; end
+  Out.autoload :X, "#{d}/x.rb"
+  2.times { Out::X rescue p $!.message, $!.name }
+end
+class Under; B = 7; end; class Below < Under; end
+Out::A ||= 5; p Out.const_get(:A)
+Below::B ||= 8; p Below::B, Below.const_defined?(:B, false)
+Out::N ||= 6; p Out::N
+[-> { Object.autoload("Foo-bar", "x") }, -> { Object.autoload(:foo, "x") }, -> { Object.const_get("A::b") }, -> { Object.const_set("foo", 1) }, -> { Object.const_get(:foo) },
+ -> { Object.send(:remove_const, "foo") }, -> { Object.const_defined?("Object::b") }].each { |f| p f.call rescue p $!.class, $!.message, $!.name }
+### visibility_of_nothing
+class Sections
+  private(*[]); def a = 1
+  public(*[]); def b() = 1
+  protected(*[]); def c = 1
+  public(*[:a]); def d = 1
+end
+p Sections.private_instance_methods(false), Sections.public_instance_methods(false), Sections.protected_instance_methods(false)
+module Functions; module_function(*[]); def z = 1; end
+p Functions.z
+### initialize_of_one_object
+o = Object.new; def o.initialize = 5
+def o.respond_to_missing?(*) = false
+p o.initialize, o.singleton_methods.sort, o.respond_to_missing?(1, 2)
+class Q; class << self; def initialize = 7; end; def respond_to_missing?(*) = false; end
+p Q.initialize, Q.private_instance_methods(false)
+o.define_singleton_method(:initialize) { 8 }
+p o.initialize
+### copies_have_private_initialize_copy
+N = %i[initialize initialize_copy initialize_dup initialize_clone respond_to_missing?]
+def pr(c) = N.map { |n| c.private_method_defined?(n, false) ? :private : c.public_method_defined?(n, false) ? :public : nil }
+o = Object.new; N.each { |n| o.define_singleton_method(n) { |*| 1 } }
+p pr(o.singleton_class), pr(o.clone.singleton_class)
+class K; class << self; def initialize_copy(x) = super; def respond_to_missing?(*) = false; end; end
+p pr(K.singleton_class), pr(K.clone.singleton_class), pr(K.dup.singleton_class)
+class L; public def initialize = 1; public :initialize; def initialize_copy(x) = 1; end
+class M < L; public :initialize_dup; end
+p pr(L), pr(L.clone), pr(L.dup), pr(M.clone)
+### names_of_wrong_constants
+known = [:known_name, :"a-b"]
+["known_name", "a-b", "unknown#{1}-name"].each do |s|
+  [-> { Object.const_get(s) }, -> { Object.const_defined?(s) }, -> { Object.const_source_location(s) }, -> { Object.const_set(s, 1) }, -> { Object.send(:remove_const, s) }]
+    .each { |f| f.call rescue p $!.name }
+end
+known.each { |s| [-> { Object.const_get(s) }, -> { Object.const_set(s, 1) }, -> { Object.send(:remove_const, s) }].each { |f| f.call rescue p $!.name } }

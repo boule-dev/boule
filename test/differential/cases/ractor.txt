@@ -64,7 +64,7 @@ t("same object") { r = Ractor.new { [1] }; r.value.equal?(r.value) }
 t("in a second Ractor") { r = Ractor.new { 1 }; r.value; Ractor.new(r) { |other| other.value }.value }
 t("join gives itself") { r = Ractor.new { 1 }; r.join.equal?(r) }
 t("current and main") { [Ractor.current == Ractor.main, Ractor.main?, Ractor.new { [Ractor.current == Ractor.main, Ractor.main?] }.value] }
-t("count") { before = Ractor.count; r = Ractor.new { Ractor.receive }; now = Ractor.count; r << 1; r.join; now - before }
+t("count") { sleep 0.001 until Ractor.count == 1; before = Ractor.count; r = Ractor.new { Ractor.receive }; now = Ractor.count; r << 1; r.join; now - before }
 t("select") { port = Ractor::Port.new; port << 3; Ractor.select(port) == [port, 3] }
 t("select a Ractor") { r = Ractor.new { 9 }; Ractor.select(r) == [r, 9] }
 t("select many") { all = 5.times.map { |i| Ractor.new(i) { it * 2 } }; got = []; until all.empty?; r, v = Ractor.select(*all); all.delete(r); got << v; end; got.sort }
