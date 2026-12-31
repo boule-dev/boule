@@ -108,11 +108,17 @@ def compile_native(name, sources, output):
 CRUBY_TIMEOUT = 120
 
 
+@functools.cache
+def about_cruby():
+    """For tests: a program of CRuby without a library, as from configure without --enable-shared, lacks functions that CRuby itself does not call."""
+    return {"STATIC_CRUBY": "1"} if config("ENABLE_SHARED") == ["no"] else {}
+
+
 def output(command, test, directory, timeout=None, **more):
     """The lines that a test prints, and how it ended."""
     timeout = timeout or (CRUBY_TIMEOUT if WINDOWS else None)
     try:
-        r = subprocess.run([*command, str(HERE / f"{test}.rb"), str(directory)], capture_output=True, text=True, encoding="utf-8", errors="replace", env={**os.environ, "LANG": "C.UTF-8", **more}, timeout=timeout)
+        r = subprocess.run([*command, str(HERE / f"{test}.rb"), str(directory)], capture_output=True, text=True, encoding="utf-8", errors="replace", env={**os.environ, "LANG": "C.UTF-8", **about_cruby(), **more}, timeout=timeout)
     except subprocess.TimeoutExpired as e:
         # these are bytes on Linux, whatever text= says
         text = "".join(p if isinstance(p, str) else p.decode(errors="replace") for p in (e.stdout, e.stderr) if p)
