@@ -602,6 +602,32 @@ public sealed class RString : RShared
             AppendCarefully(t);
     }
 
+    /// <summary>Appends the character with this number if it is one byte that is the same number, without making a String of it. If not, returns false and changes nothing.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal bool TryAppendByte(long number)
+    {
+        if ((ulong)number > 255)
+            return false;
+        if (!RT.Threads)
+            return PutByte((byte)number);
+        using (HoldToChange())
+            return PutByte((byte)number);
+    }
+
+    /// <summary>Only the holder calls this.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    bool PutByte(byte b)
+    {
+        if (b < 128 ? !Enc.AsciiCompatible : Enc != REnc.Binary)
+            return false;
+        if (L == B.Length)
+            GrowBy(1);
+        ForgetEnd();
+        B[L++] = b;
+        facts = 0;
+        return true;
+    }
+
     /// <summary>Append where the encodings differ, or other threads can do something meanwhile.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     void AppendCarefully(RString t)
