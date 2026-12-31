@@ -237,6 +237,8 @@ public static partial class RT
             LookForOwnToS();
         else if (name == "===")
             LookForOwnCaseEq();
+        else if (Array.IndexOf(onLiterals, name) >= 0)
+            LookForOwnOnLiterals();
         Tell(c, name, "removed");
     }
 
@@ -392,7 +394,10 @@ public static partial class RT
                 Include(c, (RClass)s.O);
                 Invalidate(null);
                 if (c.IsMod)
+                {
                     LookForOwnToS();
+                    LookForOwnOnLiterals();
+                }
                 if (MayGiveCaseEq(c))
                     LookForOwnCaseEq();
                 Interlocked.Increment(ref ConstEpoch);
@@ -410,6 +415,7 @@ public static partial class RT
             Invalidate(null);
             LookForOwnToS();
             LookForOwnCaseEq();
+            LookForOwnOnLiterals();
             Interlocked.Increment(ref ConstEpoch);
             return s;
         });

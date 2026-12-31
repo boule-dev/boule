@@ -1,0 +1,5 @@
+static Boule.Runtime.RT.EqualTo(Boule.Runtime.Value, Boule.Runtime.Value) : System.Int32
+static Boule.Runtime.RT.HashOfElements(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.NeedsNoArray() : System.Boolean
+static Boule.Runtime.RT.NoElement() : Boule.Runtime.Value
+static Boule.Runtime.RT.OrderOf(Boule.Runtime.Value, Boule.Runtime.Value) : System.Int32

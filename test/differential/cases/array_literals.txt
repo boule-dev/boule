@@ -1,0 +1,179 @@
+### array_literal_max_min
+def m(a, b) = [[a, b].max, [a, b].min]
+def m3(a, b, c) = [[a, b, c].max, [a, b, c].min]
+big = 2**70
+[[1, 2], [2, 1], [3, 3], [1, 2.5], [2.5, 1], [1.5, 1.25], [1, 1.0], [1.0, 1], [0.0, -0.0], [-0.0, 0.0], [big, 1], [1, -big], [big, big + 1], [big, 1.5],
+ ["a", "b"], ["b", "a"], ["", "a"], [:a, :b], [:b, :a], [[1, 2], [1, 3]], [Float::INFINITY, big], [2**62, 2**62 + 1], [2**63 - 1, -2**63], [2**53 + 1, 2.0**53], [1r, 0.5]].each do |a, b|
+  p m(a, b)
+end
+[[1, nil], [nil, 1], [1, "a"], ["a", 1], [nil, nil], [:a, "a"], [Float::NAN, 1.0], [1.0, Float::NAN], [Float::NAN, 1], [1, Float::NAN], [Object, 1], [true, false]].each do |a, b|
+  p((m(a, b) rescue [$!.class, $!.message]))
+  p((m3(1, a, b) rescue [$!.class, $!.message]))
+end
+p m3(1, 2, 3), m3(3, 2, 1), m3(2, 3.5, 1), m3("b", "c", "a"), m3(1, big, 2)
+a = "x"; b = "x".dup
+p [a, b].max.equal?(a), [a, b].min.equal?(a), [1, 1.0].max, [1.0, 1].max, [1].max, [1].min, [5, 3, 9, 1, 7, 2, 8, 4].max, [5, 3, 9, 1, 7, 2, 8, 4, 0].min
+p [3, 1, 2].max(2), [3, 1, 2].min(2), [1, 2].max { |x, y| y <=> x }, [*[1, 5], 2].max, [1, a: 2].size, [].max, [1, 2]&.max
+### array_literal_include
+def i(x) = [1, 2.5, :a, nil, true, "text", 2**70].include?(x)
+def j(x) = [1, 3, 5].include?(x)
+def k(x) = %w[a b c].include?(x)
+def l(x) = %i[a b c].include?(x)
+def m(x, a, b) = [a, b].include?(x)
+[1, 1.0, 2.5, 5r / 2, :a, "a", nil, true, false, "text", "text".b, "text".encode("UTF-16LE"), 2**70, 2.0**70, 3, 5.0, Complex(5, 0), :c, "c", Object, [], Float::NAN, -0.0].each do |x|
+  p [i(x), j(x), k(x), l(x), m(x, 1, x), m(x, x, 1), m(x, nil, 0), m(x, 0.0, "c")]
+end
+p [nil, false].include?(false), [Object, 1].include?(1), [[1], [2]].include?([2]), ["é"].include?("é".b), ["a"].include?("a".b), [self].include?(self)
+nan = Float::NAN
+p [nan].include?(nan), [nan, 1].include?(1), [0.0].include?(-0.0), [1, 2].include?(*[1]), [1, 2]&.include?(1), [1, { a: 1 }].include?(a: 1)
+p(([1, 2].include? rescue $!), ([1, 2].include?(1, 2) rescue $!), [1, 2].include?(*[2], **{}))
+### array_literal_include_own_equal
+class E
+  def initialize(n) = @n = n
+  def ==(o) = (puts "#{@n} == #{o.class}"; @n == o)
+end
+e = E.new(1)
+p [e, 2].include?(1), [2, e].include?(1), [1, 2].include?(e), [2, 1].include?(e), [:a, nil, 1.5, "a"].include?(e), [e].include?(e)
+s = "a".dup; def s.==(o) = (puts "own"; true)
+p [s, 1].include?("b"), ["b", s].include?("c"), ["b"].include?(s)
+class T < String; def ==(o) = (puts "T"; true); end
+p [T.new("a")].include?("z"), ["a"].include?(T.new("z"))
+class C; def to_str = "a"; def ==(o) = (puts "C"; true); end
+p ["a"].include?(C.new)
+### array_literal_hash
+def h(*a) = a.hash
+big = 2**70; s = "abc"
+p [1].hash == h(1), [1, 2].hash == h(1, 2), [1, 2.5, :a].hash == h(1, 2.5, :a), [s, "é", 1, big].hash == h(s, "é", 1, big), [1, 2, 3, 4].hash == h(1, 2, 3, 4)
+p [1, 2, 3, 4, 5].hash == h(1, 2, 3, 4, 5), [nil, true].hash == h(nil, true), [[1], { a: 1 }].hash == h([1], { a: 1 }), [0.0].hash == h(0.0), [-0.0].hash == h(-0.0), [1].hash == [1.0].hash
+p [1, 2].hash == [2, 1].hash, ["a", 1].hash == ["a".dup, 1].hash, [1, nil].hash == [1].hash, [Float::NAN].hash == [Float::NAN].hash
+class P
+  attr_reader :x, :y
+  def initialize(x, y) = (@x = x; @y = y)
+  def hash = [x, y].hash
+  def eql?(o) = x == o.x && y == o.y
+end
+p({ P.new(1, "a") => 1 }[P.new(1, "a")], { P.new(1, P.new(2, 3)) => 5 }[P.new(1, P.new(2, 3))], { [1, 2] => 3 }.key?([1, 2]))
+class Q; def hash = (puts "hash"; 5); end
+q = Q.new
+p [q, 1].hash == h(q, 1), [1, q].hash.class
+class Bad; def hash = "x"; end
+p(([1, Bad.new].hash rescue $!.class))
+a = []; a << a
+p [a, 1].hash == [a, 1].hash
+### array_literal_compare
+def c(a, b, x, y) = [a, b] <=> [x, y]
+[[1, 2, 1, 2], [1, 2, 1, 3], [2, 1, 1, 3], ["a", 1, "a", 2], ["b", 1, "a", 2], [:a, 1.5, :a, 1], [1, nil, 1, nil], [1, nil, 1, 2], [nil, 1, 1, 1], [1, "a", 1, 2],
+ [Float::NAN, 1, Float::NAN, 1], [1.0, 2, 1, 2.0], [2**70, 1, 2**70, 2], [[1], 2, [1], 3], [true, 1, true, 2], [0.0, 1, -0.0, 1]].each { |a| p c(*a) }
+p [1] <=> [1, 2], [1, 2] <=> [1], [2] <=> [1, 2], [] <=> [1], [1] <=> [], [1] <=> 1, [1, 2] <=> nil, ([1] <=> [*[1], 2])
+V = Struct.new(:a, :b) { include Comparable; def <=>(o) = [a, b] <=> [o.a, o.b] }
+p [V[2, "a"], V[1, "b"], V[1, "a"]].sort.map(&:to_a), V[1, 2] < V[1, 3]
+class W; attr_reader :n; def initialize(n) = @n = n; def <=>(o) = (puts "W"; n <=> o.n); end
+p [1, W.new(2)] <=> [1, W.new(1)], [W.new(1), W.new(2)].max.n
+### array_literal_order_of_evaluation
+def t(x) = (print x, " "; x)
+p [t(1), t(2)].max, [t(1), t(2), t(3)].include?(t(1)), [t(1), t(2)].hash.class, ([t(1), t(2)] <=> [t(3), t(4)]), [t("a"), t(nil)].include?(t(:x))
+x = 1
+p [x, x = 5].max, [x, (x += 1), x].min, [1, x].include?(x = 9), x
+p [1, 2].include?((t(7); 2)), ([1, 2].include?(raise("arg")) rescue $!)
+def early = [1, (return 5)].max
+p early, [1, 2, 3].map { |v| [v, 2].max }, [1, 2].each { |v| break [v, 9].max }
+i = 0; i = [i, 4].max while i < 3
+p i
+### array_literal_redefined_later
+def all(a, b) = [[a, b].max, [a, b].min, [a, b].include?(a), ([a, b] <=> [b, a]), [a, b].hash.class]
+p all(1, 2)
+class Array
+  def max = :own_max
+end
+p all(1, 2), [3, 4].max
+class Array
+  alias include? any?
+  define_method(:min) { :own_min }
+  def <=>(o) = :own_cmp
+  def hash = "h"
+end
+p all(1, 2)
+### array_literal_prepended
+def all(a, b) = [[a, b].max, [a, b].min, [a, b].include?(5)]
+p all(1, 2)
+module M; end
+Array.prepend M
+p all(1, 2)
+module N; def max = [:n, super]; end
+module M; def include?(x) = [:m, super]; end
+p all(1, 2)
+Array.prepend N
+p all(1, 2)
+### array_literal_equal_redefined
+def all(a, b) = [[a, b].max, [a, b].min, [a, b].include?(b), ([a, b] <=> [b, a])]
+p all(1, 2), all("a", "b"), all(:a, :b), all(1.5, 2.5)
+class Integer; def ==(o) = false; end
+p all(1, 2)
+### array_literal_string_equal_redefined
+def all(a, b) = [["a", "b"].include?(a), [a, 1].include?(b), [:a].include?(a)]
+p all("b", "c")
+class String; def ==(o) = true; end
+p all("b", "c")
+### array_literal_hash_redefined
+def h(a) = [a, 1].hash == [a, 1].hash
+p h("a"), h(1), h(:a)
+class String; def hash = rand(1 << 60); end
+p h("a")
+class Symbol; def hash = rand(1 << 60); end
+p h(:a)
+### array_literal_refined
+module R
+  refine(Array) { def max = :refined; def include?(x) = :refined_include }
+  refine(Integer) { def <=>(o) = 0 }
+end
+p [1, 2].max
+using R
+p [1, 2].max, [1, 2].include?(1), [1, 2].min, [1, 2].hash.class
+### array_literal_in_fiber
+f = Fiber.new { [Fiber.yield(1), Fiber.yield(2)].max + ([1, Fiber.yield(3)].include?(Fiber.yield(4)) ? 100 : 0) }
+p f.resume, f.resume(5), f.resume(7), f.resume(8), f.resume(8)
+g = Fiber.new { ([Fiber.yield(1), 2] <=> [3, Fiber.yield(2)]).to_s + [Fiber.yield(3)].hash.class.to_s }
+p g.resume, g.resume(3), g.resume(1), g.resume(1)
+### uncaught_array_literal_own_order
+class A
+  def <=>(o)
+    raise "in order"
+  end
+end
+def cmp(a) = [a, 1] <=> [a.dup, 2]
+def low(a) = [1, a, a].min rescue p($!.class)
+low(A.new)
+cmp(A.new)
+### array_literal_trace
+class Array; end
+calls = []
+t = TracePoint.new(:c_call) { |tp| calls << tp.method_id }
+t.enable { [1, 2].max; [1, 2].min }
+p calls - [:max, :min]
+### array_literal_send_and_method
+p [1, 2].send(:max), [1, 2].method(:max).call, [1, 2].public_send(:include?, 1), [1, 2].then { _1.max }
+p defined?([1, 2].max), ([1, 2].max if true), [[1, 2].max, [3, 4].min].max, [[1, [2, 3].max].min, 0].max
+r = ([1, 2].max; [2, 3].hash; [1].include?(2); 5)
+p r, [1, 2].max == 2 ? :y : :n, (:y if [1, 2].include?(2)), (:y unless [1, 2].include?(3)), ![1, 2].include?(3)
+### array_literal_private
+def try = (yield rescue [$!.class, $!.message])
+def all = [try { [1, 2].max }, try { [1, 2].min }, try { [1, 2].include?(1) }, try { [1, 2].hash.class }, try { [1, 2] <=> [1, 3] }]
+p all
+class Array; private :max; protected :include?; end
+p all, [3, 4].send(:max)
+class Array; public :max; private :min, :hash, :<=>; end
+p all
+### array_literal_private_in_module
+def biggest = ([1, 2].max rescue [$!.class, $!.message])
+module M; def max = super; end
+module N; end
+Array.prepend N
+p biggest
+module N; def max = 5; private :max; end
+p biggest
+### array_literal_private_after_prepend
+def smallest = ([1, 2].min rescue $!.class)
+class Array; private_class_method :new; end
+p smallest
+Array.class_eval { private :min }
+p smallest

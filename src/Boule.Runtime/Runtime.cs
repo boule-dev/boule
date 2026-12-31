@@ -4933,6 +4933,8 @@ public static partial class RT
             LookForOwnToS();
         else if (n == "===" && MayGiveCaseEq(k))
             LookForOwnCaseEq();
+        else if (MayBeOnLiterals(k, n))
+            LookForOwnOnLiterals();
     }
 
     /// <summary>From now on, compiled code calls the methods for operators on numbers and arrays.</summary>
@@ -4987,10 +4989,11 @@ public static partial class RT
     /// <summary>Forgets what the prelude has defined.</summary>
     public static void ForgetRedefined()
     {
-        BopRedef = eqRedefined = notRedefined = caseEqRedefined = freezeDefined = anyToAry = ownToS = false;
+        BopRedef = eqRedefined = notRedefined = caseEqRedefined = freezeDefined = anyToAry = ownToS = ownOnLiterals = false;
         stringFreeze = CString.M["freeze"];
         plainToS = Array.ConvertAll(WithPlainToS, c => c.Find("to_s"));
         plainCaseEq = Array.ConvertAll(WithPlainCaseEq, c => c.Find("==="));
+        plainOnLiterals = Array.ConvertAll(onLiterals, CArray.Find);
     }
 
     static Code stringFreeze; // Boule's own String#freeze

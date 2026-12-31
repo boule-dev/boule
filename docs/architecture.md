@@ -341,6 +341,20 @@ one a call finds, the code compares, and the ordinary call follows if it is anot
 - Not in the async bodies for Fibers, where refinements are active, in methods that use `$~`, or with `--debug`.
 - `BOULE_ATTRIBUTES=0` compiles without this.
 
+## Calls on array literals
+
+`[a, b].max` is how Ruby programs take the larger of two values, and `[x, y].hash` is how they write `hash`. The Array would be thrown away at once, so
+`max`, `min`, `include?`, `hash` and `<=>` on a literal of up to eight elements work on the elements (`ArrayLiterals.cs` in both projects). CRuby has
+instructions for most of these, too.
+
+- The elements and the argument are evaluated first, in Ruby's order. Then `OrderOf`, `EqualTo` or `HashOfElements` looks at them. These know only
+  numbers, Symbols, Strings, `nil`, `true` and `false`, and never call a method of the program. For anything else, and for NaN, they give up, and an
+  ordinary call follows, with an Array of the values that are there already. So errors, backtraces and own methods are as without this.
+- `HashOfElements` has to give the same number as `ContainerHash`, because the same key can come from either.
+- `RT.NeedsNoArray` is false once Array finds another one of the five methods (`LookForOwnOnLiterals`), operators are redefined or a TracePoint waits for calls.
+- `[:a, :b].include?(x)` with only literals does not even load them into variables, and takes the same frozen String each time.
+- Not with a block, `&.`, a splat or keywords, nor where refinements are active.
+
 ## Typed loops
 
 A `Value` in a local takes 16 bytes and every operation has to look at its type. In a loop with enough arithmetic, `while` or a call that became a
