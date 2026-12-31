@@ -333,7 +333,7 @@ public static partial class RT
                     return OfException(o);
                 var shape = o.Shape;
                 foreach (var name in shape.Names)
-                    Add(name, o.Slot(shape.Idx[name]).Get());
+                    Add(name, o.Slot(shape.Find(name)).Get());
             }
             else
                 foreach (var (name, x) in OtherIv(v, all => all.ToArray()) ?? [])
@@ -346,7 +346,7 @@ public static partial class RT
             var all = new List<(string, Value)>();
             var shape = o.Shape;
             Value backtrace = BacktraceOf(o) is { } lines ? lines : Nil;
-            if (shape.Idx.ContainsKey("@__msg"))
+            if (shape.Find("@__msg") >= 0)
             {
                 all.Add(("mesg", IvAt(o, "@__msg")));
                 all.Add(("bt", backtrace));
@@ -361,7 +361,7 @@ public static partial class RT
                     : name;
                 if (inData != null && !IsSkipped(inData))
                     all.Add((inData, IvAt(o, name)));
-                if (name == "@__args" && !shape.Idx.ContainsKey("@__private"))
+                if (name == "@__args" && shape.Find("@__private") < 0)
                     all.Add(("private_call?", false));
             }
             if (IvAt(o, TraceVar).O is Trace)
