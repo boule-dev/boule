@@ -1,0 +1,180 @@
+### lifetime_of_variables
+# An object that a variable of a running method has must not be collected, also when nothing reads the variable any more. Only optimised code could lose it,
+# so each method runs often first, with time for .NET to compile it again.
+require "weakref"
+$now = false
+def dead?(w) = $now && (GC.start; !w.weakref_alive?)
+def nothing(*) = nil
+def made = (o = Object.new; nothing(o); o)
+
+def variable = (o = Object.new; w = WeakRef.new(o); dead?(w))
+def string = (o = "a" + "b"; w = WeakRef.new(o); dead?(w))
+def changed = (o = 1; o = Object.new; w = WeakRef.new(o); dead?(w))
+def operator = (o = [1]; o += [2]; w = WeakRef.new(o); dead?(w))
+def difference = (o = [1, 2] - [1]; w = WeakRef.new(o); dead?(w))
+class Part
+  def +(other) = Part.new
+  def *(other) = self
+  def coerce(other) = [Part.new, self]
+end
+def factor = (o = Part.new + 1; w = WeakRef.new(o); nothing(2 * o); dead?(w))
+def pairs = (o, n = Object.new, 2; w = WeakRef.new(o); nothing(3 * n); dead?(w))
+def several = ((o, w) = [Object.new].then { |(x)| [x, WeakRef.new(x)] }; dead?(w))
+def parameter_(o, w) = dead?(w)
+def parameter = parameter_(*Object.new.then { [it, WeakRef.new(it)] })
+def optional_(w, o = made) = (w = WeakRef.new(o); dead?(w))
+def optional = optional_(nil)
+def rest_(*o) = (w = WeakRef.new(o); dead?(w))
+def rest = rest_(1, 2)
+def keyword_(o:) = (w = WeakRef.new(o); dead?(w))
+def keyword = keyword_(o: Object.new)
+def block_parameter = [Object.new].each { |o| w = WeakRef.new(o); return dead?(w) }
+def block_variable = 1.times { o = Object.new; w = WeakRef.new(o); return dead?(w) }
+def block_value = [1].map { o = Object.new; w = WeakRef.new(o); next dead?(w) }.first
+def own_block = proc { o = Object.new; w = WeakRef.new(o); dead?(w) }.call
+def around_block = (o = Object.new; w = WeakRef.new(o); [1].map { dead?(w) }.first)
+def used_in_block = (o = Object.new; w = WeakRef.new(o); 1.times { nothing(o) }; dead?(w))
+def captured = (o = Object.new; w = WeakRef.new(o); nothing(proc { o }); dead?(w))
+def with_ensure
+  o = Object.new
+  w = WeakRef.new(o)
+  begin
+    raise "x" if $now
+  ensure
+    return dead?(w)
+  end
+end
+def with_rescue
+  o = Object.new
+  w = WeakRef.new(o)
+  begin
+    raise "x" if $now
+  rescue
+    dead?(w)
+  end
+end
+def endless_while
+  o = Object.new
+  w = WeakRef.new(o)
+  n = 0
+  while true
+    r = dead?(w)
+    1.times { return r } if (n += 1) > 2
+  end
+end
+def flag_while
+  goes = true
+  o = Object.new
+  w = WeakRef.new(o)
+  n = 0
+  while goes
+    r = dead?(w)
+    raise StopIteration if (n += 1) > 2 && r
+    return false if n > 2
+  end
+end
+def endless_loop
+  o = Object.new
+  w = WeakRef.new(o)
+  n = 0
+  loop do
+    r = dead?(w)
+    return r if (n += 1) > 2
+  end
+end
+def with_retry
+  n = 0
+  o = Object.new
+  w = WeakRef.new(o)
+  begin
+    r = dead?(w)
+    raise "again" if (n += 1) < 3
+    r
+  rescue
+    retry
+  end
+end
+class Myself
+  def look = (w = WeakRef.new(self); dead?(w))
+end
+def itself_ = Myself.new.look
+def in_fiber = Fiber.new { o = Object.new; w = WeakRef.new(o); Fiber.yield; dead?(w) }.then { |f| f.resume; f.resume }
+eval "def large = (o = Object.new; w = WeakRef.new(o); #{"nothing(1, 2, [3]);" * 3000} dead?(w))"
+
+names = %i[variable string changed operator difference factor pairs several parameter optional rest keyword block_parameter block_variable block_value own_block around_block used_in_block captured
+           with_ensure with_rescue endless_while flag_while endless_loop with_retry itself_ in_fiber]
+4.times { names.each { |n| 60.times { __send__(n) } }; 60.times { large }; sleep 0.3 }
+$now = true
+(names << :large).each { |n| puts "#{n} #{5.times.count { __send__(n) }}" }
+### lifetime_in_temporary_objects
+# The same for the instance variables of an object that is only used by small methods, see test/differential/cases/temporary_objects.txt
+require "weakref"
+$now = false
+def dead?(w) = $now && (GC.start; !w.weakref_alive?)
+class Pair
+  attr_reader :a, :b
+  def initialize(a, b)
+    @a = a
+    @b = b
+  end
+  def sum = @a + 1
+  def both(w)
+    x = @a
+    dead?(w) ? 1 : 0
+  end
+  def with(other) = other.sum + @a
+  def later(w) = dead?(w) ? @a : 0
+end
+def new_one = (o = Object.new; [o, WeakRef.new(o)])
+def variable = ((o, w) = new_one; p = Pair.new(1, o); o = nil; p.sum; dead?(w))
+def method = ((o, w) = new_one; p = Pair.new(1, o); o = nil; p.both(w) == 1)
+def without_variable
+  w = nil
+  Pair.new(1, Object.new.tap { w = WeakRef.new(it) }).both(w) == 1
+end
+def argument = ((o, w) = new_one; p = Pair.new(1, o); o = nil; Pair.new(2, 3).with(p); dead?(w))
+def made = ((o, w) = new_one; p = Pair.new(1, o); o = nil; p.sum; [p].size; dead?(w))
+def endless
+  o, w = new_one
+  p = Pair.new(1, o)
+  o = nil
+  n = 0
+  while true
+    p.sum
+    r = dead?(w)
+    return r if (n += 1) > 2
+  end
+end
+def in_block = 1.times { o, w = new_one; p = Pair.new(1, o); o = nil; p.sum; return dead?(w) }
+names = %i[variable method without_variable argument made endless in_block]
+4.times { names.each { |n| 60.times { __send__(n) } }; sleep 0.3 }
+$now = true
+names.each { |n| puts "#{n} #{5.times.count { __send__(n) }}" }
+### lifetime_of_files
+# the same for what the system closes with the object
+require "socket"
+require "tempfile"
+$now = false
+def pipe
+  r, w = IO.pipe
+  return r.close unless $now
+  GC.start
+  r.read_nonblock(1, exception: false)
+end
+def sockets
+  a, b = UNIXSocket.pair
+  return a.close unless $now
+  GC.start
+  a.read_nonblock(1, exception: false)
+end
+def temporary
+  t = Tempfile.new("x")
+  path = t.path
+  return unless $now
+  GC.start
+  sleep 0.01
+  File.exist?(path)
+end
+4.times { 60.times { pipe; sockets; temporary }; sleep 0.3 }
+$now = true
+p Array.new(5) { pipe }.uniq, Array.new(5) { sockets }.uniq, Array.new(5) { temporary }.uniq

@@ -684,6 +684,7 @@ sealed partial class Fn
         else if (body != null)
             S(body);
         g.MarkLabel(c.Nxt);
+        KeepVariables(s);
         cx.RemoveAt(cx.Count - 1);
         s = outer;
         StartBlock(around);

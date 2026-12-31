@@ -2914,6 +2914,7 @@ sealed partial class Fn
     /// <param name="error">What $! becomes at the target, for one inside of the code that handles an error.</param>
     void JumpOut(int depth, Label t, LocalBuilder error = null)
     {
+        KeepInPlace(); // their ends are not on the way
         LocalBuilder outer = null;
         for (int i = cx.Count - 1; i >= Math.Max(depth, around); i--)
         {
@@ -2992,17 +2993,7 @@ sealed partial class Fn
         ret = g.DeclareLocal(V);
         retL = g.DefineLabel();
         failL = g.DefineLabel();
-        string[] locals = s.N switch
-        {
-            DefNode d => d.locals,
-            BlockNode b => b.locals,
-            LambdaNode b => b.locals,
-            ProgramNode p => p.locals,
-            ClassNode c => c.locals,
-            ModuleNode m => m.locals,
-            SingletonClassNode c => c.locals,
-            _ => [],
-        };
+        var locals = LocalsOf(s);
         Mark((s.N as Node)?.Line ?? 0, s.N as Node);
         if (s.N is ProgramNode { WantsTraces: true })
             R("NeedTraces");
@@ -3173,6 +3164,7 @@ sealed partial class Fn
         CheckReturned(ret);
         g.MarkLabel(failL);
         EndTrace();
+        KeepUntilTheEnd();
         L(ret);
         g.Emit(Ret);
         LeaveWithError();
@@ -4080,6 +4072,7 @@ sealed partial class Fn
                 break;
             case RedoNode:
             {
+                KeepAllVariables();
                 R("Poll");
                 if (LoopIx() is >= 0 and var i)
                     JumpOut(i + 1, cx[i].Redo);
@@ -4093,6 +4086,7 @@ sealed partial class Fn
             case RetryNode:
             {
                 int i = cx.FindLastIndex(c => c.Rty);
+                KeepAllVariables();
                 R("Poll");
                 JumpOut(i + 1, cx[i].Entry, cx[i].Outer);
                 Dead();
@@ -5505,6 +5499,7 @@ sealed partial class Fn
             RIn("Part");
         if (A && (n is SelfNode || !IsLit(n))) // here the call can suspend, in StrCat it cannot
         {
+            g.NeedPlace(); // the statement begins with the array, and the JIT makes one of its own for that
             R("PartAsync");
             g.Emit(Call, Aw);
         }
@@ -6494,6 +6489,8 @@ sealed partial class Fn
             g.Emit(Br, c.Nxt);
         g.MarkLabel(top);
         g.MarkLabel(c.Redo);
+        if (MayBeEndless(p, until))
+            KeepAllVariables();
         Poll();
         CountBranch(loop, 0);
         if (body != null)

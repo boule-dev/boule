@@ -75,6 +75,7 @@ public class RBasic
 [System.Diagnostics.DebuggerDisplay("{Inspect,nq}")]
 public struct Value
 {
+    /// <summary>Compiled code reads this itself, the only field for which that is allowed, so it has to stay as it is.</summary>
     public RBasic O;
 
     [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]

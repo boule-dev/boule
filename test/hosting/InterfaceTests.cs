@@ -252,6 +252,7 @@ public class InterfaceTests
             .MemberReferences.Where(h => reader.GetMemberReference(h).Parent.Kind == HandleKind.TypeReference)
             .Select(h => assembly.ManifestModule.ResolveMember(MetadataTokens.GetToken(h)))
             .Where(m => m.Module.Assembly == typeof(RT).Assembly || m.Module.Assembly == typeof(RubyEngine).Assembly)
+            .Where(m => m is not FieldInfo { Name: nameof(Value.O) } || m.DeclaringType != typeof(Value)) // the only field, see Lifetimes.cs
             .ToList();
         // a library has one more DLL inside for each of its files
         foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith("boule/il/")))
