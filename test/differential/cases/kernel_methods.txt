@@ -220,3 +220,40 @@ p e == o, e == 1, e == e.dup, ArgumentError.new("a") == ArgumentError.new("a"), 
   p o.clone(freeze: false).frozen?, o.clone(freeze: true).frozen?
   p((o.send(:initialize_clone, k.new, freeze: 5) rescue $!.message), (o.send(:initialize_clone, o, foo: 5) rescue $!.message), (o.send(:initialize_clone) rescue $!.message))
 end
+
+### block_given_of_kernel
+# as the gem builder asks, whose class is a BasicObject
+class Bare < BasicObject
+  def top = ::Kernel::block_given?
+  def dot = ::Kernel.block_given?
+  def named(&b) = ::Kernel.block_given?
+  def inner = [1].map { ::Kernel.block_given? }
+  def passed(...) = top(...)
+end
+b = Bare.new
+%i[top dot named inner passed].each { |m| p [m, b.__send__(m) {}, b.__send__(m), b.__send__(m, &nil)] }
+p b.top {}, b.top, b.inner {}, b.inner, b.passed {}, b.passed
+class Plain
+  def named = Kernel.block_given?
+  def each = Kernel.block_given? ? yield(1) : :none
+  def each_top = ::Kernel.block_given? ? yield(1) : :none
+  def if_none = (return :none unless ::Kernel::block_given?; yield 2)
+  def in_eval = eval("Kernel.block_given?")
+  def later = -> { Kernel.block_given? }
+  define_method(:defined) { Kernel.block_given? }
+end
+o = Plain.new
+p o.named {}, o.named, o.each { _1 + 1 }, o.each, o.each_top { _1 + 1 }, o.each_top, o.if_none { _1 + 1 }, o.if_none
+p o.in_eval {}, o.in_eval, o.later {}.call, o.later.call, o.defined {}, o.defined
+p Kernel.block_given?, ::Kernel.block_given?
+p((Kernel.block_given?(1) rescue $!.class))
+s = 0
+1000.times { s += o.each { |x| x } + o.each_top { |x| x } }
+p s
+# another constant with that name
+class Other
+  module Kernel; def self.block_given? = :other; end
+  def named = Kernel.block_given?
+  def top = ::Kernel.block_given?
+end
+p Other.new.named {}, Other.new.top {}, Other.new.top

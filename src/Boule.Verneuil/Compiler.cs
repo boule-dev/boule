@@ -1543,6 +1543,10 @@ public sealed class Compiler
             : default;
     }
 
+    /// <summary>Whether it is `block_given?`, also with Kernel in front, which can be another constant if there is no `::`.</summary>
+    internal static bool AsksForBlock(CallNode c) =>
+        c is { name: "block_given?", arguments: null, block: null } && (c.receiver == null || IsKernel(c.receiver));
+
     internal static bool IsKernel(Node n) => n is ConstantReadNode { name: "Kernel" } or ConstantPathNode { parent: null, name: "Kernel" };
 
     /// <summary>
@@ -2595,6 +2599,15 @@ sealed partial class Fn
         }
         else
             g.Emit(Ldarg_2);
+    }
+
+    /// <summary>What `block_given?` answers.</summary>
+    void HasBlock()
+    {
+        Blk();
+        g.Emit(Ldnull);
+        g.Emit(Cgt_Un);
+        R("Bool");
     }
 
     void K(object o) => g.Emit(Ldsfld, Measures ? null : C.Const(o));
@@ -7950,17 +7963,11 @@ sealed partial class Fn
             Fr(held);
             return;
         }
-        // Not `Kernel`, which can be a constant of the program
-        if (c.receiver is null or ConstantPathNode { parent: null, name: "Kernel" } && c.block == null && av.Length == 0)
+        // Not `Kernel`, which can be a constant of the program: that is decided where it is called
+        if (Compiler.AsksForBlock(c) && c.receiver is not ConstantReadNode)
         {
-            if (c.receiver == null && c.name == "block_given?")
-            {
-                Blk();
-                g.Emit(Ldnull);
-                g.Emit(Cgt_Un);
-                R("Bool");
-                return;
-            }
+            HasBlock();
+            return;
         }
         if (
             c.block == null
@@ -8116,7 +8123,7 @@ sealed partial class Fn
             CountBranch(original, 0);
         }
         if (
-            c is { receiver: ConstantReadNode { name: "Kernel" }, block: null, name: "__method__" or "__callee__" }
+            c is { receiver: ConstantReadNode { name: "Kernel" }, block: null, name: "__method__" or "__callee__" or "block_given?" }
             && av.Length == 0
         )
         {
@@ -8128,8 +8135,13 @@ sealed partial class Fn
             R("ConstAt");
             R("CaseEq");
             g.Emit(Brfalse, own);
-            Home();
-            R(c.name == "__callee__" ? "CalleeName" : "MethName");
+            if (c.name == "block_given?")
+                HasBlock();
+            else
+            {
+                Home();
+                R(c.name == "__callee__" ? "CalleeName" : "MethName");
+            }
             St(res);
             g.Emit(Br, done);
             g.MarkLabel(own);
