@@ -28,6 +28,14 @@ sealed partial class Fn
             Home,
             Result;
 
+        /// <summary>Self, if it is an object that is not made. Then there is no Home: it is this method of the site.</summary>
+        public TemporaryObject Temporary;
+        public FieldBuilder Site;
+        public int Method;
+
+        /// <summary>Where the result goes instead, if that is such an object.</summary>
+        public TemporaryObject Into;
+
         /// <summary>Where a return goes, and where a break in the block does, past the check of what the method returns.</summary>
         public Label End,
             Left;
@@ -60,9 +68,7 @@ sealed partial class Fn
         {
             g.Emit(Ldsfld, site);
             L(r);
-            if (!own)
-                Self();
-            R(own ? "Look" : "LookFrom");
+            LookFrom(own);
         }
         if (p != null && !C.InPrelude)
         {
@@ -106,20 +112,11 @@ sealed partial class Fn
             found = g.DeclareLocal(typeof(Code));
             g.Emit(Ldsfld, site);
             L(r);
-            if (!own)
-                Self();
-            R(own ? "Look" : "LookFrom");
+            LookFrom(own);
             St(found);
-            L(found);
-            if (C.Saving)
-                g.Emit(Isinst, C.ClassOf(method.Method.Def));
-            else
-            {
-                K(method.Method.Def);
-                g.Emit(Call, typeof(RT).GetMethod(nameof(RT.Runs)));
-            }
+            Compare(found, method.Method);
             g.Emit(Brfalse, other);
-            MethodInPlace(c, method, found, r, ts, result);
+            MethodInPlace(c, method, found, r, [.. ts.Select(t => new Operand(t, null, false))], result);
             g.Emit(Br, end);
             g.MarkLabel(other);
         }
@@ -129,7 +126,23 @@ sealed partial class Fn
         g.MarkLabel(end);
     }
 
-    void MethodInPlace(CallNode c, LoopPlan.Callee method, LocalBuilder home, LocalBuilder r, LocalBuilder[] ts, LocalBuilder result)
+    /// <summary>Whether a call has found the method that the code here is from.</summary>
+    void Compare(LocalBuilder found, KnownMethod method)
+    {
+        L(found);
+        if (C.Saving)
+            g.Emit(Isinst, C.ClassOf(method.Def));
+        else
+        {
+            K(method.Def);
+            g.Emit(Call, typeof(RT).GetMethod(nameof(RT.Runs)));
+        }
+    }
+
+    /// <param name="result">Null if nobody wants it, or if it goes into another object.</param>
+    /// <param name="on">Self, if it is an object that is not made.</param>
+    /// <param name="index">The number of the method in its site.</param>
+    void MethodInPlace(CallNode c, LoopPlan.Callee method, LocalBuilder home, LocalBuilder r, Operand[] ts, LocalBuilder result, TemporaryObject on = null, int index = 0, TemporaryObject into = null)
     {
         var d = method.Def;
         var (at, around, outer) = (line, inBlock, callee);
@@ -141,6 +154,10 @@ sealed partial class Fn
             Pass = method.Pass,
             Self = r,
             Home = home,
+            Temporary = on,
+            Site = on?.SiteField,
+            Method = index,
+            Into = into,
             Result = result,
             End = g.DefineLabel(),
             Left = g.DefineLabel(),
@@ -177,24 +194,39 @@ sealed partial class Fn
         var typed = method.Method.Def.parameters as ParametersNode;
         for (int i = 0; i < required.Length; i++)
         {
-            Check(typed.requireds[i], required[i], ts[i]);
-            StL(required[i], 0, ts[i]);
+            if (ts[i].Object is { } object_)
+            {
+                temporaries[new(s, required[i])] = object_;
+                continue;
+            }
+            Check(typed.requireds[i], required[i], ts[i].Value);
+            StL(required[i], 0, ts[i].Value);
         }
         for (int i = 0; i < (ps?.optionals.Length ?? 0); i++)
         {
             var o = (OptionalParameterNode)ps.optionals[i];
             bool isGiven = required.Length + i < ts.Length;
-            var given = isGiven ? ts[required.Length + i] : ET(o.value);
+            var given = isGiven ? ts[required.Length + i].Value : ET(o.value);
             if (isGiven)
                 Check(typed.optionals[i], o.name, given);
             StL(o.name, 0, given);
-            if (!ts.Contains(given))
+            if (!isGiven)
                 Fr(given);
         }
-        E(d.body);
-        St(result);
+        if (into != null)
+            Into(into, d.body, true);
+        else if (result == null)
+            S(d.body);
+        else
+        {
+            E(d.body);
+            St(result);
+        }
         g.MarkLabel(me.End);
-        CheckReturned(result);
+        if (into != null)
+            into.Sure = false;
+        if (result != null)
+            CheckReturned(result);
         g.MarkLabel(me.Left);
         (s, callee, C.File) = (me.Outside, outer, me.OutsideFile);
         StartBlock(around);

@@ -323,6 +323,28 @@ one a call finds, the code compares, and the ordinary call follows if it is anot
 - Not done: operators such as an own `+` and `[]`, which have a path of their own for numbers and arrays; more than one guess for a call.
 - `BOULE_SMALL=0` compiles without this.
 
+## Objects that are not made
+
+In `(a + b).dot(c)` the vector of `a + b` is gone after the call. Such an object stays in local variables of .NET: one for each instance variable, and the class.
+.NET can do this itself only if no path, however rare, gives the object to a method that is not inlined, which compiled Ruby code nearly always has.
+
+- `Temporaries` guesses from the AST which `X.new` this is worth for: the class has a small `initialize` that sets up to six variables for certain, and the object is only used by
+  small methods of its class, its `attr_reader`s, or as an argument of such methods. It can be kept in a variable, also one that a loop sets again, and be what a small method returns.
+  `KnownClass` knows the classes of the program. Methods can have 16 calls and instance variables here instead of 8, and all of it together 100 for each method or block with such calls.
+- The methods become part of the caller as in "Small methods", so constants, RBS checks and backtraces work the same way.
+- `TemporaryObject` (`TemporaryObjects.cs`) emits the code. Its state is 0 once the object exists, or else the value of `MethodEpoch` for which `RT.StaysLocal` found
+  that `new` is Ruby's own and each method is the expected one, and public where it has to be. Before each method the code compares that number with the current one. So a method that changes
+  meanwhile, also in another thread, is called with a real object.
+- **The guess does not have to be right.** Whatever needs the object as a value, such as `self` as an argument, a `case` or an unknown method, calls `Load`, which makes it with the variables that it has
+  so far (`RT.Made0` to `RT.Made6`). From then on the code uses it, and it is the same one everywhere.
+- What rarely happens is one call that is not inlined (`RT.Call0` and so on). Else the JIT would run out of inlining, and all of the method would get slower.
+- An operator on something unknown is taken for a method of such a class only if the argument is a temporary object, or if the result is used with a method that numbers do not have. Else code with numbers would get slower.
+- The first `ObjectSpace.each_object` or `trace_object_allocations` ends all this for the program (`RT.MakeAllObjects`), and so does a TracePoint for calls while it is active.
+  `each_object` does not find what is in local variables at the time of that first call.
+- Not in the async bodies for Fibers: there each call that may wait takes much code, and the first run of a method took seconds.
+- Not done: an `initialize` or a method with more than three arguments or with a block, and blocks that keep the object. A DLL, also one of the compile cache, knows only the classes in its own file.
+- `BOULE_TEMPORARIES=0` compiles without this. The snippets are in `test/differential/cases/temporary_objects.txt`.
+
 ## Attributes
 
 `b.x` and `b.x = 1` read and assign the slot of the variable themselves if the method is one of `attr_accessor` and the like, without calling it (`Attributes.cs`).

@@ -116,7 +116,7 @@ sealed partial class Fn
         g.MarkLabel(other);
         g.Emit(Ldsfld, site);
         L(r);
-        Self();
+        SelfToLook(found.Fcall);
         if (value != null)
             L(value);
         R(calls);

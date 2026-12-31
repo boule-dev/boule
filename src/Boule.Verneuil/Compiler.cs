@@ -320,12 +320,17 @@ public sealed class Compiler
         /// <summary>The same for attributes.</summary>
         public Attributes Attributes;
 
+        /// <summary>The same for the classes of objects that are not made.</summary>
+        public KnownClass.All Classes;
+
         /// <summary>For a DLL, the classes of methods, some before they are compiled.</summary>
         public Dictionary<DefNode, TypeBuilder> Methods = new();
     }
 
     /// <summary>The methods that can become part of this code, null for those that all files share.</summary>
     internal Dictionary<string, List<KnownMethod>> Known => mod.Known;
+
+    internal KnownClass.All Classes => mod.Classes ?? KnownClass.OfProgram;
 
     internal Attributes AttributeNames => mod.Attributes ?? Attributes.OfProgram;
 
@@ -334,6 +339,7 @@ public sealed class Compiler
     /// <summary>For a typed loop: the object of which a call probably reads an attribute, or null.</summary>
     internal Node ReadsOf(Node n) =>
         n is CallNode { arguments: null, block: null } c
+        && !Temporaries.Reads(c.receiver)
         && (c.Flags & (CallNodeFlags.SAFE_NAVIGATION | CallNodeFlags.ATTRIBUTE_WRITE)) == 0
         && IsAttribute(c.name)
             ? c.receiver ?? self
@@ -1038,6 +1044,22 @@ public sealed class Compiler
                 g.Emit(Ldstr, s.Type);
                 g.Emit(Newobj, Constructor(t, typeof(string), typeof(string)));
                 break;
+            case TemporarySite s:
+                g.Emit(Ldstr, s.Variables);
+                g.Emit(Newobj, Constructor(t, typeof(string)));
+                foreach (var (name, def, variable, own) in s.All)
+                {
+                    g.Emit(Ldstr, name);
+                    if (def != null)
+                        g.Emit(Ldtoken, (Type)def);
+                    else if (variable != null)
+                        g.Emit(Ldstr, variable);
+                    else
+                        g.Emit(Ldnull);
+                    g.Emit(own ? Ldc_I4_1 : Ldc_I4_0);
+                    g.Emit(Call, Method(t, def != null ? "WithCode" : "With"));
+                }
+                break;
             case CaseTable cases:
                 g.Emit(Ldstr, cases.Values);
                 g.Emit(Newobj, Constructor(t, typeof(string)));
@@ -1164,9 +1186,10 @@ public sealed class Compiler
             if (root is ProgramNode methods && CanHaveLoops && !InPrelude)
             {
                 if (save != null)
-                    (mod.Known, mod.Attributes) = (new(), new());
+                    (mod.Known, mod.Attributes, mod.Classes) = (new(), new(), new());
                 AttributeNames.Note(root);
                 KnownMethod.Note(methods, File, mod.Known);
+                KnownClass.Note(methods, File, Classes, save != null);
             }
             FindScopes(root);
         }
@@ -1346,10 +1369,13 @@ public sealed class Compiler
                 }
                 s.EnvC = et.DefineDefaultConstructor(MethodAttributes.Public);
             }
+        Temporaries.Find(root);
     }
 
     readonly List<(Scope, TypeBuilder)> envs = new();
     internal LoopPlan Plan;
+    Temporaries temporaries;
+    internal Temporaries Temporaries => temporaries ??= new(this);
     SmallMethods small;
     internal SmallMethods Small => small ??= new(this);
 
@@ -2107,7 +2133,16 @@ public sealed class Compiler
                 large = mb;
             starts[asy ? 1 : 0] = fn.BlockStarts;
             if (!asy)
-                blocks = fn.InlineBlocks; // both variants have the same ones
+                blocks = fn.InlineBlocks;
+            else if (!blocks.Select(Place).SequenceEqual(fn.InlineBlocks.Select(Place)))
+            {
+                // the async body has others, since it makes all objects ("Objects that are not made" in docs/architecture.md): they come after those of the ordinary one
+                int first = blocks.Count;
+                blocks.AddRange(fn.InlineBlocks.Select(b => b.Outer < 0 ? b : b with { Outer = b.Outer + first }));
+                starts[1] = [.. fn.BlockStarts.Select(x => (x.Offset, x.Block < 0 ? -1 : x.Block + first))];
+            }
+
+            static InlineBlock Place(InlineBlock b) => b with { SiteType = "", SiteField = "" };
             if (pieces != null)
             {
                 foreach (var (index, lines) in pieces.Lines)
@@ -2566,7 +2601,9 @@ sealed partial class Fn
 
     void Self()
     {
-        if (callee != null)
+        if (callee?.Temporary is { } object_)
+            Load(object_);
+        else if (callee != null)
             L(callee.Self);
         else
             g.Emit(Ldarg_1);
@@ -2574,6 +2611,13 @@ sealed partial class Fn
 
     void Home()
     {
+        if (callee is { Home: null })
+        {
+            g.Emit(Ldsfld, callee.Site);
+            I(callee.Method);
+            R("CodeOf");
+            return;
+        }
         if (callee != null)
         {
             L(callee.Home);
@@ -2780,7 +2824,9 @@ sealed partial class Fn
 
     void LdL(string n, Scope q)
     {
-        if (q.F.TryGetValue(n, out var f))
+        if (TemporaryOf(n, q) is { } object_)
+            Load(object_);
+        else if (q.F.TryGetValue(n, out var f))
         {
             if (IsLazy(q, out var h))
             {
@@ -2820,7 +2866,12 @@ sealed partial class Fn
         if (TypedVariable(n, d) != null)
             throw new InvalidOperationException($"TypePlan has missed an assignment to {n}, line {line}");
         var q = At(d);
-        if (q.F.TryGetValue(n, out var f))
+        if (TemporaryOf(n, q) is { } object_)
+        {
+            L(v);
+            StoreObject(object_);
+        }
+        else if (q.F.TryGetValue(n, out var f))
         {
             var end = g.DefineLabel();
             if (IsLazy(q, out var h))
@@ -3529,6 +3580,9 @@ sealed partial class Fn
             case ParenthesesNode { body: { } x }:
                 S(x);
                 break;
+            case LocalVariableWriteNode { depth: 0 } x when TemporaryOf(x.name, s) is { } object_:
+                Into(object_, x.value, true);
+                break;
             case MultiWriteNode x:
                 Multi(x, false);
                 break;
@@ -3738,9 +3792,7 @@ sealed partial class Fn
                 LdL("it", 0);
                 break;
             case InstanceVariableReadNode x:
-                K(new IvSite(x.name));
-                Self();
-                R("IvGet");
+                Iv(x.name);
                 break;
             case GlobalVariableReadNode x:
                 UseMatchFor(x.name);
@@ -4716,6 +4768,8 @@ sealed partial class Fn
 
     void Iv(string n)
     {
+        if (callee?.Temporary is { } object_ && ReadVariable(object_, n))
+            return;
         K(new IvSite(n));
         Self();
         R("IvGet");
@@ -4841,6 +4895,13 @@ sealed partial class Fn
 
     void RetN(ReturnNode x)
     {
+        if (callee?.Into is { } into && x.arguments is ArgumentsNode { arguments: [not (SplatNode or KeywordHashNode) and var only] })
+        {
+            Into(into, only, true);
+            JumpOut(callee.Depth, callee.End);
+            Dead();
+            return;
+        }
         ArgV(x.arguments);
         if (returns != null)
         {
@@ -4856,7 +4917,10 @@ sealed partial class Fn
     {
         if (callee != null)
         {
-            St(callee.Result);
+            if (callee.Into is { } into)
+                StoreObject(into);
+            else
+                St(callee.Result);
             JumpOut(callee.Depth, callee.End);
             Dead();
             return;
@@ -5198,6 +5262,8 @@ sealed partial class Fn
 
     void IvS(string n, LocalBuilder v)
     {
+        if (callee?.Temporary is { } object_ && WriteVariable(object_, n, v))
+            return;
         K(new IvSite(n));
         Self();
         L(v);
@@ -7239,10 +7305,14 @@ sealed partial class Fn
         K(C.File == FrameInfo.Prelude && !AskedOf.Contains(n) ? new Site(n) : new Site(n, fcall, vcall, fresh));
         L(r);
         if (s.Refined)
+        {
             Home();
-        if (!fcall) // whether it may call a protected method depends on self
-            Self();
-        R("Look" + (s.Refined ? "In" : "") + (fcall ? "" : "From"));
+            if (!fcall) // whether it may call a protected method depends on self
+                Self();
+            R(fcall ? "LookIn" : "LookInFrom");
+        }
+        else
+            LookFrom(fcall);
         if (!Cmp.ContainsKey(n) && !Ari.ContainsKey(n)) // no such operator sets $~
             GiveCell();
     }
@@ -8001,7 +8071,7 @@ sealed partial class Fn
             R("VisibilityAround");
             return;
         }
-        if (OnArrayLiteral(c))
+        if (OnArrayLiteral(c) || OnTemporary(c))
             return;
         if (Compiler.MaySetVisibility(c) && av[0] is not HeldNode && !InMethod && C.File != FrameInfo.Prelude)
         {

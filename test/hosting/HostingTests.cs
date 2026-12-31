@@ -351,7 +351,7 @@ public class HostingTests
     [InlineData("def self.ml_boom(*) = DotNet::System::Int32.parse('no')\nself\n .itself\n .ml_boom\n .itself", 4)]
     [InlineData("def self.ml_kw(a:, b:) = DotNet::System::Int32.parse('no')\n1\nml_kw(\n a: 1,\n b: 2)", 3)]
     [InlineData("def self.ml_blk(&b) = b.call\nx = 1\nml_blk do\n x\n DotNet::System::Int32.parse(\n 'no')\nend", 3)]
-    [InlineData("class Plus\n def +(o) = DotNet::System::Int32.parse('no')\nend\nx = Plus.new +\n 1 +\n 2", 4)]
+    [InlineData("class Plus\n def +(*) = DotNet::System::Int32.parse('no')\nend\nx = Plus.new +\n 1 +\n 2", 4)]
     public void CallsOverSeveralLinesHaveTheLineRubyGives(string code, int line)
     {
         FormatException thrown = null;
