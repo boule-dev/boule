@@ -1,0 +1,200 @@
+### adjacent_strings
+# The parser marks each part as frozen, but that says nothing about the whole string
+def show(name, s)
+  frozen = s.frozen?
+  s << "!"
+  p [name, frozen, s, s.encoding]
+rescue FrozenError => e
+  p [name, frozen, e.message]
+end
+def adjacent = "a" "b"
+def heredoc = <<~TEXT
+  one
+    two
+TEXT
+2.times do
+  show :adjacent, adjacent
+  show :heredoc, heredoc
+end
+p adjacent.equal?(adjacent), heredoc.equal?(heredoc)
+show :lines, "a" \
+  'b'
+show :raw, <<~'TEXT'
+  one\n
+
+  two
+TEXT
+show :one_line, <<~TEXT
+  one
+TEXT
+show :dash, <<-TEXT
+  one
+  two
+  TEXT
+show :interpolated, <<~TEXT
+  one #{1}
+  two
+TEXT
+show :three, "a" 'b' "c"
+show :empty, "" ""
+show :other_letters, "é" "ü"
+show :plus, +"a" "b"
+show :minus, -("a" "b")
+show :dup, ("a" "b").dup
+show :default, ->(s = "a" "b") { s }.()
+{ "a" "b" => 1 }.each_key { |key| show :key, key }
+key = "a" "b"
+h = { key => 1 }
+show :key_of_hash, h.keys[0]
+show :key_after, key
+h["c" "d"] = 2
+p h["ab"], h["c" "d"], h.keys.map(&:frozen?)
+show :eval, eval('"a" "b"')
+show :eval_heredoc, eval("<<~X\n  a\n  b\nX\n")
+show :eval_frozen, eval("# frozen_string_literal: true\n'a' 'b'")
+show :eval_not_frozen, eval("# frozen_string_literal: false\n'a' 'b'")
+show :word, %w[a\ b c][0]
+show :word_in_parts, %W[a#{1}b c][0]
+show :command, `echo a`
+show :array, ["a" "b", "c"][0]
+case "ab"
+when "a" "b" then puts "when"
+end
+
+### adjacent_strings_frozen
+# frozen_string_literal: true
+def show(name, s)
+  frozen = s.frozen?
+  s << "!"
+  p [name, frozen, s, s.encoding]
+rescue FrozenError => e
+  p [name, frozen, e.message]
+end
+def adjacent = "a" "b"
+def heredoc = <<~TEXT
+  one
+    two
+TEXT
+2.times do
+  show :adjacent, adjacent
+  show :heredoc, heredoc
+end
+p adjacent.equal?(adjacent), heredoc.equal?(heredoc)
+show :lines, "a" \
+  'b'
+show :raw, <<~'TEXT'
+  one\n
+
+  two
+TEXT
+show :one_line, <<~TEXT
+  one
+TEXT
+show :dash, <<-TEXT
+  one
+  two
+  TEXT
+show :interpolated, <<~TEXT
+  one #{1}
+  two
+TEXT
+show :three, "a" 'b' "c"
+show :empty, "" ""
+show :other_letters, "é" "ü"
+show :plus, +"a" "b"
+show :minus, -("a" "b")
+show :dup, ("a" "b").dup
+show :default, ->(s = "a" "b") { s }.()
+{ "a" "b" => 1 }.each_key { |key| show :key, key }
+key = "a" "b"
+h = { key => 1 }
+show :key_of_hash, h.keys[0]
+show :key_after, key
+h["c" "d"] = 2
+p h["ab"], h["c" "d"], h.keys.map(&:frozen?)
+show :eval, eval('"a" "b"')
+show :eval_heredoc, eval("<<~X\n  a\n  b\nX\n")
+show :eval_frozen, eval("# frozen_string_literal: true\n'a' 'b'")
+show :eval_not_frozen, eval("# frozen_string_literal: false\n'a' 'b'")
+show :word, %w[a\ b c][0]
+show :word_in_parts, %W[a#{1}b c][0]
+show :command, `echo a`
+show :array, ["a" "b", "c"][0]
+case "ab"
+when "a" "b" then puts "when"
+end
+
+### adjacent_strings_not_frozen
+# frozen_string_literal: false
+def show(name, s)
+  frozen = s.frozen?
+  s << "!"
+  p [name, frozen, s, s.encoding]
+rescue FrozenError => e
+  p [name, frozen, e.message]
+end
+def adjacent = "a" "b"
+def heredoc = <<~TEXT
+  one
+    two
+TEXT
+2.times do
+  show :adjacent, adjacent
+  show :heredoc, heredoc
+end
+p adjacent.equal?(adjacent), heredoc.equal?(heredoc)
+show :lines, "a" \
+  'b'
+show :raw, <<~'TEXT'
+  one\n
+
+  two
+TEXT
+show :one_line, <<~TEXT
+  one
+TEXT
+show :dash, <<-TEXT
+  one
+  two
+  TEXT
+show :interpolated, <<~TEXT
+  one #{1}
+  two
+TEXT
+show :three, "a" 'b' "c"
+show :empty, "" ""
+show :other_letters, "é" "ü"
+show :plus, +"a" "b"
+show :minus, -("a" "b")
+show :dup, ("a" "b").dup
+show :default, ->(s = "a" "b") { s }.()
+{ "a" "b" => 1 }.each_key { |key| show :key, key }
+key = "a" "b"
+h = { key => 1 }
+show :key_of_hash, h.keys[0]
+show :key_after, key
+h["c" "d"] = 2
+p h["ab"], h["c" "d"], h.keys.map(&:frozen?)
+show :eval, eval('"a" "b"')
+show :eval_heredoc, eval("<<~X\n  a\n  b\nX\n")
+show :eval_frozen, eval("# frozen_string_literal: true\n'a' 'b'")
+show :eval_not_frozen, eval("# frozen_string_literal: false\n'a' 'b'")
+show :word, %w[a\ b c][0]
+show :word_in_parts, %W[a#{1}b c][0]
+show :command, `echo a`
+show :array, ["a" "b", "c"][0]
+case "ab"
+when "a" "b" then puts "when"
+end
+
+### adjacent_strings_other_encodings
+# encoding: euc-jp
+s = "a" "b"
+s << "c"
+p s, s.encoding
+binary = "\xff" "\xfe"
+binary << "a"
+p binary.bytes, binary.encoding
+unicode = "\u00e9" "\u00fc"
+unicode << "a"
+p unicode, unicode.encoding

@@ -3604,7 +3604,7 @@ sealed partial class Fn
                     {
                         Line = x.Line,
                         Flags =
-                            first.Flags
+                            (first.Flags & ~(StringFlags.FROZEN | StringFlags.MUTABLE)) // the parser marks each part as frozen
                             | ((x.Flags & InterpolatedStringNodeFlags.FROZEN) != 0 ? StringFlags.FROZEN : 0)
                             | ((x.Flags & InterpolatedStringNodeFlags.MUTABLE) != 0 ? StringFlags.MUTABLE : 0),
                         unescaped = x.parts.SelectMany(q => ((StringNode)q).unescaped).ToArray(),
