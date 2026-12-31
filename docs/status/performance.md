@@ -133,6 +133,8 @@ objects for a while are slower, up to 3 times. `DOTNET_GCGen0MaxBudget=0` in the
 Objects of 85 KB to 4 MB, such as long Strings, are no longer collected together with the oldest ones. Programs that make many of them are faster, but one that does little else than keep them took 1.2 to 2.5 times as long
 ([large objects](../architecture.md#large-objects)).
 
+Classes, structs and methods that a program makes while it runs and no longer uses are freed. The machine code of methods from strings, as with `class_eval`, is not: .NET cannot unload it.
+
 ## Things that were tried and rejected
 
 - **DLR CallSite**: about 2.5x slower than an inline cache in emitted IL.

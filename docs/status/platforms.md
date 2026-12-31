@@ -29,7 +29,7 @@ What C extensions need is in [gems](../gems.md#c-extensions).
 
 ## Alpine Linux
 
-It needs the packages `libstdc++` and, for names of time zones, `tzdata`. `boule gem install` compiles C extensions there after 0.1.0-preview.2. Where CRuby itself behaves differently with musl, such as in `String#crypt`,
+It needs the packages `libstdc++` and, for names of time zones, `tzdata`. `boule gem install` compiles C extensions there. Where CRuby itself behaves differently with musl, such as in `String#crypt`,
 Boule does the same.
 
 - If a Fiber scheduler has `address_resolve`, `Addrinfo.getaddrinfo` with a name that it resolves gives no entry for `SOCK_RAW`, but a canonical name. Numeric addresses are as in CRuby
