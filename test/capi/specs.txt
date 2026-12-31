@@ -1,6 +1,6 @@
 # The examples of ruby/spec's optional/capi that Boule fails, for specs.py. Those with "IL:" fail only in extensions compiled to IL, and those with "macOS IL:" only there on macOS.
 
-# Boule has these later or never: rb_tracepoint_*, rb_thread_create, rb_debug_inspector_*, dummy encodings
+# Boule does not have these: rb_debug_inspector_* and dummy encodings
 C-API Debug function rb_debug_inspector_open creates a debug context and calls the given callback
 C-API Debug function rb_debug_inspector_frame_self_get returns self
 C-API Debug function rb_debug_inspector_frame_class_get returns the frame class
@@ -10,14 +10,6 @@ C-API Debug function rb_debug_inspector_frame_iseq_get returns an InstructionSeq
 C-API Debug function rb_debug_inspector_backtrace_locations returns an array of Thread::Backtrace::Location
 C-API Encoding function rb_define_dummy_encoding defines the dummy encoding
 C-API Encoding function rb_define_dummy_encoding returns the index of the dummy encoding
-C-API Thread function rb_thread_create creates a new thread
-C-API Thread function rb_thread_create handles throwing an exception in the thread
-C-API Thread function rb_thread_create sets the thread's group
-CApiTracePointSpecs rb_tracepoint_new returns a tracepoint object
-CApiTracePointSpecs rb_tracepoint_new traces lines when given RUBY_EVENT_LINE
-CApiTracePointSpecs rb_tracepoint_disable disables an enabled TracePoint
-CApiTracePointSpecs rb_tracepoint_enable enables a disabled TracePoint
-CApiTracePointSpecs rb_tracepoint_enabled_p returns correct enabled status
 
 # The C array of an Array and the C text of a String are copies. What C writes to an Array is only seen through rb_ary_store and the like
 C-API Array function RARRAY_PTR allows assigning to the elements of the C array

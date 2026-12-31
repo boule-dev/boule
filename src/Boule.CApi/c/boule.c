@@ -1608,7 +1608,7 @@ void rb_glob(const char *pattern, void (*f)(const char *path, VALUE data, void *
   VALUE all = CALL(rb_cDir, "glob", 1, rb_str_new_cstr(pattern));
   for (long i = 0; i < RARRAY_LEN(all); i++) {
     VALUE path = rb_ary_entry(all, i);
-    f(StringValueCStr(path), data, rb_ascii8bit_encoding());
+    f(StringValueCStr(path), data, (void *)rb_ascii8bit_encoding());
   }
 }
 
@@ -1886,3 +1886,4 @@ const signed char ruby_digit36_to_number_table[] = {
 };
 
 #include "methods.c"
+#include "trace.c"

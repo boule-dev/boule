@@ -8,7 +8,8 @@ namespace Boule.CApi;
 static unsafe class Layout
 {
     const ulong Frozen = 1 << 11,
-        Shareable = 1 << 8;
+        Shareable = 1 << 8,
+        Singleton = 1 << 13; // RUBY_FL_SINGLETON
 
     /// <summary>FL_USER0 to 19, which an extension can use as it likes in its own objects.</summary>
     internal const ulong UserFlags = 0xFFFFF000;
@@ -33,7 +34,7 @@ static unsafe class Layout
             RArray => 7,
             RHash => 8,
             DataObject d => d.Untyped ? 12 : TypedData,
-            RClass c => c.IsMod ? 3u : 2u,
+            RClass c => c.IsMod ? 3 : c.IsSing ? 2 | Singleton : 2,
             RBig => 10,
             BoxedFloat => 4,
             RMatch => 13,
