@@ -686,7 +686,12 @@ void Init_stackprof(void)
     "selector/lib/io/event/selector.rb": """module IO::Event
   module Selector
     class EPoll; end
-    class Select; end
+    class Select
+      def initialize = @interrupt = self
+      def signal = puts("signal")
+      def select = wakeup
+      def wakeup = false
+    end
     def self.default(env = ENV) = env["IO_EVENT_SELECTOR"] ? const_get(env["IO_EVENT_SELECTOR"]) : EPoll
     def self.nonblock(io) = raise
   end
@@ -927,6 +932,8 @@ STEPS = [
     ("selector", "boule gem build io-event.gemspec && boule gem install --local io-event-0.1.0.gem", 0, ["1 gem installed"]),
     (".", "boule -e 'require \"io/event/selector\"; S = IO::Event::Selector; p S.default, S.default({\"IO_EVENT_SELECTOR\" => \"EPoll\"}), S.nonblock($stdin) { 1 }'", 0,
      ["IO::Event::Selector::Select\nIO::Event::Selector::EPoll\n1\n"]),
+    # a thread that is about to wait has to be woken up, too
+    (".", "boule -e 'require \"io/event/selector\"; s = IO::Event::Selector::Select.new; p s.select, Thread.new { s.wakeup }.value'", 0, ["signal\nfalse\ntrue\n"]),
     ("console", "boule gem build io-console.gemspec && boule gem install --local io-console-0.9.6.gem", 0, ["1 gem installed", "!WARNING:  Boule"]),
     ("console", "boule app.rb", 0, ['IO::Console::Mode\nNotImplementedError\n"0.9.6"\nfalse\n1\ntrue\nfalse\n"unknown tty type: :x"\n255\n(1/2)\nfalse\n(51/2)\n0\n']),
     ("console", "boule -rio/console -e 'p IO::ConsoleMode::VERSION, $stdin.respond_to?(:input_pending?)'", 0, ['"0.8.2"', "false"]),
