@@ -40,7 +40,7 @@ def declared():
 
 
 # clang does not say what these stand for in the type of a function
-names = dict.fromkeys(["VALUE", "ID", "size_t", "st_index_t", "rb_event_flag_t"], "long") | {"unsigned long long": "long"}
+names = dict.fromkeys(["VALUE", "ID", "size_t", "st_index_t", "rb_event_flag_t"], "long") | {"unsigned long long": "long", "rb_internal_thread_specific_key_t": "int"}
 
 
 ON_WINDOWS = {"boule_socket_of", "boule_socket_number", "boule_socket_forget"}  # only c/windows.c calls these

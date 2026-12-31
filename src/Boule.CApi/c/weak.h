@@ -153,6 +153,7 @@
 #pragma weak rb_deprecate_constant
 #pragma weak rb_detach_process
 #pragma weak rb_dir_getwd
+#pragma weak rb_during_gc
 #pragma weak rb_each
 #pragma weak rb_econv_append
 #pragma weak rb_econv_asciicompat_encoding
@@ -496,6 +497,10 @@
 #pragma weak rb_obj_singleton_methods
 #pragma weak rb_p
 #pragma weak rb_pipe
+#pragma weak rb_postponed_job_preregister
+#pragma weak rb_postponed_job_register
+#pragma weak rb_postponed_job_register_one
+#pragma weak rb_postponed_job_trigger
 #pragma weak rb_proc_arity
 #pragma weak rb_proc_call_kw
 #pragma weak rb_proc_call_with_block_kw
@@ -503,6 +508,16 @@
 #pragma weak rb_proc_lambda_p
 #pragma weak rb_proc_times
 #pragma weak rb_process_status_wait
+#pragma weak rb_profile_frame_absolute_path
+#pragma weak rb_profile_frame_base_label
+#pragma weak rb_profile_frame_classpath
+#pragma weak rb_profile_frame_first_lineno
+#pragma weak rb_profile_frame_full_label
+#pragma weak rb_profile_frame_label
+#pragma weak rb_profile_frame_method_name
+#pragma weak rb_profile_frame_path
+#pragma weak rb_profile_frame_qualified_method_name
+#pragma weak rb_profile_frame_singleton_method_p
 #pragma weak rb_provide
 #pragma weak rb_provided
 #pragma weak rb_ractor_local_storage_ptr
@@ -727,6 +742,7 @@
 #pragma weak ruby_getcwd
 #pragma weak ruby_glob
 #pragma weak ruby_malloc_add_size_overflow
+#pragma weak ruby_native_thread_p
 #pragma weak ruby_scan_digits
 #pragma weak ruby_scan_hex
 #pragma weak ruby_scan_oct

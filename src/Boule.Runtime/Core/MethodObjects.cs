@@ -388,6 +388,8 @@ public static partial class RT
             ? new("<internal:prelude>", line, null)
         : null;
 
+    internal static Signature LineOf(Code m) => PlaceOf(m);
+
     static Value LocationOf(Signature s) => s == null ? Nil : new RArray([V(s.File), (long)s.Line]);
 
     /// <summary>

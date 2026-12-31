@@ -214,7 +214,7 @@ public static partial class RT
     }
 
     /// <summary>A constant of just this class, without loading anything. If an autoload waits for its file, v is the Autoload.</summary>
-    static bool PeekOwnConst(RClass c, string n, out Value v)
+    internal static bool PeekOwnConst(RClass c, string n, out Value v)
     {
         while (c.K.TryGetValue(n, out v))
         {

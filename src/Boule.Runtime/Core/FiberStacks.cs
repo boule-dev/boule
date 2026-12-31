@@ -23,6 +23,9 @@ sealed class FiberStack
 
     readonly Turn callee = new();
 
+    /// <summary>The one that its Fiber belongs to, or null.</summary>
+    internal ThreadObj Thread => fiber?.Thread;
+
     /// <summary>For the thread that runs the Fibers.</summary>
     internal Turn Caller { get; } = new();
     FiberObj fiber,
@@ -113,11 +116,15 @@ sealed class FiberStack
     {
         here = this;
         SetStack(Size);
+        ThreadObj.Tell(this, true);
         while (true)
         {
             while (!callee.Take(IdleTime))
                 if (Reserve())
+                {
+                    ThreadObj.Tell(this, false);
                     return;
+                }
             state.Restore();
             next = fiber.Step();
             fiber = null;
