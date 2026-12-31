@@ -3200,6 +3200,110 @@ sealed partial class Fn
             else
                 Fr(t);
         }
+        // Keywords that are missing or unknown are errors before any default value runs, so those that can do or see anything come later.
+        var later = new List<(OptionalKeywordParameterNode Default, string Name, LocalBuilder Given)>();
+        bool early = p.optionals.Any(o => !IsHarmless(((OptionalParameterNode)o).value)) && kw;
+        if (early)
+            Keywords();
+        void Keywords()
+        {
+            foreach (var k in p.keywords.OrderBy(k => k is OptionalKeywordParameterNode))
+            {
+                var nm = k is OptionalKeywordParameterNode ok
+                    ? ok.name
+                    : ((RequiredKeywordParameterNode)k).name;
+                var t = T();
+                var have = g.DefineLabel();
+                if (named)
+                {
+                    g.Emit(Ldarg_3);
+                    g.Emit(Ldloca, kh);
+                }
+                else
+                    L(kh);
+                Str(nm);
+                g.Emit(Ldloca, t);
+                R(named ? "KwGet" : "KwTake");
+                LocalBuilder given = null;
+                if (k is OptionalKeywordParameterNode { value: var value } && !IsHarmless(value) && !Compiler.IsRepeated(p, k, nm))
+                {
+                    given = g.DeclareLocal(typeof(bool));
+                    g.Emit(Dup);
+                    g.Emit(Stloc, given);
+                }
+                if (Types?.Of(k) != null)
+                {
+                    var no = g.DefineLabel();
+                    g.Emit(Brfalse, no);
+                    Check(k, nm + ":", t);
+                    g.Emit(Br, have);
+                    g.MarkLabel(no);
+                }
+                else
+                    g.Emit(Brtrue, have);
+                if (given != null)
+                {
+                    later.Add(((OptionalKeywordParameterNode)k, nm, given));
+                    Nl();
+                    St(t);
+                }
+                else if (k is OptionalKeywordParameterNode o)
+                {
+                    E(o.value);
+                    St(t);
+                }
+                else if (named)
+                {
+                    KeywordsOf();
+                    Str(string.Join(',', p.keywords.SkipWhile(q => q != k).OfType<RequiredKeywordParameterNode>().Select(q => q.name)));
+                    R("KwMissingIn");
+                }
+                else if (p.keywords.SkipWhile(q => q != k).OfType<RequiredKeywordParameterNode>().Skip(1).ToArray() is { Length: > 0 } more)
+                { // name all that are missing
+                    L(kh);
+                    Str(nm + "," + string.Join(",", more.Select(q => q.name)));
+                    R("KwMissingOf");
+                }
+                else
+                {
+                    Str(nm);
+                    R("KwMissing");
+                }
+                g.MarkLabel(have);
+                if (!Compiler.IsRepeated(p, k, nm))
+                    StL(nm, 0, t);
+                Fr(t);
+            }
+            void KeywordsOf()
+            {
+                g.Emit(Ldarg_3);
+                L(kh);
+            }
+            var known = string.Join(',', p.keywords.Select(Compiler.NameOf));
+            if (p.keyword_rest is KeywordRestParameterNode kr)
+            {
+                if (named)
+                {
+                    KeywordsOf();
+                    Str(known);
+                    R("KwRest");
+                    St(kh);
+                }
+                Check(kr, "**" + kr.name, kh, each: true);
+                StL(Compiler.ArgumentName(p, kr), 0, kh);
+            }
+            else if (named && !fwd)
+            {
+                KeywordsOf();
+                Str(known);
+                R("KwDone");
+            }
+            else if (kw)
+            {
+                L(kh);
+                R("KwEnd");
+            }
+        }
         for (int i = 0; i < rq; i++)
         {
             int k = i;
@@ -3292,89 +3396,19 @@ sealed partial class Fn
                 p.posts[i]
             );
         }
-        // a missing one is an error before any default value runs
-        foreach (var k in p.keywords.OrderBy(k => k is OptionalKeywordParameterNode))
+        if (!early)
+            Keywords();
+        foreach (var (default_, name, given) in later)
         {
-            var nm = k is OptionalKeywordParameterNode ok
-                ? ok.name
-                : ((RequiredKeywordParameterNode)k).name;
-            var t = T();
             var have = g.DefineLabel();
-            if (named)
-            {
-                g.Emit(Ldarg_3);
-                g.Emit(Ldloca, kh);
-            }
-            else
-                L(kh);
-            Str(nm);
-            g.Emit(Ldloca, t);
-            R(named ? "KwGet" : "KwTake");
-            if (Types?.Of(k) != null)
-            {
-                var no = g.DefineLabel();
-                g.Emit(Brfalse, no);
-                Check(k, nm + ":", t);
-                g.Emit(Br, have);
-                g.MarkLabel(no);
-            }
-            else
-                g.Emit(Brtrue, have);
-            if (k is OptionalKeywordParameterNode o)
-            {
-                E(o.value);
-                St(t);
-            }
-            else if (named)
-            {
-                KeywordsOf();
-                Str(string.Join(',', p.keywords.SkipWhile(q => q != k).OfType<RequiredKeywordParameterNode>().Select(q => q.name)));
-                R("KwMissingIn");
-            }
-            else if (p.keywords.SkipWhile(q => q != k).OfType<RequiredKeywordParameterNode>().Skip(1).ToArray() is { Length: > 0 } more)
-            { // name all that are missing
-                L(kh);
-                Str(nm + "," + string.Join(",", more.Select(q => q.name)));
-                R("KwMissingOf");
-            }
-            else
-            {
-                Str(nm);
-                R("KwMissing");
-            }
-            g.MarkLabel(have);
-            if (!Compiler.IsRepeated(p, k, nm))
-                StL(nm, 0, t);
+            g.Emit(Ldloc, given);
+            g.Emit(Brtrue, have);
+            var t = T();
+            E(default_.value);
+            St(t);
+            StL(name, 0, t);
             Fr(t);
-        }
-        void KeywordsOf()
-        {
-            g.Emit(Ldarg_3);
-            L(kh);
-        }
-        var known = string.Join(',', p.keywords.Select(Compiler.NameOf));
-        if (p.keyword_rest is KeywordRestParameterNode kr)
-        {
-            if (named)
-            {
-                KeywordsOf();
-                Str(known);
-                R("KwRest");
-                St(kh);
-            }
-            Check(kr, "**" + kr.name, kh, each: true);
-            StL(Compiler.ArgumentName(p, kr), 0, kh);
-        }
-        else if (named && !fwd)
-        {
-            KeywordsOf();
-            Str(known);
-            R("KwDone");
-        }
-        else if (kw)
-        {
-            L(kh);
-            R("KwEnd");
+            g.MarkLabel(have);
         }
         foreach (var (target, value) in apart)
         {
@@ -5636,6 +5670,10 @@ sealed partial class Fn
 
     static bool IsLit(Node n) =>
         n is NilNode or IntegerNode or FloatNode or SymbolNode or TrueNode or FalseNode or SelfNode;
+
+    /// <summary>A default value that does the same whether it runs before or after others, and that nothing notices.</summary>
+    static bool IsHarmless(Node n) =>
+        IsLit(n) || n is StringNode or ArrayNode { elements.Length: 0 } or HashNode { elements.Length: 0 };
 
     /// <summary>For a KeywordHashNode: its Hash is the last element of an Array, not the keywords of a call.</summary>
     const uint InArray = 1u << 31;
