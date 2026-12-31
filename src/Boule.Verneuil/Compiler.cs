@@ -2036,7 +2036,7 @@ public sealed class Compiler
             {
                 Pieces Measured(bool keepsLoops)
                 {
-                    var all = new Pieces(t, label, asy, ordinary, keepsLoops);
+                    var all = new Pieces(t, label, body, asy, ordinary, keepsLoops);
                     var measured = new BodyWriter(null);
                     all.Begin(node, measured);
                     new Fn(this, measured, asy, s, ef, all).Body(ps, names, simple, body);
