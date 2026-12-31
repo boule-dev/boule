@@ -1,0 +1,47 @@
+### deep_recursion_in_fiber
+# Methods written in C# work differently in a Fiber. An error or a throw through thousands of them must not take longer with each, which made these take minutes
+class Deep
+  include Comparable
+  def initialize(n) = @n = n
+  def inner = Deep.new(@n - 1)
+  def inspect = @n == 0 ? $last.() : [inner].inspect
+  def hash = @n == 0 ? $last.() : [inner].hash
+  def to_s = @n == 0 ? $last.() : [inner].join
+  def message = nil
+  def <=>(other) = @n == 0 ? $last.() : [inner, inner].max && 0
+end
+def through_sort(n) = n == 0 ? $last.() : [2, 1].sort { through_sort(n - 1) }
+def through_class(n) = n == 0 ? $last.() : Class.new { Object.new.send(:through_class, n - 1) }
+def through_default(n) = n == 0 ? $last.() : Hash.new { through_default(n - 1) }.values_at(1)
+ways = {
+  inspect: ->(n) { Deep.new(n).inspect },
+  hash: ->(n) { Deep.new(n).hash },
+  join: ->(n) { Deep.new(n).to_s },
+  max: ->(n) { Deep.new(n) <=> 1 },
+  sort: ->(n) { through_sort(n) },
+  class: ->(n) { through_class(n) },
+  default: ->(n) { through_default(n) },
+}
+start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+ways.each do |name, way|
+  Fiber.new do
+    puts name
+    # an endless one. CRuby itself does not get out of the others
+    $last = nil
+    begin
+      way.(-1) if %i[sort class default].include?(name)
+    rescue SystemStackError => e
+      p e.class
+    end
+    $last = -> { raise "here" }
+    [1, 3, 9, 10, 100].each do |n|
+      way.(n)
+    rescue => e
+      lines = e.backtrace.map { |line| line[/\d+:in .*/] }.grep_v(/Array#(hash|max)/) # CRuby does not call these for a literal
+      p e.message, lines.first(12), lines.last(3) unless name == :class
+    end
+    $last = -> { throw :out, 5 }
+    p catch(:out) { way.(100) }
+  end.resume
+end
+p Process.clock_gettime(Process::CLOCK_MONOTONIC) - start < 30

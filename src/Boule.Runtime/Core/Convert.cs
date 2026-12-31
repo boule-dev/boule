@@ -220,7 +220,7 @@ public static partial class RT
         public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
         {
             Prepare(ref a);
-            return Waiting is { } w && Suspends(s, a.Length, a.Length > 0 ? a[0] : default) ? await w(s, b, a) : f(s, b, a);
+            return Waiting is { } w && Suspends(s, a.Length, a.Length > 0 ? a[0] : default) ? await Begun(w(s, b, a)) : f(s, b, a);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

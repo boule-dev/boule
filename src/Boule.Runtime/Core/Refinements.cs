@@ -375,7 +375,7 @@ public class Scoped : MN, ICallerAware
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
-        b != null && a.Length == 0 && Waiting is { } w ? await w(s, b, a) : CallN(s, b, a);
+        b != null && a.Length == 0 && Waiting is { } w ? await RT.Begun(w(s, b, a)) : CallN(s, b, a);
 }
 
 /// <summary>Kernel#respond_to?, which remembers its answers at a call site.</summary>

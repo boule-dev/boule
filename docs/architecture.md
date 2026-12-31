@@ -451,6 +451,10 @@ Fibers, `Code.Waiting`, in one of two ways:
   `Hash#key?` work so. The calls are the same ones in the same order, but all come before the method does anything. That is why it must not ask for more than
   the method does, and why `puts` and `print`, which write between two calls, are not made so. Each answer is used once: other code that runs meanwhile asks again.
 
+These versions are delegates, so each call has a `Task`, and an error comes out of that by a throw that copies all .NET has noted about its way so far. In a recursion through thousands of
+them that would take minutes. So `Begun` begins a new trace after a few times, as `Rethrow` does (see "Errors as results"). It does not help if the Fiber was suspended in the innermost one and
+the error comes after that.
+
 Both cost time when no object can suspend, so they first look for that (`Code.Needed`, `WaitingMethod`) and call the usual method then,
 as they do for a wrong number of arguments. Compiled code does the same for a value
 in a string, a key of a Hash literal and `case`. The versions are made with the first Fiber (`PrepareForFibers`), so a program without one does not pay.
