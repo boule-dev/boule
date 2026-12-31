@@ -344,7 +344,7 @@ public static partial class RT
             over == CHash
                 ? LoopMethods[site.Name] is LoopKind.Each or LoopKind.EachPair or LoopKind.EachKey or LoopKind.EachValue
                     or LoopKind.TransformValues or LoopKind.Select or LoopKind.Reject or LoopKind.Any
-                : over.M.Original(site.Name, out _);
+                : over.M.Original(site.Name, out _) && !(over == CRange && site.Name == "sum"); // Range#sum is only for sums without a block
         if (own)
             yield return $"{over.Name}#{site.Name}";
         else

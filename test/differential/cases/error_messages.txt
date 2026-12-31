@@ -302,3 +302,26 @@ line do
 end
 line { [5] =>
   [String] }
+### sum_places
+# an addition that fails is at the sum in backtraces, step by step, compiled and as a loop
+def shown = yield.then { "no error" } rescue "#{$!.message}: #{$!.backtrace.map { |x| x[/'(.*)'/, 1] }.take_while { |x| x !~ /levels/ }.join(" < ")}"
+class Bad; def +(o) = raise("in plus"); def coerce(o) = [self, o]; end
+class Sub < Array; end
+def s1 = [1, 2].sum { [1] }
+def s2 = [1.5, 2].sum { |x| x == 2 ? nil : x }
+def s3 = [1, 2].sum(nil) { 1 }
+def s4 = [1, 2].sum("") { |x| x }
+def s5 = [[1], 2].sum([]) { _1 }
+def s6 = [1, 2].sum(&:to_s)
+def s7 = Sub.new([1, 2]).sum { "a" }
+def s8 = [1, 2].sum { Bad.new }
+def s9 = [1, 2].sum { |x| [3, 4].sum { |y| x == 2 ? "a" : y } }
+def r1 = (1..2).sum { [1] }
+def r2 = (1..200).sum { |x| x == 150 ? "a" : x }
+def r3 = (1..2).sum(nil) { 1 }
+def r4 = ("a".."c").sum
+def r5 = (1..2).sum { raise "x" }
+def r6 = (1.0..2).sum { 1 }
+def h1 = { a: 1 }.sum { |k, v| [k] }
+def i1 = [[1], 2].inject(:+)
+%i[s1 s2 s3 s4 s5 s6 s7 s8 s9 r1 r2 r3 r4 r5 r6 h1 i1].each { |m| 3.times { puts "#{m} #{shown { send(m) }}" } }

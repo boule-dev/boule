@@ -519,6 +519,11 @@ sealed partial class Fn
                     g.Emit(Newobj, VO);
                     break;
                 case LoopKind.Sum:
+                {
+                    // for backtraces it is a part of the loop, like a block that has no frame of its own
+                    int around = f.inBlock;
+                    f.InlineBlocks.Add(new(around, line, "", site.DeclaringType.Name, site.Name, f.FileHere, g.Node));
+                    f.StartBlock(f.InlineBlocks.Count - 1);
                     f.L(all);
                     if (arguments.Length > 0)
                         f.L(arguments[0]);
@@ -528,7 +533,9 @@ sealed partial class Fn
                         g.Emit(Newobj, VL);
                     }
                     f.R("LoopSum");
+                    f.StartBlock(around);
                     break;
+                }
                 case LoopKind.Inject:
                     f.L(sum);
                     break;
