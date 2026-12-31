@@ -80,6 +80,6 @@ t(:sub) { T.regsub("\\1\\'".encode("UTF-16LE"), "日本".encode("UTF-16LE"), Reg
 
 t(:regions) { T.regions }
 T.errors.each { |e| t(:error) { e } }
-t(:syntax) { T.syntax }
+t(:syntax) { T.syntax } unless ENV["STATIC_CRUBY"] # it has no onig_copy_syntax and others like it
 ["abc", "aä日😀", "aä".encode("ISO-8859-1"), "a日b".encode("Windows-31J"), "a日😀".encode("UTF-16BE"), "a日".encode("UTF-32LE"), ""].each { |x| t([:characters, x.encoding]) { T.characters(x) } }
 t(:case_map) { [1 << 13, 1 << 14, 1 << 19, (1 << 13) | (1 << 15), 0].map { |f| T.case_map("aBcÄd", f) } }
