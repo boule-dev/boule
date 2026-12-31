@@ -654,6 +654,7 @@ false, as in CRuby for functions that a system lacks. No method returns a number
 - The small `Gem` lists CRuby's Bundler as a gem, too (`Gem::Specification.__bundler`), but without files for `require`. So `Gem.bin_path("bundler", "bundle")` gives its program, which `rails new` runs in a process of its own.
   Another version that is installed is not listed.
 - `Boule::EXTENSION_NOT_NEEDED` has the gems whose C extension is not compiled because Boule has a file in its place: `debug`, and `bootsnap`, where it is empty, as the gem requires the extension everywhere but only uses it in CRuby and TruffleRuby.
+- `mini_racer` loads its extension with a second one, by `dlopen`. `lib/boule/mini_racer.rb`, which runs after the gem's `version.rb`, takes the place of that. Like `sassc`, the gem finds the file by `RbConfig::CONFIG["DLEXT"]`, which is therefore `so.dll`.
 - `autoload` puts an `Autoload` object in the constant table, in place of the value. Only the functions in `Autoload.cs` may see one. While its file is
   loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
   do not cache constants.
@@ -897,7 +898,7 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   - `boule gem install` tries IL first. If a gem fails, `Ext::Builder` (`rubygems/defaults/boule.rb`) removes all files that this has made and starts again with `extconf.rb`, since what that finds out is different:
     now the libraries of the system count. Gems from one git repository share its directory, so they are compiled one after the other, and what was there before stays.
     `BOULE_C_EXTENSIONS` tells the programs that it starts which of the two it is, and `CCompiler.native_config` has the settings. mkmf puts options after CRuby's
-    headers, and Boule's have to come first, so they are in `CC`. `mkmf.rb` compiles Boule's part (`boule_api.o`) once for each `extconf.rb`; it is linked into the extension and into what `have_func` tries.
+    headers, and Boule's have to come first, so they are in `CC`. `mkmf.rb` compiles Boule's part (`boule_api.object`) once for each `extconf.rb`; it is linked into the extension and into what `have_func` tries.
   - `NativeEnvironment` passes changes of `ENV` on with `setenv`, since .NET keeps a copy of its own and libraries such as libpq read the environment. It starts with the first extension of this kind.
 
   Each call of the API takes about 20 ns more than in IL, where the JIT can often inline it.

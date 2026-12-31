@@ -61,6 +61,15 @@ else
   ENV["PKG_CONFIG_LIBDIR"] = "#{Boule::CCompiler.directory}/musl/lib/pkgconfig"
 end
 require "boule_mkmf"
+unless Boule::CCompiler.native?
+  MakeMakefile.prepend(Module.new do
+    # IL has the headers of aarch64, but no processor for the assembler code that this C file then has. It has plain C for others.
+    def create_makefile(target, ...)
+      $CPPFLAGS += " -U__aarch64__ -U__ARM_NEON" if target == "google/protobuf_c"
+      super
+    end
+  end)
+end
 if Boule::CCompiler.windows?
   MakeMakefile.prepend(Module.new do
     # With /bin/sh, make starts simple commands itself. On Windows it then leaves the \ in each word that Shellwords has quoted. Another name of the shell prevents that.

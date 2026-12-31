@@ -60,6 +60,48 @@ public static unsafe partial class Api
     /// <summary>Where the character starts that the byte at `at` belongs to.</summary>
     public static long boule_enc_start(long start, long at, long end, int i) => start + Encodings.At(i).CharacterStart(Bytes(start, end - start), (int)(at - start));
 
+    static readonly string[] ctypes = ["", "alpha", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper", "xdigit", "word", "alnum", "ascii"];
+    static readonly Value?[] ctypeRegexps = new Value?[ctypes.Length];
+
+    /// <summary>Whether a character belongs to a class of Onigmo (ONIGENC_CTYPE_x), as [[:alpha:]] and the others say.</summary>
+    public static int boule_enc_ctype(int code, int type, int i)
+    {
+        if (type == 0)
+            return code == '\n' ? 1 : 0;
+        if ((uint)type >= ctypes.Length || TextOf(code, i) is not { } text)
+            return 0;
+        var regexp = ctypeRegexps[type] ??= Send(CRegexp, "new", new RString($"[[:{ctypes[type]}:]]"));
+        return Truthy(Send(regexp, "match?", text)) ? 1 : 0;
+    }
+
+    /// <summary>A String with the character, in UTF-8 for UTF-16 and UTF-32, which no Regexp fits. Null if there is none.</summary>
+    static RString TextOf(int code, int i)
+    {
+        var e = Encodings.At(i);
+        if (!e.AsciiCompatible)
+            (e, i) = (REnc.Utf8, Encodings.IndexOf(REnc.Utf8));
+        return e.Encode((uint)code) is { } bytes ? new RString(bytes) { Enc = e } : null;
+    }
+
+    /// <summary>Writes the character at p as it is compared without case, and returns its new length.</summary>
+    public static int boule_enc_fold(long p, long n, long to, int i)
+    {
+        var e = Encodings.At(i);
+        var bytes = Bytes(p, n);
+        if (n == 1 && e.AsciiCompatible && bytes[0] < 0x80)
+        {
+            *(byte*)to = (byte)(bytes[0] is >= (byte)'A' and <= (byte)'Z' ? bytes[0] + 32 : bytes[0]);
+            return 1;
+        }
+        var s = new RString(bytes.ToArray()) { Enc = e };
+        if (Truthy(Send(s, "valid_encoding?")))
+            s = (RString)Send(s, "downcase", RSymbol.Get("fold")).O;
+        s = s.Settled;
+        var folded = s.B.AsSpan(0, s.L);
+        folded.CopyTo(new Span<byte>((void*)to, folded.Length));
+        return folded.Length;
+    }
+
     public static int boule_enc_dummy(int i) => Encodings.At(i).Dummy ? 1 : 0;
 
     public static long boule_enc_character(int code, int i) => Invoke(ToC((long)(uint)code), "chr", boule_encoding(i));

@@ -219,6 +219,18 @@ public static unsafe partial class Api
 
     public static int rb_keyword_given_p() => CallFrame.Current.Named ? 1 : 0;
 
+    /// <summary>Like rb_funcallv_public, only public methods.</summary>
+    public static long rb_funcall_with_block(long receiver, long id, int n, long a, long block)
+    {
+        var name = Id.At(id).Symbol;
+        var given = ToRuby(block).O as Proc;
+        if (ClassOf(ToRuby(receiver)).Find(name.Name) is { V: Vis.Public })
+            return ToC(Call(receiver, id, given, n, (long*)a));
+        long[] all = [ToC(name), .. new ReadOnlySpan<long>((long*)a, n)];
+        fixed (long* p = all)
+            return ToC(Call(receiver, Id.Of(RSymbol.Get("public_send")), given, all.Length, p));
+    }
+
     public static long rb_call_super(int n, long arguments) => rb_call_super_kw(n, arguments, 0);
 
     public static long rb_call_super_kw(int n, long arguments, int keywords)

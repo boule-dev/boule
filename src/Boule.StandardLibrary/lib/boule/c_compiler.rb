@@ -303,7 +303,7 @@ module Boule
     # Boule's part of an extension that is machine code: what it calls instead of a library of CRuby. It is linked into each, and into the programs that
     # have_func and the like try. Makes the file in the current directory, where the makefile will be.
     def compile_api
-      file = File.join(Dir.pwd, "boule_api.o")
+      file = File.join(Dir.pwd, "boule_api.object") # not .o: numo-narray compiles its files after a `make clean`, which deletes all of those
       sources = %w[boule native native_api].map { |x| "#{OWN}/#{x}.c" }
       command = [*cc.split, "-r", "-nostdlib", "-fPIC", "-O2", "-w", "-DBOULE_NATIVE", *include_options, *sources, "-o", file]
       system(*command) or raise Error, "#{cc} cannot compile Boule's part of an extension"
@@ -328,7 +328,7 @@ module Boule
         "host" => RbConfig::CONFIG["arch"], "host_alias" => "",
         # Some systems leave out libraries that nothing before them needs. hiredis-client names those of OpenSSL before its own archive
         "LDSHARED" => "$(CC) -shared -Wl,--no-as-needed #{api}", "LDSHAREDXX" => "$(CXX) -shared -Wl,--no-as-needed #{api}",
-        "TRY_LINK" => "$(CC) -o conftest $(INCFLAGS) $(CPPFLAGS) $(CFLAGS) $(src) #{api} $(LIBPATH) $(LDFLAGS) $(ARCH_FLAG) $(LOCAL_LIBS) $(LIBS)",
+        "TRY_LINK" => "$(CC) -o conftest $(INCFLAGS) $(CPPFLAGS) $(CFLAGS) $(src) -x none #{api} $(LIBPATH) $(LDFLAGS) $(ARCH_FLAG) $(LOCAL_LIBS) $(LIBS)",
         "CCDLFLAGS" => "-fPIC",
         "CFLAGS" => "$(CCDLFLAGS) $(cflags)",
         "CXXFLAGS" => "$(CCDLFLAGS) $(cxxflags)",

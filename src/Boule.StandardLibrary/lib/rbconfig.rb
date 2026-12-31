@@ -45,8 +45,8 @@ module RbConfig
     "build_os" => os,
     "EXEEXT" => windows ? ".exe" : "",
     "OBJEXT" => windows ? "obj" : "o",
-    "DLEXT" => windows ? "dll" : os.start_with?("darwin") ? "dylib" : "so",
-    "DLEXT2" => "so.dll", # C extensions that were compiled for Boule
+    "DLEXT" => "so.dll", # C extensions that were compiled for Boule. Some gems look for their own by this name
+    "DLEXT2" => windows ? "dll" : os.start_with?("darwin") ? "dylib" : "so",
     "SOEXT" => windows ? "dll" : os.start_with?("darwin") ? "dylib" : "so",
     "PATH_SEPARATOR" => File::PATH_SEPARATOR,
     "SHELL" => windows ? ENV["COMSPEC"].to_s : "/bin/sh",

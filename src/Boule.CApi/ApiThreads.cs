@@ -102,6 +102,15 @@ public static unsafe partial class Api
 
     public static void boule_check_file(long io, int reads, int writes) => CheckFile(ToRuby(io), reads != 0, writes != 0);
 
+    /// <summary>For rb_io_bufwrite.</summary>
+    public static void boule_write_bytes(long io, long p, long n)
+    {
+        var v = ToRuby(io);
+        CheckFile(v, false, true);
+        using var _ = new Outside();
+        WriteBytes(v, new ReadOnlySpan<byte>((byte*)p, checked((int)n)));
+    }
+
     public static int rb_io_descriptor(long io)
     {
         bool has;

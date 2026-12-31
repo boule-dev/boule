@@ -506,6 +506,7 @@ VALUE rb_struct_new(VALUE class, ...)
 const char *boule_enc_name(int index);
 int boule_enc_lengths(int index);
 static OnigEncodingType encodings[256];
+OnigCaseFoldType OnigDefaultCaseFoldFlag = ONIGENC_CASE_FOLD_MIN;
 
 /* The functions of an encoding that macros call */
 int boule_enc_length(const char *p, long n, int index);
@@ -518,6 +519,16 @@ static OnigCodePoint enc_code(const OnigUChar *p, const OnigUChar *end, OnigEnco
 static int enc_code_length(OnigCodePoint code, OnigEncoding e) { return boule_enc_put(code, 0, e->ruby_encoding_index); }
 static int enc_put(OnigCodePoint code, OnigUChar *to, OnigEncoding e) { return boule_enc_put(code, (char *)to, e->ruby_encoding_index); }
 static int enc_newline(const OnigUChar *p, const OnigUChar *end, OnigEncoding e) { return p < end && enc_code(p, end, e) == '\n'; }
+int boule_enc_ctype(int code, int type, int index);
+int boule_enc_fold(const char *p, long n, char *to, int index);
+static int enc_ctype(OnigCodePoint code, OnigCtype type, OnigEncoding e) { return boule_enc_ctype(code, type, e->ruby_encoding_index); }
+static int enc_fold(OnigCaseFoldType flag, const OnigUChar **p, const OnigUChar *end, OnigUChar *to, OnigEncoding e)
+{
+  int n = enc_length(*p, end, e), length = MBCLEN_CHARFOUND_P(n) ? MBCLEN_CHARFOUND_LEN(n) : 1;
+  const OnigUChar *at = *p;
+  *p += length;
+  return boule_enc_fold((const char *)at, length, (char *)to, e->ruby_encoding_index);
+}
 static OnigUChar *enc_start(const OnigUChar *start, const OnigUChar *at, const OnigUChar *end, OnigEncoding e)
 {
   return (OnigUChar *)boule_enc_start((const char *)start, (const char *)at, (const char *)end, e->ruby_encoding_index);
@@ -538,7 +549,12 @@ static rb_encoding *encoding(int i)
     encodings[i].code_to_mbc = enc_put;
     encodings[i].is_mbc_newline = enc_newline;
     encodings[i].left_adjust_char_head = enc_start;
-    encodings[i].name = boule_enc_name(i);
+    encodings[i].is_code_ctype = enc_ctype;
+    encodings[i].mbc_case_fold = enc_fold;
+    const char *name = boule_enc_name(i);
+    /* not of those that stand for others, such as UTF-16 without LE or BE */
+    if ((!strncmp(name, "UTF", 3) || !strncmp(name, "UCS", 3) || !strncmp(name, "CESU", 4)) && !boule_enc_dummy(i)) encodings[i].flags = ONIGENC_FLAG_UNICODE;
+    encodings[i].name = name; /* the last one: it says that the others are there */
   }
   return &encodings[i];
 }
@@ -1581,3 +1597,98 @@ void rb_define_module_function(VALUE m, const char *n, VALUE (*f)(ANYARGS), int 
 }
 
 void rb_define_global_function(const char *n, VALUE (*f)(ANYARGS), int arity) { rb_define_module_function(rb_mKernel, n, f, arity); }
+
+/* ---- small ones that gems need */
+
+unsigned long rb_fix2uint(VALUE v) { return rb_num2uint(v); }
+int boule_id_kind(ID id);
+int rb_is_const_id(ID id) { return boule_id_kind(id) == 1; }
+int rb_is_class_id(ID id) { return boule_id_kind(id) == 2; }
+int rb_is_instance_id(ID id) { return boule_id_kind(id) == 3; }
+int rb_is_global_id(ID id) { return boule_id_kind(id) == 4; }
+int rb_is_attrset_id(ID id) { return boule_id_kind(id) == 5; }
+int rb_is_local_id(ID id) { return boule_id_kind(id) == 6; }
+VALUE rb_funcall_passing_block(VALUE receiver, ID method, int argc, const VALUE *argv)
+{
+  return rb_block_given_p() ? rb_funcall_with_block(receiver, method, argc, argv, rb_block_proc()) : rb_funcallv_public(receiver, method, argc, argv);
+}
+VALUE rb_mod_module_eval(int argc, const VALUE *argv, VALUE module)
+{
+  return rb_funcall_passing_block(module, rb_intern("module_eval"), argc, argv);
+}
+int rb_proc_arity(VALUE p) { return RB_NUM2INT(CALL(p, "arity", 0)); }
+VALUE rb_proc_lambda_p(VALUE p) { return CALL(p, "lambda?", 0); }
+
+/* The number of words that a whole number has without its sign, and how many bits are left in the first one */
+size_t rb_absint_numwords(VALUE v, size_t bits, size_t *left)
+{
+  if (!bits) return -1;
+  size_t n = NUM2SIZET(CALL(CALL(rb_to_int(v), "abs", 0), "bit_length", 0));
+  if (left) *left = (bits - n % bits) % bits;
+  return n / bits + (n % bits != 0);
+}
+
+/* The bytes as they are, whatever encoding and line ends the IO has */
+void boule_write_bytes(VALUE io, const void *p, long n);
+ssize_t rb_io_bufwrite(VALUE io, const void *p, size_t n)
+{
+  Check_Type(io, T_FILE);
+  boule_write_bytes(io, p, n);
+  return n;
+}
+
+/* false: every thread has one of the system for itself already */
+bool rb_thread_lock_native_thread(void) { return false; }
+
+int rb_arithmetic_sequence_extract(VALUE o, rb_arithmetic_sequence_components_t *c)
+{
+  static VALUE sequence;
+  if (!sequence) sequence = rb_path2class("Enumerator::ArithmeticSequence");
+  if (rb_obj_is_kind_of(o, sequence)) {
+    c->begin = CALL(o, "begin", 0);
+    c->end = CALL(o, "end", 0);
+    c->step = CALL(o, "step", 0);
+    c->exclude_end = RTEST(CALL(o, "exclude_end?", 0));
+    return 1;
+  }
+  if (!rb_range_values(o, &c->begin, &c->end, &c->exclude_end)) return 0;
+  c->step = INT2FIX(1);
+  return 1;
+}
+
+/* Tells f if the same method calls this again for the same object, or the same two, while it runs */
+struct recursion { VALUE (*f)(VALUE, VALUE, int); VALUE object, argument, running, key; };
+static VALUE run_recursion(VALUE p)
+{
+  struct recursion *r = (struct recursion *)p;
+  return r->f(r->object, r->argument, 0);
+}
+static VALUE end_recursion(VALUE p)
+{
+  struct recursion *r = (struct recursion *)p;
+  return rb_hash_delete(r->running, r->key);
+}
+static VALUE exec_recursive(VALUE (*f)(VALUE, VALUE, int), VALUE object, VALUE paired, VALUE argument)
+{
+  ID name = rb_intern("running in C"), method = rb_frame_this_func(); /* Ruby does not see a variable without an @ */
+  VALUE fiber = rb_fiber_current(), running = rb_ivar_defined(fiber, name) ? rb_ivar_get(fiber, name) : Qnil;
+  if (NIL_P(running)) rb_ivar_set(fiber, name, running = rb_hash_new());
+  VALUE key = rb_ary_new_from_args(3, method ? ID2SYM(method) : Qnil, rb_obj_id(object), paired);
+  if (RTEST(rb_hash_aref(running, key))) return f(object, argument, 1);
+  rb_hash_aset(running, key, Qtrue);
+  struct recursion r = {f, object, argument, running, key};
+  return rb_ensure(run_recursion, (VALUE)&r, end_recursion, (VALUE)&r);
+}
+VALUE rb_exec_recursive(VALUE (*f)(VALUE, VALUE, int), VALUE object, VALUE argument) { return exec_recursive(f, object, Qnil, argument); }
+VALUE rb_exec_recursive_paired(VALUE (*f)(VALUE, VALUE, int), VALUE object, VALUE paired, VALUE argument)
+{
+  return exec_recursive(f, object, rb_obj_id(paired), argument);
+}
+
+const char ruby_hexdigits[] = "0123456789abcdef0123456789ABCDEF";
+#define NOT8 -1, -1, -1, -1, -1, -1, -1, -1
+#define NOT32 NOT8, NOT8, NOT8, NOT8
+#define LETTERS -1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, -1, -1, -1, -1, -1
+const signed char ruby_digit36_to_number_table[] = {
+  NOT32, NOT8, NOT8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, -1, -1, -1, -1, -1, -1, LETTERS, LETTERS, NOT32, NOT32, NOT32, NOT32
+};

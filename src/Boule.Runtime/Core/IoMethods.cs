@@ -38,6 +38,9 @@ public static partial class RT
         return stream as IoFile ?? new IoFile(stream, ((StandardStream)stream).Name) { Sync = true, Ends = OperatingSystem.IsWindows() ? LineEnds.Returns : LineEnds.Same };
     }
 
+    /// <summary>For C: writes the bytes as they are, whatever encoding and line ends the IO has.</summary>
+    internal static void WriteBytes(Value v, ReadOnlySpan<byte> bytes) => FileOf(v).Write(bytes);
+
     /// <summary>For C: raises an error if an IO is closed, or not open for what is about to be done.</summary>
     internal static void CheckFile(Value v, bool reads, bool writes)
     {

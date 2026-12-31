@@ -505,5 +505,6 @@ sealed unsafe class Id
     internal static Id At(long n) =>
         n >= First && n - First < all.Count ? all[(int)(n - First)]
         : n is > 0 and < 128 ? operators[n] ??= new Id(RSymbol.Get(((char)n).ToString()))
+        : (n & 0xff) == 0xc && Api.ToRuby(n).O is RSymbol s ? At(Of(s)) // libxml-ruby passes a Symbol for reading from an IO, and gets by with it in CRuby
         : throw new InvalidOperationException($"a C extension passed {n}, which is no ID");
 }
