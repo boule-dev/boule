@@ -45,6 +45,14 @@ Ruby code uses of them has [rules of its own](docs/architecture.md#compatibility
 
 The release is downloaded once. Without a connection, `dotnet pack eng/packages/Boule -c Release -o artifacts/packages -p:EnablePackageValidation=false` packs without comparing.
 
+### After a release
+
+As soon as the packages are on nuget.org, and not before, since both steps need them:
+
+- `PackageValidationBaselineVersion` in `eng/packages/Boule/Boule.csproj` becomes the released version, and `eng/packages/Boule/CompatibilitySuppressions.xml` is deleted: its changes are in the release now.
+  Only what was merged after the commit of the release stays in it
+- [`test/compat/save.py`](test/compat/save.py) saves the DLLs that the released `boule` makes
+
 ## Commits and pull requests
 
 The title of both is `scope: What it does`, as in `string: Change long Strings in place`. The scope is one of

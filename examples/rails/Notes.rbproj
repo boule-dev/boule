@@ -8,7 +8,7 @@
   bin/rails db:prepare
   bin/rails server
 -->
-<Project Sdk="Boule.Sdk/0.1.0-preview.2">
+<Project Sdk="Boule.Sdk/0.1.0-preview.3">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <OutputType>Exe</OutputType>

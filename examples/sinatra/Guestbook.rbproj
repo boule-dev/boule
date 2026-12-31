@@ -3,7 +3,7 @@
   boule build              makes out/, a directory that needs neither Ruby, gems, Boule nor .NET
   out/server -p 8080
 -->
-<Project Sdk="Boule.Sdk/0.1.0-preview.2">
+<Project Sdk="Boule.Sdk/0.1.0-preview.3">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <OutputType>Exe</OutputType>

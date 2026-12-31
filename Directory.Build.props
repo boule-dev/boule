@@ -13,9 +13,8 @@
     <Optimize>true</Optimize>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <!-- also in the documents, examples and tests, which test/library/packages.py checks. When it goes up, PackageValidationBaselineVersion in
-         eng/packages/Boule/Boule.csproj becomes the version released last, and CompatibilitySuppressions.xml there is deleted -->
-    <Version>0.1.0-preview.2</Version>
+    <!-- also in the documents, examples and tests, which test/library/packages.py checks. After a release, see "After a release" in CONTRIBUTING.md -->
+    <Version>0.1.0-preview.3</Version>
     <Authors>Boule contributors</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://boule.dev</PackageProjectUrl>
