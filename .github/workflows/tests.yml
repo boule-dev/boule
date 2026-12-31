@@ -44,6 +44,12 @@ jobs:
         run: eng/build-prism.sh && eng/build-rbs.sh && dotnet build Boule.slnx -c Release
       - name: Compare with CRuby
         run: python3 test/differential/run.py --again
+      - name: Compare compiled code with CRuby
+        if: ${{ !cancelled() }}
+        run: BOULE_STEPS=0 python3 test/differential/run.py --again
+      - name: Compare blocks that are compiled while they are in use with CRuby
+        if: ${{ !cancelled() }}
+        run: BOULE_STEPS=2 python3 test/differential/run.py --again
       - name: Run DLLs that earlier versions made
         if: ${{ !cancelled() }}
         run: python3 test/compat/run.py

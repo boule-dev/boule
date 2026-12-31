@@ -282,11 +282,13 @@ public sealed class Compiler
         }
         var w = System.Diagnostics.Stopwatch.StartNew();
         var root = Loader.Parse(src, file, encoding: encoding, types: ChecksTypes(file), wrap: wrap);
+        bool keepsTop = false;
         if (file == Backtrace.MainFile)
         {
             if (root.Data >= 0)
                 RT.DefineData(src, root.Data);
-            if (KeepTopLevel(root, src))
+            keepsTop = KeepTopLevel(root, src);
+            if (keepsTop)
                 p = null;
         }
         ParseMs += w.Elapsed.TotalMilliseconds;
@@ -294,9 +296,16 @@ public sealed class Compiler
         if (counts == null && CompileWithSymbols(root, src, file) is { } withSymbols)
             return withSymbols;
         w.Restart();
-        Code c;
+        Code c = null;
+        if (counts == null && wrap == 0 && !keepsTop)
+        {
+            var compiler = new Compiler { File = file, enc = root.Encoding, KeepsAll = root.AsksBlocks, Steps = true, literals = [] };
+            c = StepUnit.ForFile(root, compiler);
+            if (c != null)
+                compiler.NoteMethods(root);
+        }
         lock (typeof(Compiler))
-            c = Compile(root, file, counts: counts);
+            c ??= Compile(root, file, counts: counts);
         EmitMs += w.Elapsed.TotalMilliseconds;
         if (p != null && !root.HasWarned && root.Data < 0) // those have to be parsed every time
             CompileCache.Save(new(p, src, file, wrap, encoding));
@@ -631,6 +640,62 @@ public sealed class Compiler
         return (Proc)((Holder)c.Run(root)).O2;
     }
 
+    Scope around; // of a block that is compiled alone, because the code around it runs step by step
+
+    /// <summary>A block in code that runs step by step.</summary>
+    /// <param name="around">Tells where the variables are.</param>
+    /// <param name="b">For code in a string.</param>
+    /// <param name="forIsolation">Its Signature has to tell which variables around it are assigned.</param>
+    /// <returns>It makes more of its kind, see Proc.AnotherIn.</returns>
+    internal static Proc CompileBlock(Compiler from, Node block, Scope around, BindObj b, bool forIsolation)
+    {
+        lock (typeof(Compiler))
+        {
+            if (forIsolation)
+                for (var s = around; s != null; s = s.Block ? s.P : null)
+                    if (s.N is Node n and not ProgramNode { locals: [] })
+                    {
+                        var search = new Compiler { File = from.File, unit = n };
+                        search.Walk(n, null);
+                        s.Assigned = search.Sc[n].Assigned;
+                    }
+            var made = from.mod ?? from.NewModule("rb" + uid++, new()).Item2;
+            if (from.use == null) // as in CompileUnit
+                from.mod = made;
+            var c = new Compiler
+            {
+                File = from.File,
+                enc = from.enc,
+                mod = made,
+                use = from.use,
+                B = b,
+                around = around,
+                variablesAt = from.variablesAt,
+                literals = from.literals,
+                Steps = from.Steps,
+            };
+            return (Proc)((Holder)c.Run(block)).O2;
+        }
+    }
+
+    /// <summary>As Scope.Defines, for the body of a block.</summary>
+    internal static bool DefinesIn(Node n)
+    {
+        NeedStack();
+        switch (n)
+        {
+            case null or DefNode { receiver: not null } or ClassNode or ModuleNode or SingletonClassNode:
+                return false;
+            case DefNode or AliasMethodNode or UndefNode:
+            case CallNode { receiver: null or SelfNode, name: "eval" or "binding" }:
+            case CallNode c when (SetsVisibility(c) ?? MakesMethods(c)) != null || MaySetVisibility(c):
+                return true;
+        }
+        bool any = false;
+        n.Kids(k => any = any || DefinesIn(k));
+        return any;
+    }
+
     /// <summary>
     /// Runs a string that only defines methods, without compiling it: libraries give class_eval thousands of these, and making .NET classes for each would take
     /// ten times as long as reading it. The methods are compiled when they are called, as always.
@@ -725,7 +790,7 @@ public sealed class Compiler
     }
 
     /// <summary>What a super without arguments reads, or a call with *, ** or ... in a block.</summary>
-    static IEnumerable<string> ArgumentNames(ParametersNode ps)
+    internal static IEnumerable<string> ArgumentNames(ParametersNode ps)
     {
         foreach (var x in ps.requireds.Concat(ps.optionals).Concat(ps.posts).Append(ps.rest).Append(ps.keyword_rest))
             if (x is not (null or ForwardingParameterNode or NoKeywordsParameterNode or ImplicitRestNode))
@@ -1140,6 +1205,24 @@ public sealed class Compiler
     internal System.Diagnostics.SymbolStore.ISymbolDocumentWriter DocumentOf(string path) =>
         mod.Others.TryGetValue(path, out var d) ? d : mod.Others[path] = Document(mod.M, path);
 
+    /// <summary>The methods and classes of a file that can become part of others.</summary>
+    void Note(ProgramNode root)
+    {
+        AttributeNames.Note(root);
+        KnownMethod.Note(root, File, mod.Known);
+        KnownClass.Note(root, File, Classes, save != null);
+    }
+
+    /// <summary>The same for a file that is not compiled itself.</summary>
+    void NoteMethods(ProgramNode root)
+    {
+        lock (typeof(Compiler))
+        {
+            mod ??= NewModule("rb" + uid++, new()).Item2;
+            Note(root);
+        }
+    }
+
     RBasic Run(Node root)
     {
         if (root is ProgramNode { Encoding: var encoding })
@@ -1187,9 +1270,7 @@ public sealed class Compiler
             {
                 if (save != null)
                     (mod.Known, mod.Attributes, mod.Classes) = (new(), new(), new());
-                AttributeNames.Note(root);
-                KnownMethod.Note(methods, File, mod.Known);
-                KnownClass.Note(methods, File, Classes, save != null);
+                Note(methods);
             }
             FindScopes(root);
         }
@@ -1282,7 +1363,7 @@ public sealed class Compiler
         }
         var ob = (RBasic)null;
         var inst = Activator.CreateInstance(tt);
-        if (inst is Proc pq && B != null)
+        if (inst is Proc pq && B != null && around == null)
         {
             if (B.E != null && Sc[root].NextEnv() != null)
                 inst.GetType().GetField("e").SetValue(inst, B.E);
@@ -1296,7 +1377,7 @@ public sealed class Compiler
     /// <summary>Finds the scopes in the code and which of their variables closures share, and makes the Env classes for those.</summary>
     void FindScopes(Node root)
     {
-        Walk(root, B?.S);
+        Walk(root, around ?? B?.S);
         foreach (var s in Sc.Values)
             if (s.All || SharedCell(s) != null) // an eval can read them
                 CellHome(s).HasCell = true;
@@ -1463,6 +1544,8 @@ public sealed class Compiler
         {
             s = New(x, s, true);
             s.Shares = true;
+            if (around != null && s.P == around) // no END, but a part of the code around it, see StepPlan.LoopIn
+                s.Blocks = -2;
         }
         else if (x is LambdaNode)
         {
@@ -1833,7 +1916,7 @@ public sealed class Compiler
         // the program node of an eval is transparent: it reports as the scope it runs in
         for (; s.Block && s.P != null; s = s.P)
             if (s.N is not ProgramNode)
-                blocks += s.N is PostExecutionNode ? 2 : 1; // CRuby has one more around the body of END
+                blocks += s.N is PostExecutionNode ? 2 + s.Blocks : 1; // CRuby has one more around the body of END
         return (s.Label
             ?? s.N switch
             {
@@ -7668,7 +7751,7 @@ sealed partial class Fn
         return r;
     }
 
-    static bool HasBreak(Node n) => Has<BreakNode>(n);
+    internal static bool HasBreak(Node n) => Has<BreakNode>(n);
 
     static bool HasNext(Node n) => Has<NextNode>(n);
 
@@ -8624,20 +8707,20 @@ public sealed class AstUnit(Compiler compiler, DefNode def, string label, string
     private protected override bool CanStep =>
         steps ??= compiler.Steps && !refined && !probes && compiler.Counts == null && !Compiler.NoLazy && StepCheck.AllowsMethod(def);
 
-    FrameInfo info;
+    StepPlan plan;
 
-    internal override FrameInfo StepInfo => info ??= StepUnit.ForMethods(compiler).InfoFor(def, MethodPlaces.Join(label, place));
+    StepPlan Plan => plan ??= new(StepUnit.ForMethods(compiler), def, null, null, label, place);
+
+    internal override FrameInfo StepInfo => Plan.Info;
 
     /// <param name="arguments">If their number is wrong, the compiled method has to say that.</param>
     private protected override StepFrame StepsFor(Code method, Value self, Proc block, Value[] arguments) =>
         !Compiler.Fits(def.parameters as ParametersNode, arguments.Length) ? null
-            : new Stepper(StepUnit.ForMethods(compiler), StepInfo, null, def.locals, def.body)
+            : new Stepper(Plan, null)
             {
                 Self = self,
                 Home = method,
                 Block = block,
-                Method = def,
-                InMethod = true,
                 Arguments = arguments,
             };
 

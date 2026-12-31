@@ -351,7 +351,7 @@ public sealed class Trace : RBasic
     // A stack taken at the raise covers every caller. An exception's own trace covers raise to rescue and costs nothing extra.
     internal CallStack Captured;
 
-    /// <summary>For an exception of .NET, the stack where it became one of Ruby.</summary>
+    /// <summary>For an exception of .NET, the stack where it became one of Ruby. For a SystemStackError, the one where it was rescued.</summary>
     internal CallStack Rescued;
     readonly List<Exception> thrown = new();
 
@@ -565,6 +565,8 @@ public static class Backtrace
                 continue;
             if (step is var (stepping, node))
             {
+                if (stepping == null)
+                    continue;
                 r.Add(new(last = stepping, null, false, node));
                 if (innermost)
                     break;
@@ -597,6 +599,10 @@ public static class Backtrace
                     canTellRethrows = false;
                 }
         }
+        // the body whose rescue or ensure has caught it: .NET saw only that part of it
+        for (; fromException && steps < stack.Steps.Length; steps++)
+            if (stack.Steps[steps].Info != null)
+                r.Add(new(stack.Steps[steps].Info, null, false, stack.Steps[steps].At));
         yield return r;
 
         IEnumerable<StackFrame> WithWaiting()
@@ -985,6 +991,13 @@ public static partial class RT
                 t.Captured = CallStack.Now();
             IvPut(e, TraceVar, t);
         }
+    }
+
+    /// <summary>The callers of the method that rescues a SystemStackError. Now there are few enough to look at.</summary>
+    static void NoteRescue(RObject e)
+    {
+        if (Backtrace.Wanted && e.Class.Is(CSystemStackError) && IvAt(e, TraceVar).O is Trace { Captured: null, Rescued: null } t)
+            t.Rescued = CallStack.Now();
     }
 
     static RObject FromNet(Exception e, RObject x)

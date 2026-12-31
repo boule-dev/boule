@@ -30,7 +30,7 @@ public static partial class RT
     static bool StartsRecord(Proc block, int line)
     {
         var fiber = FiberObj.Now;
-        if (fiber.Recorder == null || fiber.Recorded?.GetType() != block.GetType())
+        if (fiber.Recorder == null || fiber.Recorded?.Kind != block.Kind)
             return false;
         fiber.Recorded = null; // the block can come to itself again
         fiber.Recorder.CallN(fiber.Recorder.Self, null, [Nil, Nil, (long)line]);

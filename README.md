@@ -181,6 +181,9 @@ python3 test/debug_gem/run.py                     # sessions with the gem debug,
 python3 test/gems/list.py                         # how the build unpacks the gems of the standard library
 ```
 
+Code that runs for the first time is not compiled, see "Code that runs step by step" in [architecture.md](docs/architecture.md). So most of what these run does not test the compiler: run the
+differential tests and ruby/spec again with `BOULE_STEPS=0`, which compiles everything.
+
 On GitHub, [tests.yml](.github/workflows/tests.yml) runs the differential tests and `test/hosting` for each pull request.
 
 New differential snippets go in a file for their subject in `test/differential/cases/`, such as `range.txt`, not at the end of `cases.txt`.
