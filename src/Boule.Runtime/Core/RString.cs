@@ -413,6 +413,14 @@ public sealed class RString : RShared
 
     static bool SameKind(RString a, RString b) => ReferenceEquals(a.Enc, b.Enc) || a.L == 0 || a.Ascii && b.Ascii;
 
+    /// <summary>The digits of an Integer, in US-ASCII.</summary>
+    internal static RString Digits(long n)
+    {
+        Span<byte> text = stackalloc byte[20];
+        n.TryFormat(text, out int length, default, System.Globalization.CultureInfo.InvariantCulture);
+        return new(text[..length].ToArray()) { encoding = NumberOf(REnc.Ascii), facts = 1 };
+    }
+
     /// <summary>What + does.</summary>
     internal static RString Sum(RString a, RString b)
     {
@@ -599,7 +607,18 @@ public sealed class RString : RShared
         if (!RT.Threads && Fits(t) && t != this)
             Put(t.B.AsSpan(0, t.L));
         else
-            AppendCarefully(t);
+            AppendHeld(t);
+    }
+
+    /// <summary>Append for threads, if nobody else has one of the two at this moment. A method of its own because AppendCarefully needs much more.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void AppendHeld(RString t)
+    {
+        if (RT.Threads)
+            using (HoldToChange())
+                if (PutAtOnce(t))
+                    return;
+        AppendCarefully(t);
     }
 
     /// <summary>Appends the character with this number if it is one byte that is the same number, without making a String of it. If not, returns false and changes nothing.</summary>
@@ -638,9 +657,6 @@ public sealed class RString : RShared
             Put(t == this ? t.Sp.ToArray() : t.Sp);
             return;
         }
-        using (HoldToChange())
-            if (PutAtOnce(t))
-                return;
         t = t.Settled;
         var wait = new Patience();
         while (true)
@@ -674,14 +690,16 @@ public sealed class RString : RShared
     }
 
     /// <summary>
-    /// Puts a string of the same encoding at the end, or returns false if that is not so simple. Does not wait for the other one, which may be this
-    /// one, or have a holder who waits for this one. Only the holder calls this.
+    /// Puts a string at the end that has the same encoding, or only ASCII in it, or returns false if that is not so simple. Does not wait for the
+    /// other one, which may be this one, or have a holder who waits for this one. Only the holder calls this.
     /// </summary>
     bool PutAtOnce(RString t)
     {
-        if (!t.IsStable(out int seen) || t.encoding != encoding)
+        if (!t.IsStable(out int seen))
             return false;
         var bytes = t.Raw;
+        if (t.encoding != encoding && !(t.Enc.AsciiCompatible && Enc.AsciiCompatible && System.Text.Ascii.IsValid(bytes)))
+            return false;
         if (bytes.Length > B.Length - L)
             GrowBy(bytes.Length);
         bytes.CopyTo(B.AsSpan(L));

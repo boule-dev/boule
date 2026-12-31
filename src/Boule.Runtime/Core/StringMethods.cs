@@ -158,7 +158,9 @@ public static partial class RT
             var str = Mut(s);
             if (a.O == null && str.TryAppendByte(a.N))
                 return s;
-            if (IsI(a))
+            if (a.O is RString text)
+                str.Append(text);
+            else if (IsI(a))
             {
                 var code = BI(a);
                 if (code < 0 || code > uint.MaxValue)

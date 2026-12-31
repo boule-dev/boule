@@ -262,7 +262,7 @@ public static partial class RT
             throw Err(CArgumentError, $"invalid radix {radix}");
         const string digits = "0123456789abcdefghijklmnopqrstuvwxyz";
         if (radix == 10)
-            return AsciiStr(BI(v).ToString());
+            return v.O == null ? RString.Digits(v.N) : AsciiStr(BI(v).ToString());
         if (v.O == null)
         {
             Span<char> text = stackalloc char[65];

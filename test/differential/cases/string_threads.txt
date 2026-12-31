@@ -89,3 +89,42 @@ many.() { |r| 500.times { s.insert(r.rand(1000), "日本"); s.slice!(r.rand(1000
 p s.size, s.valid_encoding?
 s = "ab" * 100; t = s.dup; m = s.match(/b.*/); s[1, 1] = "long"; s.slice!(0, 5); s.prepend(s); p s.size, t == "ab" * 100, m[0] == "b" + "ab" * 99
 s.freeze; begin; s[0] = "x"; rescue => e; p e.class; end
+### append_encodings_threads
+# Appending with threads, where the two Strings have the same encoding, only ASCII, or do not fit.
+Thread.new { }.join
+names = %w[UTF-8 US-ASCII BINARY EUC-JP Shift_JIS UTF-16LE UTF-32BE ISO-8859-1 ISO-2022-JP]
+texts = ["", "ab", "\xE9".b, "\u00E9".b, "a\xE9b".b, "abcd"]
+seen = names.product(names, texts, texts).map do |one, other, a, b|
+  s = a.b.force_encoding(one)
+  t = b.b.force_encoding(other)
+  begin
+    s << t
+    [s.encoding.name, s.b, s.ascii_only?, s.valid_encoding?, s.size, t.b]
+  rescue => e
+    [e.class.name, e.message, s.encoding.name, s.b]
+  end
+end
+p seen.size, seen.uniq.size, seen.group_by { _1[0] }.transform_values(&:size)
+seen.each_slice(100) { p _1.map(&:inspect).join.sum(32) }
+s = +"\u00E9"
+s << s << 1.to_s << s
+p s, s.encoding
+s = +"x"
+s << -5 rescue p $!.class
+p (s.freeze << "y" rescue $!.message), (s << 1.to_s rescue $!.class)
+### integer_to_s_ends
+all = [0, 9, 10, -1, -9, -10, 99, 100, 2**31 - 1, 2**31, -2**31, 2**62 - 1, 2**62, 2**63 - 1, 2**63, -2**63, -2**63 - 1, 10**18, 10**19 - 1, 10**30]
+all.each { p [_1.to_s, _1.to_s.encoding, _1.to_s.frozen?, _1.to_s.ascii_only?, _1.inspect, _1.to_s(10), _1.to_s(7), "#{_1}".encoding] }
+s = 12.to_s
+s << "\u00E9"
+p s, s.encoding, 12.to_s
+p (1.to_s << "\xE9".b).encoding
+### append_threads_same_string
+# Whole pieces from every thread, also when the pieces are US-ASCII or the String is changed by others.
+out = +"\u00E9|"
+part = +"abc|"
+threads = 6.times.map { |n| Thread.new { 3000.times { |i| out << (n * 10_000 + i).to_s << "|" } } }
+threads << Thread.new { 3000.times { part.replace(_1.odd? ? "abc|" : "defgh|"); out << part } }
+threads.each(&:join)
+p out.valid_encoding?, out.encoding, out.count("|")
+p out.scan(/abc|defgh/).size, out.delete("^0-9").size
