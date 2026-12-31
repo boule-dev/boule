@@ -539,7 +539,30 @@ public class RClass : RObject
     internal StructFields Fields;
 
     /// <summary>Makes the objects of this class and its subclasses, if they are not plain RObjects.</summary>
-    internal Func<RClass, RBasic> Allocator;
+    internal Func<RClass, RBasic> Allocator
+    {
+        get;
+        set
+        {
+            field = value;
+            Interlocked.Increment(ref allocators);
+        }
+    }
+
+    static int allocators = 1; // changes when any class gets an allocator, which its subclasses use as well
+    int plainAt; // what that was when the objects of this class were found to be plain RObjects
+
+    /// <summary>Its objects are plain RObjects. To find that out, Alloc looks at all superclasses, which takes longer than to make the object.</summary>
+    internal bool MakesPlain
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => plainAt == Volatile.Read(ref allocators);
+    }
+
+    internal static int Allocators => Volatile.Read(ref allocators);
+
+    /// <param name="at">Allocators, from before looking.</param>
+    internal void FoundPlain(int at) => plainAt = at;
 
     /// <summary>The class that dup or clone made this one from. Its objects are of the same kind.</summary>
     internal RClass CopyOf;
@@ -5154,6 +5177,9 @@ public static partial class RT
 
     internal static Value Alloc(RClass c, bool withoutC)
     {
+        if (c.MakesPlain)
+            return RObject.New(c);
+        int at = RClass.Allocators;
         if (c.IsSing)
             throw Err(CTypeError, "can't create instance of singleton class");
         if (c.IsMod)
@@ -5187,7 +5213,10 @@ public static partial class RT
             if (k == CHash)
                 return new RHash { Class = c };
         }
-        return new((withoutC ? null : AllocatorOf(c)?.Invoke(c)) ?? RObject.New(c));
+        var allocate = AllocatorOf(c);
+        if (allocate == null)
+            c.FoundPlain(at);
+        return new((withoutC ? null : allocate?.Invoke(c)) ?? RObject.New(c));
     }
 
     internal static bool HasNoAllocator(RClass k) =>

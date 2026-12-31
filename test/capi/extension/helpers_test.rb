@@ -76,6 +76,10 @@ t { T.cv_set(Base, "@@new", 4); T.cv_get(Named, "@@new") }
 t { [T.remove_const(Base, :LIMIT), Base.const_defined?(:LIMIT)] }
 t { T.remove_const(Base, :LIMIT) }
 t { [T.allocators(Counter), T.allocators(Class.new(Counter))] }
+# an allocator that comes after the first objects
+class Late; end; class Other; end
+t { [Late, Other].map { |c| 3.times.map { T.is_data(c.new) } } }
+t { T.allocate_later(Late); [Late, Class.new(Late), Other].map { |c| 3.times.map { T.is_data(c.new) } } }
 
 # objects
 class Thing

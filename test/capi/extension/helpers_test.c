@@ -77,6 +77,8 @@ static VALUE bound(VALUE self, VALUE c, VALUE name)
   for (int kind = 0; kind < 4; kind++) rb_ary_push(all, INT2FIX(rb_method_boundp(c, id, kind)));
   return all;
 }
+static VALUE allocate_later(VALUE self, VALUE c) { rb_define_alloc_func(c, counter_new); return Qnil; }
+static VALUE is_data(VALUE self, VALUE v) { return RB_TYPE_P(v, T_DATA) ? Qtrue : Qfalse; }
 static VALUE allocators(VALUE self, VALUE c) { return rb_ary_new_from_args(2, rb_get_alloc_func(c) == counter_new ? Qtrue : Qfalse, rb_get_alloc_func(c) ? Qtrue : Qfalse); }
 
 /* objects */
@@ -186,7 +188,7 @@ void Init_helpers_test(void)
 #define F(name, n) rb_define_singleton_method(t, #name, name, n);
   F(count_freed, 0) F(as_typed, 1) F(is_typed, 1) F(typed_new, 0) F(has_type, 1) F(untyped_get, 1) F(check_type, 1)
   F(extend, 2) F(include, 2) F(prepend, 2) F(alias, 3) F(undef, 2) F(class_new, 1) F(module_new, 0) F(class_id, 1) F(class_id_under, 2) F(module_id, 0) F(mod_name, 1)
-  F(cvar_get, 2) F(cvar_set, 3) F(cv_get, 2) F(cv_set, 3) F(remove_const, 2) F(bound, 2) F(allocators, 1)
+  F(cvar_get, 2) F(cvar_set, 3) F(cv_get, 2) F(cv_set, 3) F(remove_const, 2) F(bound, 2) F(allocators, 1) F(allocate_later, 1) F(is_data, 1)
   F(clone_it, 1) F(init_copy, 2) F(any_to_s, 1) F(obj_id, 1) F(equal, 2) F(variables, 1) F(members, 1) F(part, 2) F(noinit, 1)
   F(to_int, 1) F(to_str, 1) F(to_ary, 1) F(check_convert, 1) F(to_ushort, 1) F(fix2str, 2) F(dbl2big, 1) F(complex, 2) F(range, 3) F(unpack, 4) F(to_double, 1)
   F(compare, 2) F(describe, 1) F(like, 1) F(encoding, 1) F(compatible, 1)
