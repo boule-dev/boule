@@ -74,6 +74,8 @@ require "bundler"
 p Bundler::GemHelper.respond_to?(:install_tasks), Bundler::Definition.class
 p((Bundler::Nothing rescue $!.message), (Gem::Nothing rescue $!.message))
 """.lstrip(),
+    # as in rake-compiler
+    "compiler/rake/baseextensiontask.rb": "module Rake\n  class BaseExtensionTask\n    def initialize(name) = @name = name\n    private def binary(platform = nil) = \"#{@name}.so\"\n  end\nend\n",
     "tasks/tasks.gemspec": GEMSPEC.format(name="tasks", version="0.1.0", more=""),
     "tasks/lib/tasks.rb": "TASKS = 1\n",
     "tasks/Rakefile": "require 'bundler/gem_tasks'\n",
@@ -973,6 +975,7 @@ STEPS = [
     (".", "boule -w meanwhile.rb", 0, ['[[Hash, "{\\"hello\\":1}"]]\ntrue\ntrue\nfalse\nfalse\n1\n', "!warning"]), # while other threads use gems
     (".", "boule -w -rbundler timeout.rb", 0, ['true\n"Gem::Package"\n"Bundler::GemHelper"\n', "!warning"]),
     (".", "boule -w helper.rb", 0, ['true\nClass\n"uninitialized constant Bundler::Nothing"\n"uninitialized constant Gem::Nothing"\n', "!warning"]),
+    (".", "boule -Icompiler -rrake/baseextensiontask -e 't = Rake::BaseExtensionTask.new(:a); p t.send(:binary), t.send(:binary, RUBY_PLATFORM), t.send(:binary, \"other\")'", 0, ['"a.so.dll"\n"a.so.dll"\n"a.so"\n']),
     ("tasks", "boule bundle install --local && boule bundle exec rake build && boule bundle exec rake -T && boule -rbundler/setup -S rake build", 0,
      ["tasks 0.1.0 built to pkg/tasks-0.1.0.gem.\nrake build", "# Build tasks-0.1.0.gem into the pkg directory", "!ignoring", "!warning"]),
     (".", "boule gem install --local hello/hello-1.2.0.gem", 0, ["1 gem installed"]),
