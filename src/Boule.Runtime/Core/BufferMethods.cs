@@ -7,10 +7,10 @@ namespace Boule.Runtime;
 /// <summary>IO::Buffer. The methods that call a block are in prelude.rb.</summary>
 public static partial class RT
 {
-    static RClass CBuffer,
+    static RClass CMaskError;
+    internal static RClass CBuffer,
         CLockedError,
-        CMaskError;
-    internal static RClass CAccessError,
+        CAccessError,
         CAllocationError,
         CInvalidatedError;
 
@@ -18,14 +18,14 @@ public static partial class RT
 
     internal static int FlagsForSize(nuint size) => size >= (nuint)Environment.SystemPageSize ? BufferObj.Mapped : BufferObj.Internal;
 
-    static BufferObj NewBuffer(RClass c)
+    internal static BufferObj NewBuffer(RClass c)
     {
         if (Interlocked.Exchange(ref warnedOfBuffers, 1) == 0 && Truthy(Send(CObject.K["Warning"], "[]", RSymbol.Get("experimental"))))
             Warn("IO::Buffer is experimental and both the Ruby and C interface may change in the future!");
         return new(c);
     }
 
-    static BufferObj BufferFrom(Value v) => v.O as BufferObj ?? throw Err(CTypeError, $"wrong argument type {Named(v)} (expected IO::Buffer)");
+    internal static BufferObj BufferFrom(Value v) => v.O as BufferObj ?? throw Err(CTypeError, $"wrong argument type {Named(v)} (expected IO::Buffer)");
 
     // ---- arguments
 
@@ -68,12 +68,12 @@ public static partial class RT
 
     // ---- access
 
-    static BufferPart ForReading(BufferObj b) => ForReading(b.Part);
+    internal static BufferPart ForReading(BufferObj b) => ForReading(b.Part);
 
     static BufferPart ForReading(BufferPart part) =>
         part.IsValid ? part : throw Err(CInvalidatedError, "Buffer has been invalidated!");
 
-    static BufferPart ForWriting(BufferObj b) => ForWriting(b.Part);
+    internal static BufferPart ForWriting(BufferObj b) => ForWriting(b.Part);
 
     static BufferPart ForWriting(BufferPart part)
     {

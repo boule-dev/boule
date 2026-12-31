@@ -61,13 +61,15 @@ If that fails, because of C++, Rust, assembly, a library of the system, or file 
   All of these work on Alpine Linux and Windows, too, except `nio4r` on Windows, which has no extension there in CRuby either.
 - **Works as well**, but most of these were tried on Linux only:
   - `oj`, `ox`, `bson`, `cbor`, `google-protobuf`, `RedCloth`, `strptime`, `extlz4`, `syck` and `rbtree`
-  - with machine code `hiredis`, `hiredis-client`, `eventmachine` and with it `thin`, `rugged`, `sassc`, `mini_racer`, `libxml-ruby`, `curb`, `rmagick`, `curses`, `raindrops` and `numo-narray` (which needs a program `ruby` in `PATH` while it is compiled)
+  - with machine code `hiredis`, `hiredis-client`, `eventmachine` and with it `thin`, `rugged`, `sassc`, `mini_racer`, `libxml-ruby`, `curb`, `rmagick`, `curses`, `raindrops` and `numo-narray` (which needs a program `ruby` in `PATH` while it is compiled),
+    `patron`, and `io-event`. Its selectors in C need a thread of the system for each Fiber that waits, so `async` uses the one in Ruby (`IO.select`) if `IO_EVENT_SELECTOR` does not name another.
+    With 100 clients that send lines to and fro it handles about 15,000 lines a second, but 1,200 with `EPoll` (CRuby: 61,000 and 86,000), and 20,000 Fibers that sleep half a second take 1.5 instead of 20 seconds
   - extensions in Rust, not on Windows: `commonmarker`, `selma`, `css_inline`, `tiktoken_ruby`, `prometheus-client-mmap` and `y-rb`
   - the profilers `ruby-prof`, `scout_apm`, `skylight` and `stackprof`. They count no allocations, as Boule has no events for new objects.
     `stackprof` takes its samples where a program looks for signals, at calls and turns of loops, so methods with many of these get a larger share. In the mode `:wall` it reports half of the samples as missed, but none is: each signal first comes to a thread of .NET, which passes it on
   - `grpc` with machine code. It compiles its C++ library itself, which takes half an hour
-- **Does not work**: Boule has 923 of the 1293 public functions of CRuby's C API. Missing are those for debuggers and for samples of the stack (`byebug`, `vernier`), for schedulers of Fibers and for
-  the regular expressions of Onigmo, among others. `unicorn` is compiled, but needs `fork`.
+- **Does not work**: Boule has 923 of the 1293 public functions of CRuby's C API. Missing are those for debuggers (`byebug`), for what the threads of the interpreter do (`vernier`)
+  and for the regular expressions of Onigmo, among others. `unicorn` is compiled, but needs `fork`.
 - **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
 - **IL** does not use libraries of the system, even if they are installed, and no environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
 - **Machine code** uses all of these. It is slower than IL when C and Ruby call each other often, and only fits

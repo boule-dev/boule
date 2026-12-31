@@ -635,3 +635,28 @@ real = STDOUT.dup
   STDOUT.reopen(real)
   real.puts "#{name} #{got.value.lines.map { [it[0], it.size] }.sort - [["t", 5]]}"
 end
+
+### buffer_asks_scheduler
+Warning[:experimental] = false
+class Counts
+  attr_reader :log
+  def initialize = @log = []
+  def run = nil
+  def close = nil
+  def block(*) = nil
+  def unblock(*) = nil
+  def kernel_sleep(*) = nil
+  def io_wait(io, events, timeout) = events
+  def fiber(&b) = Fiber.new(blocking: false, &b).tap(&:resume)
+  %i[io_read io_write].each { |n| define_method(n) { |io, buffer, length, offset| @log << [n, buffer.size, length, offset]; 7 } }
+  %i[io_pread io_pwrite].each { |n| define_method(n) { |io, buffer, from, length, offset| @log << [n, buffer.size, from, length, offset]; 8 } }
+end
+Thread.new do
+  s = Counts.new
+  Fiber.set_scheduler(s)
+  file = File.open(__FILE__)
+  b = IO::Buffer.new(16)
+  p b.read(file, 4)
+  Fiber.schedule { $got = b.read(file), b.read(file, 3), b.read(file, 3, 2), b.write(file, 4), b.write(file, 0, 5), b.pread(file, 9), b.pread(file, 9, 3, 1), b.pwrite(file, 2, 4) }
+  p $got, s.log
+end.join

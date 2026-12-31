@@ -701,6 +701,35 @@ public static partial class RT
         }
     }
 
+    /// <summary>For C, the beginning of what WhileUsing does.</summary>
+    internal static void BeginUse(Value scheduler, Value io)
+    {
+        lock (waitingForFiles)
+            waitingForFiles.Add(new((io.O as IoObj)?.Stream as IoFile, scheduler, FiberObj.Now, new()));
+    }
+
+    /// <summary>The end of it.</summary>
+    /// <returns>Whether the file was closed meanwhile.</returns>
+    internal static bool EndUse()
+    {
+        WaitForFile entry;
+        var fiber = FiberObj.Now;
+        lock (waitingForFiles)
+        {
+            int i = waitingForFiles.FindLastIndex(x => x.Fiber == fiber);
+            if (i < 0)
+                return false;
+            entry = waitingForFiles[i];
+            waitingForFiles.RemoveAt(i);
+        }
+        entry.Over.Set();
+        FiberWaits.Tell();
+        return entry.File is { Leaving: true };
+    }
+
+    /// <summary>What SchedulerNow is in another thread.</summary>
+    internal static Value SchedulerOf(ThreadObj thread) => Schedulers && thread.Fiber is { Blocking: false } ? thread.Scheduler : Nil;
+
     /// <summary>Runs a method of an IO, but lets the scheduler wait for the file, or read and write, if it can do that.</summary>
     /// <param name="given">What the method returns if the scheduler gives up, with nil from io_wait. Without it that is an error.</param>
     static async Task<Value> WithFile(Value scheduler, Value io, Func<Value> run, Value? given = null)
@@ -915,6 +944,21 @@ public static partial class RT
         OpensFile("binwrite", a => WriteByName(a, true));
         OpensFile("readlines", LinesByName);
         var close = OwnMethod(CIO, "close");
+        foreach (var name in new[] { "read", "write", "pread", "pwrite" })
+        {
+            var usual = OwnMethod(CBuffer, name);
+            bool positioned = name[0] == 'p';
+            Scheduled(CBuffer, name, async (scheduler, s, a) =>
+            {
+                int first = positioned ? 2 : 1;
+                if (a.Length < first || !Responds(scheduler, "io_" + name))
+                    return usual.CallN(s, null, a);
+                var (offset, length) = PartFrom((BufferObj)s.O, At(a, first + 1), At(a, first));
+                Value io = IoFrom(a[0]);
+                Value[] all = positioned ? [io, s, ToLong(a[1]), Big(length), Big(offset)] : [io, s, Big(length), Big(offset)];
+                return await WhileUsing(scheduler, io, () => AskAsync(scheduler, "io_" + name, all));
+            });
+        }
         Scheduled(CIO, "close", async (scheduler, s, a) =>
         {
             if (a.Length > 0 || IoOf(s).Stream is not IoFile file)

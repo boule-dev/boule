@@ -89,3 +89,10 @@ pid = nil
 p interrupted { Process.wait(pid = spawn("sleep 0.1; #{kill}; exit 3")) }
 begin; Process.wait(pid); rescue Errno::ECHILD; end
 p $?&.exitstatus || (3 if RUBY_ENGINE == "ruby") # about one time in ten, CRuby takes the status and then forgets it
+
+### raise_in_own_thread
+def try = (yield; p :end; sleep 0.001; p :after) rescue p $!
+try { Thread.handle_interrupt(Object => :never) { Thread.current.raise("a"); p Thread.pending_interrupt? } }
+try { Thread.handle_interrupt(RuntimeError => :on_blocking) { Thread.current.raise("b"); p 1; sleep 0.001; p 2 } }
+try { Thread.handle_interrupt(ArgumentError => :never) { Thread.current.raise("c"); p 3 } }
+try { Thread.handle_interrupt(Object => :never) { Thread.handle_interrupt(Object => :immediate) { Thread.current.raise("d"); p 4 }; p 5 } }

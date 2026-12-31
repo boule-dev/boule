@@ -9,11 +9,16 @@ static Boule.CApi.Api.boule_alias_variable(System.Int64, System.Int64) : System.
 static Boule.CApi.Api.boule_allocate(System.Int64) : System.Int64
 static Boule.CApi.Api.boule_ary_len(System.Int64) : System.Int64
 static Boule.CApi.Api.boule_ary_ptr(System.Int64) : System.Int64
+static Boule.CApi.Api.boule_buffer_bytes(System.Int64, System.Int32, System.Int64, System.Int64) : System.Int32
+static Boule.CApi.Api.boule_buffer_lock(System.Int64, System.Int32) : System.Int32
+static Boule.CApi.Api.boule_buffer_locked_error() : System.Int64
+static Boule.CApi.Api.boule_buffer_new(System.Int64, System.Int64, System.Int32) : System.Int64
 static Boule.CApi.Api.boule_bug(System.Int64) : System.Void
 static Boule.CApi.Api.boule_call(System.Int64, System.Int64, System.Int32, System.Int64, System.Int64, System.Int32, System.Int32) : System.Int64
 static Boule.CApi.Api.boule_category_warn(System.Int64, System.Int32, System.Int32) : System.Void
 static Boule.CApi.Api.boule_check_file(System.Int64, System.Int32, System.Int32) : System.Void
 static Boule.CApi.Api.boule_class_initialize_copy(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.boule_closed_elsewhere() : System.Void
 static Boule.CApi.Api.boule_constant(System.Int64) : System.Int64
 static Boule.CApi.Api.boule_default_encoding(System.Int32) : System.Int32
 static Boule.CApi.Api.boule_define(System.Int64, System.Int64, System.Int64, System.Int32, System.Int32) : System.Void
@@ -63,6 +68,9 @@ static Boule.CApi.Api.boule_profile_frame(System.Int64, System.Int32) : System.I
 static Boule.CApi.Api.boule_rescue(System.Int64, System.Int64, System.Int64, System.Int64, System.Int32, System.Int64) : System.Int64
 static Boule.CApi.Api.boule_return() : System.Void
 static Boule.CApi.Api.boule_same_type(System.Int64, System.Int64) : System.Int32
+static Boule.CApi.Api.boule_scheduler(System.Int64) : System.Int64
+static Boule.CApi.Api.boule_scheduler_used() : System.Int32
+static Boule.CApi.Api.boule_scheduler_uses(System.Int64, System.Int64) : System.Void
 static Boule.CApi.Api.boule_search(System.Int64, System.Int64, System.Int64, System.Int32) : System.Int64
 static Boule.CApi.Api.boule_select(System.Int32, System.Int64, System.Int64, System.Int64, System.Double) : System.Int32
 static Boule.CApi.Api.boule_shared() : System.Int64
@@ -86,6 +94,7 @@ static Boule.CApi.Api.boule_trace_value(System.Int32) : System.Int64
 static Boule.CApi.Api.boule_wait_begin(System.Int64, System.Int64, System.Int32) : System.Int32
 static Boule.CApi.Api.boule_wait_end(System.Int32) : System.Void
 static Boule.CApi.Api.boule_wait_for_file(System.Int32, System.Int32, System.Double) : System.Int64
+static Boule.CApi.Api.boule_wake_signal() : System.Int32
 static Boule.CApi.Api.boule_want_jobs(System.Int32, System.Int64) : System.Void
 static Boule.CApi.Api.boule_warn(System.Int64, System.Int32) : System.Void
 static Boule.CApi.Api.boule_write_bytes(System.Int64, System.Int64, System.Int64) : System.Void

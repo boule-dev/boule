@@ -1072,6 +1072,11 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
         Check(false);
     }
 
+    internal bool HasMask => masks != null;
+
+    /// <summary>Whether Thread.handle_interrupt lets an error happen at once.</summary>
+    internal bool Lets(RObject error) => Allows(error, false);
+
     bool Allows(object what, bool blocking)
     {
         if (inJob)
@@ -1516,11 +1521,13 @@ public static partial class RT
         // unlike Kernel#raise, does not raise $! again
         if (a.Length == 0)
             a = [CRuntimeError, V("")];
-        if (t == ThreadObj.Current)
+        if (t == ThreadObj.Current && !t.HasMask)
             throw ToRaise(a);
         var e = ErrorToRaise(a, out bool noCause);
         if (!noCause)
             SetCause(e);
+        if (t == ThreadObj.Current && t.Lets(e))
+            throw Raise(e);
         t.Interrupt(e);
         return Nil;
     }

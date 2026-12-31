@@ -25,7 +25,16 @@ sealed class NativeMemoryBlock : SafeHandle
     static extern bool CloseHandle(nint handle);
 
     readonly nuint size;
-    readonly bool isFile;
+    readonly bool isFile,
+        isOthers;
+
+    /// <summary>Memory of C, which frees that itself.</summary>
+    public NativeMemoryBlock(nint start)
+        : base(0, true)
+    {
+        isOthers = true;
+        SetHandle(start);
+    }
 
     NativeMemoryBlock(nint start, nuint size, bool isFile)
         : base(0, true)
@@ -81,6 +90,8 @@ sealed class NativeMemoryBlock : SafeHandle
 
     protected override unsafe bool ReleaseHandle()
     {
+        if (isOthers)
+            return true;
         if (isFile)
             return OperatingSystem.IsWindows() ? UnmapViewOfFile(handle) : UnixUnmap(handle, size) == 0;
         NativeMemory.Free((void*)handle);
@@ -136,6 +147,35 @@ sealed class BufferObj(RClass c) : RObject(c)
 
     /// <summary>Its memory, if that is not a part of another one or of .NET.</summary>
     public override long SizeOutside => Part is { Memory: NativeMemoryBlock, Size: var size } ? (long)size : 0;
+
+    /// <summary>Keeps an array at its place.</summary>
+    sealed class Pinned(byte[] array)
+    {
+        internal readonly byte[] Array = array;
+        GCHandle handle = GCHandle.Alloc(array, GCHandleType.Pinned);
+
+        internal nint Address => handle.AddrOfPinnedObject();
+
+        ~Pinned() => handle.Free();
+    }
+
+    volatile Pinned pinned;
+
+    /// <summary>For C: where its bytes are, for as long as it has them. Not for a part of something else.</summary>
+    internal nint Address
+    {
+        get
+        {
+            var part = Part;
+            if (part.Memory is NativeMemoryBlock block)
+                return block.DangerousGetHandle() + (nint)part.Offset;
+            var array = (byte[])part.Memory;
+            if (pinned is not { } place || place.Array != array)
+                lock (this)
+                    pinned = place = pinned is { } other && other.Array == array ? other : new(array);
+            return place.Address + (nint)part.Offset;
+        }
+    }
 
     /// <summary>False if it is locked already.</summary>
     public bool TryLock() => (Interlocked.Or(ref flags, Locked) & Locked) == 0;
