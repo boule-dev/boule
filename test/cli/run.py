@@ -232,6 +232,12 @@ def youngest_generation(folder):
             wrong.append((given, got))
     return wrong
 
+def large_objects(folder):
+    """What the size of large objects is for .NET, in bytes: System.GC.LOHThreshold in boule.runtimeconfig.json, which .NET rounds down a little."""
+    code = "DotNet::System::GC.get_configuration_variables.each { |name, value| puts value if name == 'LOHThreshold' }"
+    env = {name: value for name, value in os.environ.items() if name != "DOTNET_GCLOHThreshold"}
+    return int(subprocess.run([*boule, "-e", code], stdout=subprocess.PIPE, cwd=folder, env=env, text=True, timeout=60).stdout)
+
 with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     folder = pathlib.Path(folder)
     for name, text in FILES.items():
@@ -310,6 +316,9 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     if wrong := youngest_generation(folder):
         failed += 1
         print(f"FAIL the size of the youngest generation: {wrong}")
-    count = len(COMMANDS) + 11
+    if not 4_000_000 < (size := large_objects(folder)) <= 4 << 20:
+        failed += 1
+        print(f"FAIL the size of large objects: {size}")
+    count = len(COMMANDS) + 12
     print(f"{count - failed}/{count} commands")
     sys.exit(failed > 0)

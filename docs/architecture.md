@@ -1327,6 +1327,20 @@ On Linux and macOS with arm64 the command `boule` is a small C program, `eng/lau
 - On x64 .NET's launcher stays: only a machine with an unusually large cache has been measured, and there 16 MB made large trees slower.
 - `boule build` makes the launchers of its programs from this one, so it has the same place for the path of the DLL as .NET's. Programs that the .NET SDK makes have .NET's own launcher.
 
+### Large objects
+
+For .NET an object of more than 85,000 bytes is large: it belongs to the oldest generation at once, and after some megabytes of such objects .NET collects that generation, which means all of them. In Ruby a page of HTML or
+an Array of 11,000 elements is that large, so some programs had a full collection for nearly each one of the youngest generation. `boule.runtimeconfig.json` therefore sets `System.GC.LOHThreshold` to 4 MB, the most that .NET
+accepts. `boule build` takes that file for its programs, and Boule.Sdk sets the same for a program that `dotnet build` makes, unless the project has a value of its own.
+
+- Measured on x64 with ruby-bench: templates (etanni, erubi) take 0.65 times as long, chunky-png and hexapdf 0.7. A program that made strings of 200 KB to 3 MB used half of the memory.
+- The cost: objects of this size that stay in use are copied once or twice before they are old. A program that does little but make them and keep the last 60 to 1,000 took 1.2 to 1.4 times as long on x64. On arm64, where the
+  youngest generation is small, it was 1.2 to 2.5 times: 2.5 with 400 Strings of 1 to 2 MB, 1.8 with 200 of 0.2 to 1 MB, 1.4 with 1,000 of 100 to 200 KB.
+- A smaller value was tried on x64: with 1 MB, objects from 1 MB on cost no more than before and templates gain the same, but those of 200 KB to 1 MB still took twice as long with a small youngest generation, and hexapdf gained nothing.
+- When the objects in use fill more than about 85% of the memory that .NET may take, the program fails earlier: with a limit of 700 MB and 600 MB of Strings that were replaced at random, it ended with an OutOfMemoryException,
+  and with .NET's own value it took 11 s. From 800 MB on both worked. `DOTNET_GCLOHThreshold=14C08` goes back to .NET's value.
+- `DOTNET_GCLOHThreshold` (in hexadecimal) goes before the setting. It does not apply in a .NET program that uses Boule as a library, which has settings of its own.
+
 ### Compile cache
 
 `CompileCache` keeps each file as a DLL. Its name covers the path, the source, the options and the build of Boule, and next to it is the source, which `Load` compares. A file that cannot be saved has an

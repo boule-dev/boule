@@ -21,6 +21,16 @@
     <RubyCompile Include="@(RubyEntry)" Exclude="@(RubyCompile)" />
     <None Remove="@(RubyCompile)" />
   </ItemGroup>
+  <PropertyGroup>
+    <_BouleRuntimeSettings>$(ProjectRuntimeConfigTemplateFile)</_BouleRuntimeSettings>
+    <_BouleRuntimeSettings Condition="'$(_BouleRuntimeSettings)' == ''">$(MSBuildProjectDirectory)/runtimeconfig.template.json</_BouleRuntimeSettings>
+    <_BouleRuntimeSettings Condition="Exists('$(_BouleRuntimeSettings)')">$([System.IO.File]::ReadAllText('$(_BouleRuntimeSettings)'))</_BouleRuntimeSettings>
+  </PropertyGroup>
+  <!-- .NET would take this one and not that of the user's runtimeconfig.template.json -->
+  <ItemGroup Condition="'$(OutputType)' == 'Exe' and !$(_BouleRuntimeSettings.Contains('System.GC.LOHThreshold'))">
+    <!-- as for the command boule: how large an object is for .NET to be a large one, see docs/architecture.md -->
+    <RuntimeHostConfigurationOption Include="System.GC.LOHThreshold" Value="4194304" Exclude="@(RuntimeHostConfigurationOption)" />
+  </ItemGroup>
   <!-- data files of a program, unless they say CopyToOutputDirectory="Never" -->
   <ItemDefinitionGroup Condition="'$(OutputType)' == 'Exe'">
     <Content>

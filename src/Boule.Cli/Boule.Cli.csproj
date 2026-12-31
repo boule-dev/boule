@@ -49,6 +49,11 @@
     <BouleAssembly Include="boule.dll;Boule.Verneuil.dll;Boule.Runtime.dll;Boule.Loupe.dll;Boule.StandardLibrary.dll;boule.prelude.dll;boule.rubylib.dll" />
   </ItemGroup>
 
+  <!-- in boule.runtimeconfig.json, which programs of `boule build` get, too. See "Large objects" in docs/architecture.md -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.LOHThreshold" Value="4194304" />
+  </ItemGroup>
+
   <!--
     how the build runs the boule.dll it just built: on the SDK's own runtime, and with a list of our assemblies only, because
     with a RuntimeIdentifier boule.deps.json names a runtime that this machine may not be able to load
