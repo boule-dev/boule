@@ -136,3 +136,23 @@ t("s38"){ M5.include(M0); 0 }
 t("s73"){ M3.include(M4); 0 }
 t("s75"){ C2.include(M5); 0 }
 probe(75)
+### const_get_private_by_path
+# Rails finds the join model of has_and_belongs_to_many like this
+module Outer
+  A = 1
+  module Inner; B = 2; private_constant :B; def self.const_missing(n) = [:missing, n]; end
+  private_constant :A, :Inner
+end
+class Base; C = 3; private_constant :C; end
+class Derived < Base; end
+def try = (yield rescue [$!.class, $!.message])
+p try { Object.const_get("Outer::A") }, try { Object.const_get("::Outer::A") }, try { Object.const_get("Outer::A", false) }
+p try { Object.const_get("Outer::Inner::B") }, try { Outer.const_get("Inner::B") }, try { Object.const_get("Derived::C") }
+p try { Object.const_get("Outer::Inner::D") }, try { Object.const_get("Outer::D") }, try { Object.const_get("Outer::String") }
+p Object.const_defined?("Outer::A"), Object.const_defined?("Outer::Inner::B")
+p try { Outer::A }, try { Outer::Inner }, try { Derived::C }, defined?(Outer::A)
+class WithMissing < Base; def self.const_missing(n) = [:missing, n]; end
+class Base; D = 4; end
+p try { Object.const_get("Derived::C", false) }, try { Object.const_get("Derived::D", false) }, try { Object.const_get("WithMissing::C", false) }
+p try { Object.const_get("Outer::Inner::B", false) }, try { Derived.const_get("::Base::C", false) }
+p Object.const_source_location("Outer::Inner::B").last, Object.const_source_location("Derived::C").last, Object.const_source_location("Derived::C", false)
