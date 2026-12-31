@@ -2,6 +2,7 @@
 #include <ruby.h>
 #include <ruby/io.h>
 #include <ruby/thread.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <string.h>
@@ -124,6 +125,80 @@ static VALUE threads(VALUE self)
   return result;
 }
 
+/* An IO that C makes from a number, as extensions for serial ports and pseudo terminals do */
+static VALUE make(VALUE self, VALUE c, VALUE path, VALUE flags)
+{
+  VALUE io = rb_obj_alloc(c);
+  rb_io_t *f;
+  MakeOpenFile(io, f);
+  f->fd = rb_cloexec_open(StringValueCStr(path), NUM2INT(flags), 0644);
+  if (f->fd < 0) rb_sys_fail_str(path);
+  rb_update_max_fd(f->fd);
+  f->mode = rb_io_oflags_fmode(NUM2INT(flags));
+  rb_io_synchronized(f);
+  return io;
+}
+static VALUE make_nothing(VALUE self) { rb_io_t *f; VALUE io = rb_obj_alloc(rb_cIO); MakeOpenFile(io, f); return io; }
+static VALUE check_uninitialized(VALUE self) { rb_io_check_initialized(NULL); return Qnil; }
+static VALUE fdopen_of(VALUE self, VALUE path, VALUE flags, VALUE name)
+{
+  int n = rb_cloexec_open(StringValueCStr(path), NUM2INT(flags), 0644);
+  return rb_io_fdopen(n, NUM2INT(flags), NIL_P(name) ? NULL : StringValueCStr(name));
+}
+static VALUE stdio(VALUE self, VALUE path)
+{
+  char text[8] = "";
+  FILE *f = rb_fdopen(rb_cloexec_open(StringValueCStr(path), O_RDONLY, 0), "r");
+  VALUE s = rb_str_new_cstr(fgets(text, sizeof text, f));
+  fclose(f);
+  return s;
+}
+/* Reads and writes with the system, and waits only after an error */
+static VALUE wait_read(VALUE self, VALUE io)
+{
+  char text[10];
+  int n = rb_io_descriptor(io), waits = 0;
+  ssize_t read_bytes;
+  fcntl(n, F_SETFL, fcntl(n, F_GETFL) | O_NONBLOCK);
+  while ((read_bytes = read(n, text, sizeof text)) < 0 && rb_io_wait_readable(n)) waits++;
+  errno = EBADF;
+  int other = rb_io_wait_readable(n) + rb_io_wait_writable(n);
+  errno = EAGAIN;
+  return rb_ary_new_from_args(3, rb_str_new(text, read_bytes), waits ? Qtrue : Qfalse, INT2NUM(other));
+}
+static VALUE wait_write(VALUE self, VALUE io) { errno = EAGAIN; return INT2NUM(rb_io_wait_writable(rb_io_descriptor(io))); }
+static VALUE wait_closed(VALUE self) { errno = EAGAIN; return INT2NUM(rb_io_wait_readable(-1)); }
+static VALUE pending(VALUE self, VALUE io)
+{
+  rb_io_t *f;
+  GetOpenFile(io, f);
+  rb_io_check_initialized(f);
+  int n = rb_io_read_pending(f);
+  if (n) rb_io_read_check(f);
+  return n ? Qtrue : Qfalse;
+}
+static VALUE finalize(VALUE self, VALUE io)
+{
+  rb_io_t *f;
+  GetOpenFile(io, f);
+  int n = rb_io_fptr_finalize(f);
+  RFILE(io)->fptr = NULL;
+  return INT2NUM(n);
+}
+static VALUE before_exec(VALUE self, VALUE io, VALUE except)
+{
+#ifdef _WIN32 /* CRuby has no rb_close_before_exec there */
+  return Qnil;
+#else
+  int n = rb_io_descriptor(io);
+  VALUE keep = rb_hash_new();
+  if (RTEST(except)) rb_hash_aset(keep, INT2FIX(n), Qtrue);
+  fcntl(n, F_SETFD, 0);
+  rb_close_before_exec(n, n, keep);
+  return fcntl(n, F_GETFD) & FD_CLOEXEC ? Qtrue : Qfalse;
+#endif
+}
+
 void Init_files_test(void)
 {
   VALUE t = rb_define_module("FilesTest");
@@ -131,4 +206,5 @@ void Init_files_test(void)
   F(fields, 1) F(same, 1) F(number, 1) F(mode, 1) F(path, 1) F(check, 2) F(print, 3) F(read_line, 1)
   F(keep, 1) F(kept_fields, 0) F(closed_meanwhile, 1) F(kind, 1) F(writer, 1)
   F(cloexec, 1) F(threads, 0)
+  F(make, 3) F(make_nothing, 0) F(check_uninitialized, 0) F(fdopen_of, 3) F(stdio, 1) F(wait_read, 1) F(wait_write, 1) F(wait_closed, 0) F(pending, 1) F(finalize, 1) F(before_exec, 2)
 }

@@ -357,10 +357,23 @@ public static unsafe partial class Api
 
     public static long rb_frame_this_func() => CallFrame.Current.Method is { } name ? Id.Of(RSymbol.Get(name)) : 0;
 
+    /// <summary>The class or module that has the method, or 0 outside of one.</summary>
+    public static long boule_frame_class() => CallFrame.Current is var f && (f.Home ?? f.Running?.Home) is { Owner: { } owner } ? ToC(owner) : 0;
+
+    public static long rb_current_receiver() =>
+        CallFrame.Current is var f && f.Self != 0 ? f.Self : f.Running != null ? ToC(f.Running.Receiver) : ToC(Main);
+
     public static void rb_error_arity(int given, int least, int most) =>
         throw ArgErr(given, least == most ? least : most < 0 ? $"{least}+" : $"{least}..{most}");
 
     public static long rb_require(long file) => Invoke(ToC(Main), "require", rb_str_new_cstr(file));
+
+    /// <summary>A function that another extension exports, by the name that require takes. 0 if it is not loaded or has none.</summary>
+    public static long rb_ext_resolve_symbol(long file, long name)
+    {
+        var found = ToRuby(Invoke(ToC(GvGet("$LOAD_PATH")), "resolve_feature_path", rb_str_new_cstr(file)));
+        return found.O is RArray { Count: 2 } a && a.Get(1).O is RString path ? Extension.Symbol(path.ToString(), Text(name)) : 0;
+    }
 
     public static int rb_block_given_p() => CallFrame.Current.Block != null ? 1 : 0;
 

@@ -7,7 +7,21 @@ public static partial class RT
     /// A class or module with the same methods, constants and modules, and without a name. What happens to the copy later does not
     /// touch the original.
     /// </summary>
-    static Value CopyClass(RClass from, bool clone, Value freeze)
+    static Value CopyClass(RClass from, bool clone, Value freeze) => CopyClass(from, null) is var to && to == from ? to : Copied(from, to, clone, freeze);
+
+    /// <summary>Makes a class that has only been allocated, or a new module, a copy of another. Only C can ask for that.</summary>
+    internal static void InitializeCopy(RClass to, RClass from)
+    {
+        if (to == from)
+            return;
+        if (from.IsMod != to.IsMod)
+            throw Err(CTypeError, "initialize_copy should take same class object");
+        if (to.IsMod ? to.M.Any() || to.K.Any() || to.Inc.All.Length > 0 || to.Name != null : to.Super != null || to == CBasic)
+            throw Err(CTypeError, $"already initialized {(to.IsMod ? "module" : "class")}");
+        CopyClass(from, to);
+    }
+
+    static RClass CopyClass(RClass from, RClass to)
     {
         if (from.IsSing)
             throw Err(CTypeError, "can't copy singleton class");
@@ -15,7 +29,12 @@ public static partial class RT
             throw Err(CTypeError, "can't copy the root class");
         if (from is NetClass or NetNamespace or Refinement)
             return from; // they stand for something that there is only once
-        var to = new RClass(null, from.Super, from.IsMod) { Fields = from.Fields, CopyOf = from.IsMod ? null : from };
+        if (to == null)
+            to = new RClass(null, from.Super, from.IsMod);
+        else if (!from.IsMod)
+            to.PutBelow(from.Super);
+        to.Fields = from.Fields;
+        to.CopyOf = from.IsMod ? null : from;
         if (from.IsMod)
             to.Class = from.Class.Real(); // perhaps a subclass of Module
         if (from.Class.IsSing && from.Class.Attached == from)
@@ -33,7 +52,7 @@ public static partial class RT
             to.Constants = new(constants);
         CopyVariables(from, to);
         Invalidate(null);
-        return Copied(from, to, clone, freeze);
+        return to;
     }
 
     /// <summary>The place of code, with one class in it replaced.</summary>

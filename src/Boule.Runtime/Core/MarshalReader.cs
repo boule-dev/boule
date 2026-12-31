@@ -760,6 +760,15 @@ public static partial class RT
                 return status;
             }
             var v = Alloc(c);
+            if (DisguiseOf(c) is { } disguise)
+            {
+                Enter(v, number);
+                var other = Alloc(disguise.Class);
+                foreach (var (name, x) in VariablesOfOther(v))
+                    Set(other, name, x);
+                disguise.Load(v, other);
+                return v;
+            }
             if (v.O is SetObj set)
             {
                 Enter(v, number);

@@ -17,6 +17,11 @@ RBIMPL_SYMBOL_EXPORT_END()
 #define rb_io_check_writable(file) rb_io_check_writable((struct rb_io *)(file))
 #define rb_io_check_closed(file) rb_io_check_closed((struct rb_io *)(file))
 #define rb_io_set_nonblock(file) rb_io_set_nonblock((struct rb_io *)(file))
+#define rb_io_check_initialized(file) rb_io_check_initialized((struct rb_io *)(file))
+#define rb_io_read_check(file) rb_io_read_check((struct rb_io *)(file))
+#define rb_io_read_pending(file) rb_io_read_pending((struct rb_io *)(file))
+#define rb_io_synchronized(file) rb_io_synchronized((struct rb_io *)(file))
+#define rb_io_fptr_finalize(file) rb_io_fptr_finalize((struct rb_io *)(file))
 #else
 RBIMPL_SYMBOL_EXPORT_BEGIN()
 struct rb_io *boule_open_file(VALUE);

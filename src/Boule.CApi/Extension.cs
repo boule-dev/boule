@@ -23,10 +23,20 @@ unsafe class Extension : ExtensionCode
     readonly FieldInfo tableField;
     int* table;
 
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Extension> loaded = [];
+
+    /// <summary>A function or variable of an extension that the program has loaded, or 0.</summary>
+    internal static nint Symbol(string file, string name) => loaded.TryGetValue(file, out var code) ? code.Symbol(name) : 0;
+
+    readonly Type exports;
+
+    protected virtual nint Symbol(string name) => exports.GetMethod(name) is { } m ? m.MethodHandle.GetFunctionPointer() : 0;
+
     protected Extension() { }
 
     Extension(Type exports, string name)
     {
+        this.exports = exports;
         method = (delegate*<void*, int, int, void*, long, long>)Function(exports, "boule_call_method");
         block = (delegate*<void*, long, long, int, void*, long, long>)Function(exports, "boule_call_block");
         data = (delegate*<void*, void*, void>)Function(exports, "boule_call_data");
@@ -57,6 +67,7 @@ unsafe class Extension : ExtensionCode
         {
             throw Broken(e, file);
         }
+        loaded[file] = code;
         RT.CollectInC ??= CollectAll;
         CallFrame.Enter(null, null);
         Handles.Enter(code);

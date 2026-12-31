@@ -1434,9 +1434,14 @@ struct boule_file *boule_io_memory(VALUE io, long size, int *state, int (*close)
 void boule_io_settle(VALUE io);
 
 /* A FILE has a file number of its own, as fclose closes that. The IO closes both, or only this one if it goes on with another file. This runs in any thread,
-   also in one that Ruby knows nothing about */
+   also in one that Ruby knows nothing about.
+   goes_on: -1 if the file is one of rb_io_make_open_file that Ruby has never used */
 static int close_file(struct boule_file *f, int goes_on)
 {
+  if (goes_on < 0) {
+    if (f->io.fd > 2) close(f->io.fd);
+    goes_on = 0;
+  }
   FILE *file = f->io.stdio_file;
   f->io.stdio_file = NULL;
   if (!goes_on) f->io.fd = -1;
@@ -1450,6 +1455,7 @@ struct RFile *boule_file(VALUE io)
   int state[4]; /* the number of the file, the mode, the process and the line */
   Check_Type(io, T_FILE);
   struct boule_file *f = boule_io_memory(io, sizeof *f, state, close_file);
+  if (state[0] == -3) return &f->object; /* rb_io_make_open_file has made it, and the extension has not given it a file yet */
   f->object.basic.flags = T_FILE;
   *(VALUE *)&f->object.basic.klass = rb_obj_class(io);
   f->object.fptr = state[0] == -2 ? NULL : &f->io; /* before initialize */
@@ -1467,6 +1473,18 @@ struct rb_io *boule_open_file(VALUE io)
   Check_Type(io, T_FILE);
   boule_check_file(io, 0, 0);
   return boule_file(io)->fptr;
+}
+
+void boule_io_made(VALUE io, int *number, int *mode);
+struct rb_io *rb_io_make_open_file(VALUE io)
+{
+  struct RFile *f = boule_file(io);
+  if (f->fptr) rb_raise(rb_eIOError, "the IO is open already: rb_io_make_open_file works only for a new one");
+  struct rb_io *file = &((struct boule_file *)f)->io;
+  file->fd = -1;
+  file->mode = 0;
+  boule_io_made(io, &file->fd, (int *)&file->mode);
+  return f->fptr = file;
 }
 
 FILE *rb_io_stdio_file(struct rb_io *file)
@@ -2084,12 +2102,17 @@ static VALUE end_recursion(VALUE p)
   struct recursion *r = (struct recursion *)p;
   return rb_hash_delete(r->running, r->key);
 }
-static VALUE exec_recursive(VALUE (*f)(VALUE, VALUE, int), VALUE object, VALUE paired, VALUE argument)
+static VALUE recursion_in(VALUE *key, VALUE object, VALUE paired)
 {
   ID name = rb_intern("running in C"), method = rb_frame_this_func(); /* Ruby does not see a variable without an @ */
   VALUE fiber = rb_fiber_current(), running = rb_ivar_defined(fiber, name) ? rb_ivar_get(fiber, name) : Qnil;
   if (NIL_P(running)) rb_ivar_set(fiber, name, running = rb_hash_new());
-  VALUE key = rb_ary_new_from_args(3, method ? ID2SYM(method) : Qnil, rb_obj_id(object), paired);
+  *key = rb_ary_new_from_args(3, method ? ID2SYM(method) : Qnil, object, paired);
+  return running;
+}
+static VALUE exec_recursive(VALUE (*f)(VALUE, VALUE, int), VALUE object, VALUE paired, VALUE argument)
+{
+  VALUE key, running = recursion_in(&key, rb_obj_id(object), paired);
   if (RTEST(rb_hash_aref(running, key))) return f(object, argument, 1);
   rb_hash_aset(running, key, Qtrue);
   struct recursion r = {f, object, argument, running, key};
@@ -2099,6 +2122,34 @@ VALUE rb_exec_recursive(VALUE (*f)(VALUE, VALUE, int), VALUE object, VALUE argum
 VALUE rb_exec_recursive_paired(VALUE (*f)(VALUE, VALUE, int), VALUE object, VALUE paired, VALUE argument)
 {
   return exec_recursive(f, object, rb_obj_id(paired), argument);
+}
+
+/* The same, but f is told in the first of all these calls: the others end at once */
+struct first_call { VALUE (*f)(VALUE, VALUE, int); VALUE object, paired, argument; struct recursion r; };
+static VALUE run_first(RB_BLOCK_CALL_FUNC_ARGLIST(tag, p))
+{
+  struct first_call *c = (struct first_call *)p;
+  return exec_recursive(c->f, c->object, c->paired, c->argument);
+}
+static VALUE catch_first(VALUE p) { return rb_catch_obj(((struct first_call *)p)->r.object, run_first, p); }
+static VALUE exec_recursive_outer(VALUE (*f)(VALUE, VALUE, int), VALUE object, VALUE paired, VALUE argument)
+{
+  VALUE key, first, running = recursion_in(&key, rb_obj_id(object), paired);
+  recursion_in(&first, Qnil, Qnil);
+  VALUE tag = rb_hash_aref(running, first);
+  if (!NIL_P(tag)) {
+    if (RTEST(rb_hash_aref(running, key))) rb_throw_obj(tag, tag);
+    return exec_recursive(f, object, paired, argument);
+  }
+  rb_hash_aset(running, first, tag = rb_obj_alloc(rb_cObject));
+  struct first_call c = {f, object, paired, argument, {0, tag, 0, running, first}};
+  VALUE result = rb_ensure(catch_first, (VALUE)&c, end_recursion, (VALUE)&c.r);
+  return result == tag ? f(object, argument, 1) : result;
+}
+VALUE rb_exec_recursive_outer(VALUE (*f)(VALUE, VALUE, int), VALUE object, VALUE argument) { return exec_recursive_outer(f, object, Qnil, argument); }
+VALUE rb_exec_recursive_paired_outer(VALUE (*f)(VALUE, VALUE, int), VALUE object, VALUE paired, VALUE argument)
+{
+  return exec_recursive_outer(f, object, rb_obj_id(paired), argument);
 }
 
 /* Unlike rb_const_get, this does not look in Object for others than Object */
@@ -2182,3 +2233,4 @@ const signed char ruby_digit36_to_number_table[] = {
 #include "windows.c"
 #endif
 #include "trace.c"
+#include "transcode.c"

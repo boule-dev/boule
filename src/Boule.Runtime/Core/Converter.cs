@@ -24,6 +24,9 @@ sealed class Converter
     readonly List<Element> elements = [];
     int finished; // how many of them have
 
+    /// <summary>It has converted something, so C cannot add decorators any more.</summary>
+    bool started;
+
     // text to convert before the next input
     byte[] pending = [];
     int pendingStart,
@@ -117,6 +120,28 @@ sealed class Converter
         return true;
     }
 
+    /// <summary>For C: adds a decorator to one that has not converted anything yet.</summary>
+    public bool Decorate(string name, bool first)
+    {
+        if (started)
+            return false;
+        if (!first)
+            return Decorate(name);
+        if (Transcoder.Find("", name) is not { } decorator)
+            return false;
+        bool after = Count > 0 && this[0] is { IsDecorator: false, Type: Transcoder.Compatibility.Decoder };
+        elements.Insert(after ? 1 : 0, new(decorator));
+        return true;
+    }
+
+    /// <summary>For C: leaves the ends of lines alone from now on.</summary>
+    public void LeaveNewlines()
+    {
+        foreach (var name in Decorators(Flags & ConversionFlags.NewlineMask) ?? [])
+            elements.RemoveAll(x => x.Run.Transcoder is { IsDecorator: true } t && t.Destination == name);
+        Flags &= ~ConversionFlags.NewlineMask;
+    }
+
     /// <summary>Adds steps at the end. False if there is no way.</summary>
     public bool Add(string from, string to)
     {
@@ -135,6 +160,7 @@ sealed class Converter
     /// <summary>Converts as much as possible, and handles errors as the flags say.</summary>
     public ConversionResult Convert(byte[] input, ref int inputAt, int inputEnd, byte[] to, ref int toAt, int toEnd, ConversionFlags flags)
     {
+        started = true;
         while (true)
         {
             var result = ConvertOnce(input, ref inputAt, inputEnd, to, ref toAt, toEnd, flags);
@@ -465,6 +491,9 @@ sealed class Converter
                 return false;
         return true;
     }
+
+    /// <summary>How many bytes PutBack can give.</summary>
+    public int CanPutBack => Count == 0 ? 0 : elements[0].Run.ReadAgain;
 
     /// <summary>Takes bytes back that the first step has read but not converted, at most so many.</summary>
     public byte[] PutBack(int most)

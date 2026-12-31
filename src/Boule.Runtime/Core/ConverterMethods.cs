@@ -13,17 +13,17 @@ sealed class ConverterObj(RClass c) : RObject(c)
 /// <summary>String#encode and Encoding::Converter, after CRuby's transcode.c.</summary>
 public static partial class RT
 {
-    static RClass CConverter;
+    internal static RClass CConverter;
 
     // ---- options
 
     /// <summary>The options of a conversion.</summary>
-    readonly record struct ConversionOptions(ConversionFlags Flags, RString Replacement, Value Fallback)
+    internal readonly record struct ConversionOptions(ConversionFlags Flags, RString Replacement, Value Fallback)
     {
         public static readonly ConversionOptions None = new(0, null, Nil);
     }
 
-    static ConversionOptions ConversionOptionsFrom(RHash options)
+    internal static ConversionOptions ConversionOptionsFrom(RHash options)
     {
         if (options == null || options.Count == 0)
             return ConversionOptions.None;
@@ -118,8 +118,11 @@ public static partial class RT
 
     // ---- converting a string
 
-    static RubyError NoConverter(string from, string to, ConversionFlags flags) =>
-        Err(EncErr("ConverterNotFoundError"), $"code converter not found ({Converter.Describe(from, to, flags)})");
+    internal static RubyError NoConverter(string from, string to, ConversionFlags flags) =>
+        ConvErr("ConverterNotFoundError", $"code converter not found ({Converter.Describe(from, to, flags)})");
+
+    // Ruby gives these messages no encoding
+    static RubyError ConvErr(string name, string message) => new(MkExc(EncErr(name), Bytes8(message)));
 
     static Converter OpenConverter(string from, string to, in ConversionOptions options)
     {
@@ -259,7 +262,7 @@ public static partial class RT
     static RString Bytes8(string name) => Bytes8(Encoding.UTF8.GetBytes(name));
 
     /// <summary>What the last call of a converter failed with, or null.</summary>
-    static RubyError ConversionError(Converter c)
+    internal static RubyError ConversionError(Converter c)
     {
         if (c.Failed is not { } step)
             return null;
@@ -272,8 +275,8 @@ public static partial class RT
                 utf8 && Rune.DecodeFromUtf8(bytes.Sp, out var rune, out int n) == System.Buffers.OperationStatus.Done && n == bytes.L
                     ? $"U+{rune.Value:X4}"
                     : Dump(bytes).ToString();
-            e = Err(
-                EncErr("UndefinedConversionError"),
+            e = ConvErr(
+                "UndefinedConversionError",
                 step.Source == c.Source && step.Destination == c.Destination
                     ? $"{what} from {step.Source} to {step.Destination}"
                     : $"{what} to {step.Destination} in conversion from {c.Source}{string.Concat(c.Stops.Select(x => " to " + x))}"
@@ -286,8 +289,8 @@ public static partial class RT
         {
             bool incomplete = c.Result == ConversionResult.incomplete_input;
             var next = c.ReadAgain.IsEmpty || incomplete ? null : Bytes8(c.ReadAgain);
-            e = Err(
-                EncErr("InvalidByteSequenceError"),
+            e = ConvErr(
+                "InvalidByteSequenceError",
                 incomplete ? $"incomplete {Dump(bytes)} on {step.Source}"
                     : next == null ? $"{Dump(bytes)} on {step.Source}"
                     : $"{Dump(bytes)} followed by {Dump(next)} on {step.Source}"

@@ -1,6 +1,6 @@
 # The examples of ruby/spec's optional/capi that Boule fails, for specs.py. Those with "IL:" fail only in extensions compiled to IL, and those with "macOS IL:" only there on macOS.
 
-# Boule does not have these: rb_debug_inspector_* and dummy encodings
+# Boule does not have these: rb_debug_inspector_*
 C-API Debug function rb_debug_inspector_open creates a debug context and calls the given callback
 C-API Debug function rb_debug_inspector_frame_self_get returns self
 C-API Debug function rb_debug_inspector_frame_class_get returns the frame class
@@ -8,8 +8,6 @@ C-API Debug function rb_debug_inspector_frame_binding_get returns the current bi
 C-API Debug function rb_debug_inspector_frame_binding_get matches the locations in rb_debug_inspector_backtrace_locations
 C-API Debug function rb_debug_inspector_frame_iseq_get returns an InstructionSequence
 C-API Debug function rb_debug_inspector_backtrace_locations returns an array of Thread::Backtrace::Location
-C-API Encoding function rb_define_dummy_encoding defines the dummy encoding
-C-API Encoding function rb_define_dummy_encoding returns the index of the dummy encoding
 
 # The C array of an Array and the C text of a String are copies. What C writes to an Array is only seen through rb_ary_store and the like
 C-API Array function RARRAY_PTR allows assigning to the elements of the C array
@@ -35,9 +33,6 @@ C-API Kernel function rb_protect accepts NULL as status and returns nil if it fa
 C-API Kernel function rb_protect populates rb_errinfo() with the captured exception
 
 # CRuby's headers replace snprintf, too
-C-API String function rb_sprintf can format a nil VALUE as a pointer and gives the same output as sprintf in C
-C-API String function rb_sprintf can format a string VALUE as a pointer and gives the same output as sprintf in C
-C-API String function rb_sprintf can format a raw number a pointer and gives the same output as sprintf in C
 
 # A Fiber can leave C only if it was made by C or there is a scheduler
 C-API Fiber function rb_fiber_yield yields the fiber

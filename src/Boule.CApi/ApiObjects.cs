@@ -257,6 +257,40 @@ public static unsafe partial class Api
 
     public static void rb_undef_alloc_func(long c) => Module(c).Allocator = noAllocator;
 
+    // ---- what CRuby's own code knows of classes
+
+    /// <summary>Whether the method is the one that Ruby comes with.</summary>
+    public static int rb_method_basic_definition_p(long c, long name) =>
+        c == 0 || Module(c).Find(Id.At(name).Symbol.Name) is { } m and not CMethod && IsBuiltIn(m) ? 1 : 0;
+
+    public static void boule_class_initialize_copy(long to, long from) => InitializeCopy(Module(to), Module(from));
+
+    public static long rb_refinement_new() => ToC(new Refinement(null, null));
+
+    /// <summary>Gives a class a name, as if it were in a constant.</summary>
+    public static void rb_set_class_path_string(long c, long under, long name) =>
+        NameClass(Module(c), Module(under), ((RString)ToRuby(name).O).ToString());
+
+    public static void rb_gc_copy_finalizer(long to, long from)
+    {
+        if (ToRuby(from).O is { } o && ToRuby(to).O is { } copy)
+            CopyFinalizers(o, copy);
+    }
+
+    /// <summary>Marshal writes objects of a class as those of another one, which C makes from them, and gets them back the same way.</summary>
+    public static void rb_marshal_define_compat(long c, long other, long dump, long load)
+    {
+        var (own, old, code) = (Module(c), Module(other), (Extension)Handles.Code);
+        nint f = (nint)boule_get_allocator(c);
+        if (f == 0)
+            throw Err(CTypeError, "no allocator");
+        // Without an allocator of C, only for the class itself: in CRuby, all of these have the same
+        MarshalAs(
+            k => f == 1 ? k.Is(own) : boule_get_allocator(ToC(k)) == f,
+            new(old, v => code.Call((nint)dump, 0, [], v), load == 0 ? null : (v, data) => code.Call((nint)load, 1, [data], v))
+        );
+    }
+
     // ---- constants
 
     public static void rb_define_const(long c, long name, long v)
@@ -605,6 +639,29 @@ public static unsafe partial class Api
         return ToC(made);
     }
 
+    /// <summary>The same without methods for the members, below another Struct.</summary>
+    public static long boule_struct_define_bare(long scope, long name, long super, int n, long members)
+    {
+        var parent = Module(super);
+        if (!parent.Is(CStruct) || parent.Fields != null)
+            throw Err(CTypeError, $"{parent.Label} is not Struct or a class below it without members");
+        var all = new Value[n];
+        for (int i = 0; i < n; i++)
+            all[i] = RSymbol.Get(Text(((long*)members)[i]));
+        RClass made;
+        using (new Outside())
+        {
+            made = (RClass)Send(parent, "new", all).O;
+            foreach (var member in all)
+                Send(made, "remove_method", member, RSymbol.Get(((RSymbol)member.O).Name + "="));
+            if (name != 0)
+                SetConstant(scope != 0 ? Module(scope) : CObject, Text(name), made);
+        }
+        if (name != 0)
+            Handles.KeepForever(made);
+        return ToC(made);
+    }
+
     public static int boule_struct_members(long c) => Module(c).Fields.Members.Length;
 
     /// <summary>In C, a Range is a Struct with three members.</summary>
@@ -641,19 +698,21 @@ public static unsafe partial class Api
     /// <summary>The function of C that computes the size of an Enumerator.</summary>
     sealed class SizeOf(ExtensionCode code, nint function, Value o) : MN
     {
-        public override Value RawN(Value s, Proc b, Value[] a) => ((Extension)code).Call(function, 2, [new RArray(a), Nil], o);
+        public override Value RawN(Value s, Proc b, Value[] a) => ((Extension)code).Call(function, 2, [a.Length == 0 ? false : new RArray(a), Nil], o);
     }
 
     public static long rb_enumeratorize(long v, long method, int n, long a) => rb_enumeratorize_with_size(v, method, n, a, 0);
 
-    public static long rb_enumeratorize_with_size(long v, long method, int n, long a, long size)
+    public static long rb_enumeratorize_with_size(long v, long method, int n, long a, long size) =>
+        boule_enumerator(v, method, n, a, size, CallFrame.Current.Named ? 1 : 0);
+
+    public static long boule_enumerator(long v, long method, int n, long a, long size, int keywords)
     {
         var all = stackalloc long[n + 1];
         all[0] = method;
         new Span<long>((long*)a, n).CopyTo(new Span<long>(all + 1, n));
-        bool keywords = n > 0 && CallFrame.Current.Named;
         var block = size == 0 ? null : new CodeProc { C = new SizeOf(Handles.Code, (nint)size, ToRuby(v)), Recv = Nil, Arity = -1 };
-        return ToC(Call(v, Id.Of(RSymbol.Get("to_enum")), block, n + 1, all, keywords));
+        return ToC(Call(v, Id.Of(RSymbol.Get("to_enum")), block, n + 1, all, n > 0 && keywords != 0));
     }
 
     /// <summary>Replaces the instance variables of `to` by those of `from`, if it has any.</summary>

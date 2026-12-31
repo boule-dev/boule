@@ -94,7 +94,7 @@ public static partial class RT
         MayWrite = 2,
         MayExecute = 1;
 
-    static RClass CStat;
+    internal static RClass CStat;
 
     static bool MayAccess(string path, int mode, bool real) =>
         OperatingSystem.IsWindows()

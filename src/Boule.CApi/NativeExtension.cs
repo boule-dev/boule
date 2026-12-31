@@ -36,8 +36,13 @@ sealed unsafe partial class NativeExtension : Extension
         public nint Address;
     }
 
+    readonly nint library;
+
+    protected override nint Symbol(string name) => NativeLibrary.TryGetExport(library, name, out nint p) ? p : 0;
+
     NativeExtension(nint library, string name)
     {
+        this.library = library;
         nint Export(string f) => NativeLibrary.TryGetExport(library, f, out nint p) ? p : throw new BadImageFormatException($"it has no {f}");
         method = (delegate* unmanaged<nint, int, int, long*, long, int*, long>)Export("boule_enter_method");
         block = (delegate* unmanaged<nint, long, long, int, long*, long, int*, long>)Export("boule_enter_block");

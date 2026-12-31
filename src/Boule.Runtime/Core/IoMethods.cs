@@ -17,9 +17,14 @@ public static partial class RT
 
     static long lastLineNumber; // $.
 
+    /// <summary>Set once C has an rb_io_t that it fills in itself: opens the IO if the number of its file is there by now.</summary>
+    internal static Action<IoObj> OpenedByC;
+
     static IoObj IoOf(Value v)
     {
         var io = (IoObj)v.O;
+        if (io.Stream == null)
+            OpenedByC?.Invoke(io);
         return io.Stream != null ? io : throw IoError("uninitialized stream");
     }
 

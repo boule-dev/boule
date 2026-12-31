@@ -234,6 +234,10 @@ public static partial class RT
         }
     }
 
+    /// <summary>For C: a name that no constant has to have.</summary>
+    internal static void NameClass(RClass c, RClass under, string name) =>
+        (c.Name, c.HasTemporaryName) = under == CObject ? (name, false) : ($"{under.Label}::{name}", !HasPermanentName(under));
+
     static void SetTemporaryName(RClass c, Value name)
     {
         if (HasPermanentName(c))

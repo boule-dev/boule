@@ -915,7 +915,7 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   .NET's OpenSSL is loaded before the first of them, because only one libssl of a name can be in a process, and .NET ends the process if it gets one that does not suit it.
   The file has the same name, `x.so.dll`, and `Extension.Load` looks at how it begins. It uses the same `Api` and the same `Handles`. Added to it are:
   - `c/native_api.c` and `NativeApi.g.cs`, made by `tools/generate-native-api.py`: for each function of `Api` one in C that calls one in C# through a pointer. `Open` fills in the pointers by name, so
-    an extension stays usable as long as the functions that it knows are there. **Run the script after adding a function to `Api`, `boule.c`, `methods.c` or `trace.c`.**
+    an extension stays usable as long as the functions that it knows are there. **Run the script after adding a function to `Api`, `boule.c`, `methods.c`, `transcode.c` or `trace.c`.**
     It also makes `c/weak.h`: an extension may have functions with the names of the API itself, for versions of Ruby without them, and its own are used then. All these are hidden as well: macOS
     would otherwise take each weak function from the first extension that has it, for all extensions.
   - `c/native.c`: neither an exception of .NET nor `longjmp` may pass functions of the other side. So `NativeApi` catches the exception and says that it waits, the function in C jumps to where C was entered,
