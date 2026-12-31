@@ -686,7 +686,7 @@ public static partial class RT
         if (active == null || v.IsNil || v.O is Proc)
             return ToProc(v);
         if (v.O is RSymbol s)
-            return CodeProc.FromSym(s.Name, active);
+            return CodeProc.FromSym(s, active);
         return active.FindRefined(ClassOf(v), "to_proc") is { } m
             ? m.Call0(v, null).O as Proc ?? throw Err(CTypeError, "wrong argument type (expected Proc)")
             : ToProc(v);
