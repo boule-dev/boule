@@ -27,6 +27,57 @@ FILES = {
     "hello/lib/hello.rb": "require 'json'\nmodule Hello\n  def self.to(name) = JSON.generate(hello: name)\nend\n",
     "hello/exe/hello": "#!/usr/bin/env ruby\nrequire 'hello'\nputs Hello.to(ARGV[0]), defined?(Bundler).inspect\n",
     "native/native.gemspec": GEMSPEC.format(name="native", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "original.rb": """
+require "hello"
+before = [Gem, Gem::Version, Gem::LoadError]
+version = Gem::Version.new("1.2.0")
+p Gem.loaded_specs.keys - ["json"]
+p Gem.respond_to?(:find_unresolved_default_spec)
+require "rubygems/package"
+require "rubygems/user_interaction"
+p Gem.respond_to?(:find_unresolved_default_spec)
+p before == [Gem, Gem::Version, Gem::LoadError]
+hello = Gem.loaded_specs["hello"]
+puts hello.version.to_s.inspect if hello.version == version && hello.activated?
+p [hello.name, gem("hello") == false]
+Dir.chdir("hello") { p Gem::Package.new("hello-1.2.0.gem").spec.name == "hello" && "packed" }
+p defined?(Bundler)
+require "bundler/gem_helper"
+p [RUBY_ENGINE, Bundler::GemHelper.instance_methods(false).include?(:build_gem)]
+""".lstrip(),
+    "meanwhile.rb": """
+found = Gem::Specification.find_by_name("hello")
+use = method(:gem)
+def Gem.mine = 1
+swap = Thread.new { require "rubygems/package" }
+others = Array.new(20) do |i|
+  Thread.new do
+    sleep i * 0.03
+    Gem::Specification.find_by_name("hello").name if i.odd?
+    [Gem.loaded_specs.class, Gem::VERSION, require("hello"), Hello.to(1)].values_at(0, 3)
+  end
+end
+p others.map(&:value).uniq, swap.value
+p found.activated?, found.activate, use.call("hello"), Gem.mine
+""".lstrip(),
+    "timeout.rb": """
+require "timeout"
+begin
+  Timeout.timeout(0.05) { require "rubygems/package" }
+rescue Timeout::Error
+end
+require "rubygems/package"
+p gem("hello"), Gem::Package.name, Bundler::GemHelper.name
+""".lstrip(),
+    "helper.rb": """
+require "bundler"
+p Bundler::GemHelper.respond_to?(:install_tasks), Bundler::Definition.class
+p((Bundler::Nothing rescue $!.message), (Gem::Nothing rescue $!.message))
+""".lstrip(),
+    "tasks/tasks.gemspec": GEMSPEC.format(name="tasks", version="0.1.0", more=""),
+    "tasks/lib/tasks.rb": "TASKS = 1\n",
+    "tasks/Rakefile": "require 'bundler/gem_tasks'\n",
+    "tasks/Gemfile": "gemspec\ngem 'rake', '13.3.1'\n",
     "shipped/Gemfile": "gem 'rake', '13.3.1'\ngem 'csv', '3.3.5'\n",
     "rbs/rbs.gemspec": GEMSPEC.format(name="rbs", version="99.0", more='s.extensions = ["ext/extconf.rb"]'),
     "rbs/lib/rbs.rb": "require 'rbs_extension'\n",
@@ -917,6 +968,13 @@ STEPS = [
     (".", "GEM_HOME=$PWD/no-gems GEM_PATH=$PWD/no-gems boule gem pristine --all", 0, ["There are no gems to restore"]),
     (".", "boule -e 'require \"hello\"; puts Hello.to(1)'", 0, ['{"hello":1}']),
     (".", "hello you", 0, ['{"hello":"you"}']),
+    # Files that only the original RubyGems and Bundler have
+    (".", "boule -w original.rb", 0, ['["hello"]\nfalse\ntrue\ntrue\n"1.2.0"\n["hello", true]\n"packed"\nnil\n["boule", true]\n', "!warning"]),
+    (".", "boule -w meanwhile.rb", 0, ['[[Hash, "{\\"hello\\":1}"]]\ntrue\ntrue\nfalse\nfalse\n1\n', "!warning"]), # while other threads use gems
+    (".", "boule -w -rbundler timeout.rb", 0, ['true\n"Gem::Package"\n"Bundler::GemHelper"\n', "!warning"]),
+    (".", "boule -w helper.rb", 0, ['true\nClass\n"uninitialized constant Bundler::Nothing"\n"uninitialized constant Gem::Nothing"\n', "!warning"]),
+    ("tasks", "boule bundle install --local && boule bundle exec rake build && boule bundle exec rake -T && boule -rbundler/setup -S rake build", 0,
+     ["tasks 0.1.0 built to pkg/tasks-0.1.0.gem.\nrake build", "# Build tasks-0.1.0.gem into the pkg directory", "!ignoring", "!warning"]),
     (".", "boule gem install --local hello/hello-1.2.0.gem", 0, ["1 gem installed"]),
     (".", "PATH=$PWD/shims:$PATH boule -S hello me", 0, ["!wrong", "!no Ruby script"]),
     ("hello", "sed -i.old s/1.2.0/1.3.0/ hello.gemspec && boule gem build hello.gemspec", 0, ["File: hello-1.3.0.gem"]),

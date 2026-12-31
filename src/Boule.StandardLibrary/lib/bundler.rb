@@ -134,6 +134,8 @@ module Bundler
 
     def __lockfile_for(gemfile) = File.basename(gemfile) == "gems.rb" ? gemfile.sub(/\.rb\z/, ".locked") : "#{gemfile}.lock"
 
+    def const_missing(name) = Gem.respond_to?(:__original_for) && Gem.__original_for("Bundler", name) || super
+
     private
 
     def with_env(env)

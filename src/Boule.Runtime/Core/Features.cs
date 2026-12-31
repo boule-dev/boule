@@ -511,8 +511,9 @@ public static partial class RT
     {
         file = FeatureOf(file);
         SyncFeatures();
-        features.Push(Frozen(new RString(file)));
-        knownFeatures = features.ToArray();
+        Value name = Frozen(new RString(file));
+        features.Push(name);
+        knownFeatures = [.. knownFeatures, name]; // not what is in features now, which another thread may just have changed
         featureNames.Add(file);
         featureEnds.Add(EndOf(file));
         featureFiles.Add(NoteRealFile(file));

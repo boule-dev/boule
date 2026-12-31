@@ -697,7 +697,8 @@ false, as in CRuby for functions that a system lacks. No method returns a number
   C extensions, and that Boule's own libraries win over gems of the same name with a C part. The build compiles these files into `boule.rubygems.dll`, together with the
   `.gemspec` files of Boule's libraries, since compiling them each time took half a second. The DLL has no native code, which would be 200 MB. Programs that `bundle exec` starts get the small `bundler/setup`.
 - For all other programs, `Gem` and `Bundler` are Boule's own, small versions in `lib`; only what computes with versions is RubyGems' own code, from `rubygems-update`. `Gem` is an autoload, so
-  programs without gems do not pay for it. A `require` that finds nothing asks `Gem.try_activate`. That reads the first lines of the
+  programs without gems do not pay for it. If a program requires a file that only the original ones have, `boule/original_in_program.rb` puts those in their place, with the same gems in use.
+  The module `Gem` and the classes for versions and errors stay the same objects. A `require` that finds nothing asks `Gem.try_activate`. That reads the first lines of the
   `.gemspec` files, which have the name, version and directories in a comment, and the rest only if somebody asks. Gems are looked for where `GEM_HOME` and `GEM_PATH` say, next to the `ruby` in `PATH`,
   and in the user's directories for Boule and for CRuby; if one is still missing, Boule asks that `ruby` once. `Boule::OWN_GEMS` lists the gems that Boule's standard
   library contains, and which of them win over an installed gem, because their C part is C# in Boule. That C# also serves newer versions of the gems with `:older`: the gem's
