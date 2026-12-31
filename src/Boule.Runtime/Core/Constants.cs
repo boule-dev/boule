@@ -46,7 +46,8 @@ public static partial class RT
     /// <param name="hidden">Set if it is private there.</param>
     /// <param name="load">Whether to run the file of an autoload; without it only the result counts, not v.</param>
     /// <param name="once">See Used.</param>
-    static bool TryConstAt(RClass c, string n, out Value v, out RClass hidden, bool load = true, bool once = true)
+    /// <param name="hiddenToo">Finds private constants as well, as const_get does.</param>
+    static bool TryConstAt(RClass c, string n, out Value v, out RClass hidden, bool load = true, bool once = true, bool hiddenToo = false)
     {
         hidden = null;
         if (TryNetConst(c, n, out v))
@@ -57,7 +58,7 @@ public static partial class RT
         {
             if (a == CObject && c != CObject)
                 continue;
-            if (IsHidden(a, n))
+            if (!hiddenToo && IsHidden(a, n))
             {
                 hidden = a;
                 v = default;
@@ -81,10 +82,10 @@ public static partial class RT
     [CompiledCode(4)]
     public static Value ConstAt(Value c, string n) => ConstAt(c, n, true);
 
-    static Value ConstAt(Value c, string n, bool once)
+    static Value ConstAt(Value c, string n, bool once, bool hiddenToo = false)
     {
         var k = ModuleOf(c);
-        return TryConstAt(k, n, out var v, out var hidden, once: once) ? v : MissingConst(k, n, hidden);
+        return TryConstAt(k, n, out var v, out var hidden, once: once, hiddenToo: hiddenToo) ? v : MissingConst(k, n, hidden);
     }
 
     /// <summary>For defined?(c::n)</summary>
@@ -219,7 +220,7 @@ public static partial class RT
                 return i == parts.Length - 1 ? Nil : throw NameErr($"uninitialized constant {FullName(c, n)}", c, RSymbol.Get(n));
             if (i < parts.Length - 1)
             {
-                c = ConstAt(at, n).O as RClass ?? throw Err(CTypeError, $"{path} does not refer to class/module");
+                c = ConstAt(at, n, true, hiddenToo: true).O as RClass ?? throw Err(CTypeError, $"{path} does not refer to class/module");
                 inherit = false; // only the first name is looked up in ancestors
                 continue;
             }
@@ -295,7 +296,7 @@ public static partial class RT
                 at = v.O as RClass ?? throw Err(CTypeError, $"{path} does not refer to class/module");
                 if (parts[i] == "")
                     throw NameErr($"wrong constant name {path}", c, name);
-                v = i == 0 ? ConstGet(at, V(parts[i]), inherit) : ConstAt(at, ConstantName(at, V(parts[i])), false);
+                v = i == 0 || !inherit ? ConstGet(at, V(parts[i]), inherit) : ConstAt(at, ConstantName(at, V(parts[i])), false, hiddenToo: true);
             }
             return v;
         }
