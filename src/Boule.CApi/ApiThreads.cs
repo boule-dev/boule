@@ -81,6 +81,11 @@ public static unsafe partial class Api
         Handles.Return();
     }
 
+    /// <summary>Whether this is a thread of Ruby. C can call it in any other one, too.</summary>
+    public static int ruby_native_thread_p() => ThreadObj.Known != null ? 1 : 0;
+
+    public static int ruby_thread_has_gvl_p() => Handles.InC ? 1 : 0;
+
     // ---- files
 
     public static long rb_io_wait(long io, long events, long timeout)
@@ -109,6 +114,76 @@ public static unsafe partial class Api
         CheckFile(v, false, true);
         using var _ = new Outside();
         WriteBytes(v, new ReadOnlySpan<byte>((byte*)p, checked((int)n)));
+    }
+
+    /// <summary>Memory for the rb_io_t of an IO, and the objects in it.</summary>
+    sealed class IoMemory(long size, long close)
+    {
+        internal nint At = (nint)NativeMemory.AllocZeroed((nuint)size);
+        internal IoFile File;
+        internal RString Path;
+
+        /// <summary>Tells C that the file was closed, or that it is another one now. Returns the number of an error.</summary>
+        internal int Close(bool goesOn) => At == 0 ? 0 : ((delegate* unmanaged<nint, int, int>)close)(At, goesOn ? 1 : 0);
+
+        ~IoMemory()
+        {
+            Close(false);
+            NativeMemory.Free((void*)At);
+            At = 0; // the finalizer of the file may still come
+        }
+    }
+
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, IoMemory> ioMemories = [];
+
+    /// <summary>Memory that is there as long as the IO, first with zeros, and always at the same place. Only for machine code.</summary>
+    /// <param name="close">A function of C that needs nothing of Ruby, as it can run in any thread.</param>
+    public static long boule_io_memory(long io, long size, long state, long close)
+    {
+        boule_io_state(io, state);
+        var v = ToRuby(io);
+        var memory = ioMemories.GetValue(v.O, _ => new(size, close));
+        if (((int*)state)[0] >= 0 && OwnFileOf(v) is { } file && file != memory.File)
+        {
+            if (memory.File != null)
+                memory.Close(true);
+            memory.File = file;
+            file.OfC = memory.Close;
+        }
+        return memory.At;
+    }
+
+    /// <summary>Writes the four numbers of StateOf.</summary>
+    public static void boule_io_state(long io, long state)
+    {
+        var to = (int*)state;
+        (to[0], to[1], to[2], to[3]) = StateOf(ToRuby(io));
+    }
+
+    /// <param name="kept">For a field of the rb_io_t: the same String until there is another path, and as long as the IO is there.</param>
+    public static long boule_io_path(long io, int kept)
+    {
+        var v = ToRuby(io);
+        var path = PathOf(v).O as RString;
+        if (path == null || kept == 0 || !ioMemories.TryGetValue(v.O, out var memory))
+            return path == null ? Qnil : ToC(path);
+        return ToC(memory.Path = memory.Path is { } old && old.Sp.SequenceEqual(path.Sp) && old.Enc == path.Enc ? old : path);
+    }
+
+    public static long boule_io_writer(long io)
+    {
+        using (new Outside())
+            return ToC(WriterOf(ToRuby(io)));
+    }
+
+    /// <summary>Makes the position of the system that of the program, before C uses the same file.</summary>
+    public static void boule_io_settle(long io)
+    {
+        using (new Outside())
+            if (OwnFileOf(ToRuby(io)) is { } file)
+                file.Settle();
+            else if ((StateOf(ToRuby(io)).Mode & 2) != 0)
+                Send(ToRuby(io), "flush");
     }
 
     public static int rb_io_descriptor(long io)

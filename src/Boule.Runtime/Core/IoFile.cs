@@ -178,6 +178,26 @@ public sealed class IoFile : Stream, IWrites
 
     ~IoFile() => TryFlush();
 
+    /// <summary>
+    /// For what C has opened for the same file: runs when this is closed, or stands for another file after a reopen (true). Returns the number of the error, or 0.
+    /// </summary>
+    internal Func<bool, int> OfC;
+
+    /// <summary>For popen: what C got as the IO that it writes to. It is closed together with that pipe.</summary>
+    internal IoObj WriterOfC;
+
+    /// <summary>In that IO: the popen, whose pipe stays open because of this. Closing the IO closes the pipe.</summary>
+    internal IoFile WritesFor;
+    internal bool IsWriter;
+
+    void CloseWriterOfC()
+    {
+        if (Interlocked.Exchange(ref WriterOfC, null)?.Stream is not IoFile writer)
+            return;
+        writer.WritesFor = null; // this goes on with the pipe
+        writer.Close();
+    }
+
     /// <summary>The process that popen started, or 0. Closing this waits for it.</summary>
     internal int Child
     {
@@ -447,8 +467,10 @@ public sealed class IoFile : Stream, IWrites
                 var old = Streams;
                 try
                 {
+                    CloseWriterOfC();
                     (sink as UnixStream)?.Resume();
                     WritePending();
+                    OfC?.Invoke(true);
                     replace();
                 }
                 finally
@@ -522,8 +544,10 @@ public sealed class IoFile : Stream, IWrites
     {
         if (closed)
             return;
+        int error = 0;
         try
         {
+            CloseWriterOfC();
             (sink as UnixStream)?.Resume(); // for the last write
             WritePending("fptr_finalize_flush");
         }
@@ -533,10 +557,14 @@ public sealed class IoFile : Stream, IWrites
             pending = 0;
             Forget();
             GC.SuppressFinalize(this);
+            error = OfC?.Invoke(false) ?? 0;
             foreach (var stream in Streams)
                 if (autoClose && stream is not StandardStream)
                     stream.Dispose();
         }
+        Interlocked.Exchange(ref WritesFor, null)?.CloseWriting();
+        if (error != 0)
+            throw RT.SystemError(error, Path == null ? "" : $"@ fptr_finalize_flush - {Path}");
     }
 
     /// <summary>For an IO with two pipes: closes the one that it reads from.</summary>
@@ -572,6 +600,7 @@ public sealed class IoFile : Stream, IWrites
             var old = sink;
             try
             {
+                CloseWriterOfC();
                 (old as UnixStream)?.Resume();
                 WritePending("fptr_finalize_flush");
             }

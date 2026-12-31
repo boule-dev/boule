@@ -118,6 +118,9 @@ static unsafe class Handles
     /// <summary>How many functions of C this thread is in.</summary>
     internal static int Depth => current.Depth;
 
+    /// <summary>Whether this thread runs C now, and not in rb_nogvl. C can ask that in a thread that Ruby does not know.</summary>
+    internal static bool InC => Frees || current is { Depth: > 0 } c && c.Frames[c.Depth - 1].Left == long.MaxValue;
+
     /// <summary>The extension that is running: every call of the API comes from it.</summary>
     internal static ExtensionCode Code => current.Frames[current.Depth - 1].Code;
 
