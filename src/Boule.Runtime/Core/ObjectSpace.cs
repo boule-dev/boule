@@ -514,7 +514,11 @@ public static partial class RT
         DefineFinalizers(Sing(space));
         Impossible(Sing(space), NoSlots, "count_objects");
         Impossible(Sing(space), "Boule does not find objects by their id", "_id2ref");
-        D1(Sing(space), "__objects", (s, a) => ObjectsOfKind(a.O as RClass ?? throw Err(CTypeError, "class or module required")));
+        D1(Sing(space), "__objects", (s, a) =>
+        {
+            MakeAllObjects();
+            return ObjectsOfKind(a.O as RClass ?? throw Err(CTypeError, "class or module required"));
+        });
 
         var w = new RClass("ObjectSpace::WeakMap", CObject) { Allocator = c => new WeakMapObj(c) };
         space.K["WeakMap"] = w;

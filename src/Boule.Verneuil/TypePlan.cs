@@ -145,7 +145,7 @@ sealed partial class TypePlan
     {
         var at = Compiler.VariablesAt(s, depth);
         if (!variables.TryGetValue((at, name), out var v))
-            variables[(at, name)] = v = new(at, name) { Late = true };
+            variables[(at, name)] = v = new(at, name) { Late = true, general = compiler.Temporaries.Has(at, name) };
         return v;
     }
 

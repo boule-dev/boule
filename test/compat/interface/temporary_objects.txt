@@ -1,0 +1,19 @@
+Boule.Runtime.TemporarySite..ctor(System.String)
+static Boule.Runtime.RT.Call0(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Call1(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Call2(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Call3(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.CodeOf(Boule.Runtime.TemporarySite, System.Int32) : Boule.Runtime.Code
+static Boule.Runtime.RT.IsStillLocal(System.Int32) : System.Boolean
+static Boule.Runtime.RT.LookFromTemporary(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value, System.Int32) : Boule.Runtime.Code
+static Boule.Runtime.RT.Made0(Boule.Runtime.TemporarySite, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Made1(Boule.Runtime.TemporarySite, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Made2(Boule.Runtime.TemporarySite, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Made3(Boule.Runtime.TemporarySite, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Made4(Boule.Runtime.TemporarySite, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Made5(Boule.Runtime.TemporarySite, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Made6(Boule.Runtime.TemporarySite, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.SelfToLook(Boule.Runtime.Value, System.Int32) : Boule.Runtime.Value
+static Boule.Runtime.RT.StaysLocal(Boule.Runtime.TemporarySite, Boule.Runtime.Value) : System.Int32
+static Boule.Runtime.TemporarySite.With(Boule.Runtime.TemporarySite, System.String, System.String, System.Boolean) : Boule.Runtime.TemporarySite
+static Boule.Runtime.TemporarySite.WithCode(Boule.Runtime.TemporarySite, System.String, System.RuntimeTypeHandle, System.Boolean) : Boule.Runtime.TemporarySite

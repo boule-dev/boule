@@ -311,6 +311,8 @@ static class ObjectSpaces
     /// <summary>Each start needs a stop.</summary>
     static void Trace(bool on)
     {
+        if (on)
+            MakeAllObjects();
         lock (tracing)
         {
             tracers = Math.Max(0, tracers + (on ? 1 : -1));

@@ -1,0 +1,181 @@
+### temporary_objects
+# objects that stay in local variables, because the program only calls small methods on them
+class V
+  attr_reader :x, :y
+  def initialize(x, y)
+    @x = x
+    @y = y
+  end
+  def +(o) = V.new(@x + o.x, @y + o.y)
+  def -(o) = V.new(@x - o.x, @y - o.y)
+  def *(k) = V.new(@x * k, @y * k)
+  def dot(o) = @x * o.x + @y * o.y
+  def unit
+    l = dot(self)
+    l > 9 ? V.new(@x, l) : self
+  end
+  def to_s = "#{@x},#{@y}"
+  def add(k) = @x += k
+end
+$kept = V.new(3, 4)
+def sums(i) = [(V.new(i, 2) + V.new(1, i)).x, (V.new(i, 2) - $kept).dot(V.new(1.5, i)), ((V.new(i, i) * 2).unit * 3).y, ($kept + V.new(i, 1)).to_s]
+def variables(i)
+  a = V.new(i, 1)
+  a = a + a if i > 1
+  b = a.unit
+  a.add(2)
+  $kept = a if i == 3
+  [a.x, b.x, a.y, a.equal?(a)]
+end
+def loops(n)
+  s = V.new(0, 0)
+  i = 0
+  while i < n
+    s += V.new(i, 1) * 2
+    i += 1
+  end
+  n.times { |k| s = s - V.new(k, 1) }
+  [s.x, s.y]
+end
+3.times { |i| p sums(i + 1), variables(i + 1), loops(i) }
+3.times { p((V.new(1, 2) + 5 rescue [$!.message, $!.backtrace.size]), (V.new(nil, 2) * 5 rescue $!.message)) }
+
+### temporary_objects_of_each_size
+# the object is made after all: with none to six variables, during and after initialize
+class S0; attr_reader :a; def itself2 = self; def one = 1; def get(n) = instance_variables.size + n; end
+class S1; attr_reader :a; def initialize(a); @a=a; end; def itself2 = self; def one = 1; def get(n) = instance_variables.size + n; end
+class S2; attr_reader :a, :b; def initialize(a, b); @a=a; @b=b; end; def itself2 = self; def one = 1; def get(n) = instance_variables.size + n; end
+class S3; attr_reader :a, :b, :c; def initialize(a, b, c); @a=a; @b=b; @c=c; end; def itself2 = self; def one = 1; def get(n) = instance_variables.size + n; end
+class S4; attr_reader :a, :b, :c, :d; def initialize(a, b, c); @a=a; @b=b; @c=c; @d=a; end; def itself2 = self; def one = 1; def get(n) = instance_variables.size + n; end
+class S5; attr_reader :a, :b, :c, :d, :e; def initialize(a, b, c); @a=a; @b=b; @c=c; @d=a; @e=b; end; def itself2 = self; def one = 1; def get(n) = instance_variables.size + n; end
+class S6; attr_reader :a, :b, :c, :d, :e, :f; def initialize(a, b, c); @a=a; @b=b; @c=c; @d=a; @e=b; @f=c; end; def itself2 = self; def one = 1; def get(n) = instance_variables.size + n; end
+class Early
+  attr_reader :a
+  def initialize(a, b)
+    @a = a
+    $early = self if a == 2
+    @b = b.nil? ? note : b
+  end
+  def note = instance_variables
+  def b = @b
+end
+def made = [S0.new.itself2, S1.new(1).itself2, S2.new(1, 2).itself2, S3.new(1, 2, 3).itself2, S4.new(1, 2, 3).itself2, S5.new(1, 2, 3).itself2, S6.new(1, 2, 3).itself2]
+def read = [S0.new.a, S1.new(1).a, S2.new(1, 2).b, S3.new(1, 2, 3).c, S4.new(1, 2, 3).d, S5.new(1, 2, 3).e, S6.new(1, 2, 3).f]
+def got = [S0.new.get(1), S1.new(1).get(1), S2.new(1, 2).get(1), S3.new(1, 2, 3).get(1), S6.new(1, 2, 3).get(1)]
+def ones = [S0.new.one, S1.new(1).one, S3.new(1, 2, 3).one]
+def early = [Early.new(1, 2).b, Early.new(1, nil).b, Early.new(2, 3).b, $early.b]
+3.times { p made.map { |o| o.instance_variables.map { |v| [v, o.instance_variable_get(v)] } }, read, got, ones, early }
+[S0, S1, S2, S3, S4, S5, S6].each_with_index { |c, i| c.class_eval("def one = 2; def #{%w[a a b c d e f][i]} = [:new, self.class]") }
+2.times { p read, ones, got }
+
+### temporary_objects_and_other_methods
+# visibility, errors, freeze, blocks, comparison
+class P; def initialize(x,y); @y=y; @x=x; end; def l; @x+@y; end; def to_s; "#{@x}/#{@y}"; end
+ def vars; instance_variables; end; def fr; @x=5; self; end; def eq(o); equal?(o); end; def ==(o); @x==o.x; end; attr_reader :x; protected def pr; @x; end; def cmp(o); o.pr<=>pr; end
+ def set(v); @x=v; @x; end; def cond; @x>2 ? self : l; end; def ivd; defined?(@z); end; def blk; yield @x; end; def rai; raise "no" if @x>1; 3; end; end
+def w
+ q=P.new(1,2)
+ [q.vars, q.l, "#{P.new(3,4)}", P.new(1,2)==P.new(1,3), P.new(1,2).cmp(P.new(2,2)), q.eq(q), q.eq(P.new(1,2)), q.set(9), q.l, P.new(5,5).cond.class, P.new(1,5).cond, q.ivd, P.new(4,4).blk{|z| z*2}, (P.new(3,3).rai rescue $!.message), P.new(1,2).freeze.frozen?, (P.new(1,2).freeze.set(3) rescue $!.class), (P.new(1,2).pr rescue $!.message.sub(/0x\h+/,'')), P.new(1,2).hash==P.new(1,2).hash, (P.new(1) rescue $!.message)]
+end
+3.times{ p w }
+
+### temporary_objects_redefined
+# methods, initialize and new that change, also while such an object is in use
+def t(n); (yield rescue 0); (yield rescue 0); r=yield; puts "#{n}: #{r.inspect}"; rescue Exception=>e; puts "#{n}: #{e.class} #{e.message} #{e.backtrace.first(3).map{_1.sub(/.*\//,'')}}"; end
+t(:init_error){ A.new(nil).x }
+t(:method_error){ A.new(1).y }
+t(:private){ A.new(1).z }
+class B; def initialize(x); @x=x; end; def q(k)=@x*k; end
+class N; def *(o); $seen=ObjectSpace.each_object(B).count; 1; end; end
+GC.start
+t(:objectspace){ GC.start; B.new(N.new).q(2); $seen }
+t(:redefine0){ v=B.new(2); v.q(1) }
+class R; def *(o); B.class_eval{def q(k)=:new}; 5; end; end
+t(:redefine){ v=B.new(R.new); [v.q(1), v.q(1)] }
+class C; def initialize(x); @x=x; end; def f(k) = [k, caller(0).size]; def fr(k) = @x.foo(k); end
+t(:frames){ C.new(1).fr(2) }
+
+class D
+  attr_reader :a
+  def initialize(a) = @a = a
+  def two = @a * 2
+  def with(b) = @a + b
+  def both(b, c) = [@a, b, c]
+  def all(b, c, d) = [@a, b, c, d]
+end
+def d(o = nil) = [D.new(1).two, D.new(2).a, D.new(3).with(4), D.new(5).both(6, 7), D.new(5).all(6, 7, 8)]
+2.times { p d }
+D.class_eval { def two = :two; def with(b) = [:with, b]; def both(b, c) = [c, b]; def all(b, c, d) = [d, c, b] }
+2.times { p d }
+D.class_eval { private :a }
+2.times { p((d rescue $!.message.sub(/ for .*/, ""))) }
+D.class_eval { public :a; def initialize(a) = @a = [a] }
+2.times { p d }
+def D.new(a) = super(a + 100)
+2.times { p d }
+class D; class << self; remove_method :new; end; end
+D.class_eval { undef_method :two }
+2.times { p((d rescue $!.class)) }
+class E; def initialize(a) = @a = a; def look = @a; end
+def e = E.new(1).look
+2.times { p e }
+Object.send(:remove_const, :E)
+E = Class.new { def initialize(a) = @a = a; def look = -@a }
+2.times { p e }
+
+# an attribute becomes a method while the object is in use: it has to be the same object each time
+class Reader1; attr_reader :v; def initialize(v) = @v = v; end
+class Reader2; attr_reader :v; def initialize(v) = @v = v; end
+def reads1(f) = (o = Reader1.new(1); a = o.v; f.call; b = o.v; [a, b, o.v, o.v])
+def reads2(f) = (o = Reader2.new(1); a = o.v; f.call; b = o.v; [a, b.equal?(o.v)])
+2.times { p reads1(-> {}), reads2(-> {}) }
+p reads1(-> { Reader1.class_eval { def v = @v += 1 } }), reads2(-> { Reader2.class_eval { def v = self } })
+class Bare; attr_reader :a, :b; def initialize(a, b) = (@a = a; (@b = b; @c = a)); def sum = @a + @b + @c; end
+def bare = [Bare.new(1, 2).sum, Bare.new(3, 4).b]
+2.times { p bare }
+
+### temporary_objects_and_refinements
+class V; attr_reader :a; def initialize(a); @a=a; end; def add(o); V.new(@a+o.a); end; def m; @a; end; def -(o); V.new(@a-o.a); end; end
+module R; refine(V){ def m; -@a; end; def -(o); V.new(1000); end }; end
+module RN; refine(V.singleton_class){ def new(x); super(x+1); end }; end
+module RI; refine(Integer){ def +(o); 77; end }; end
+def plain; V.new(1).add(V.new(2)).m; end
+module A; using R; def self.f; V.new(1).add(V.new(2)).m; end; def self.g; (V.new(5)-V.new(2)).a; end; end
+module B; using RN; def self.f; V.new(1).add(V.new(2)).m; end; end
+module C; using RI; def self.f; V.new(1).add(V.new(2)).m; end; def self.h; v=V.new(1); v.m+v.m; end; end
+3.times{ p [plain, A.f, A.g, B.f, C.f, C.h] }
+
+### temporary_objects_and_threads
+# other threads redefine a method, tracing, and what ObjectSpace finds
+class T; def initialize(a); @a=a; end; def m; @a; end; end
+def tt(n); s=0; n.times{ s+=1 if ![1,2].include?(T.new(1).m) }; s; end
+def lo(n); i=0; bad=0; while i<n; x=T.new(1).m; bad+=1 unless x==1||x==2; i+=1; end; bad; end
+th=4.times.map{ Thread.new{ lo(300000)+tt(20000) } }
+200.times{|i| T.class_eval(i.even? ? "def m; @a+1; end" : "def m; @a; end") }
+p th.map(&:value), T.new(1).m
+T.class_eval("def m; 40+@a; end"); p lo(3), T.new(2).m
+
+f = Fiber.new { a = T.new(2); Fiber.yield a.m; b = T.new(a.m); Fiber.yield b.m; b.m }
+p f.resume, f.resume, f.resume
+events = []
+TracePoint.new(:call, :return) { |t| events << [t.event, t.method_id] }.enable { T.new(1).m }
+p events, T.new(1).m
+require "objspace"
+def traced = (o = T.new(3); n = o.m; [n, ObjectSpace.allocation_sourceline(o)])
+p traced[0]
+ObjectSpace.trace_object_allocations { p traced }
+def alive = (o = T.new(3); n = ObjectSpace.each_object(T).count; [n > 0, o.m])
+2.times { p alive }
+### temporary_objects_and_backtraces_in_fibers
+# there the objects are made, and backtraces have to fit that code
+class V; attr_reader :x; def initialize(x) = @x = x; def dot(o) = @x * o.x; end
+def blocks(i, o)
+  2.times { |q| t = V.new(q); o << t.dot(V.new(i)) }
+  2.times { |q| t = V.new(q); o << t.dot(V.new(nil)) }
+end
+def calls(i, o)
+  o << V.new(1).dot(V.new(i))
+  o << V.new(1).dot(V.new(nil))
+end
+def try(m) = (send(m, 1, []) rescue p $!.backtrace)
+2.times { try(:blocks); try(:calls); Fiber.new { try(:blocks); Fiber.yield; try(:calls) }.then { |f| 2.times { f.resume } } }

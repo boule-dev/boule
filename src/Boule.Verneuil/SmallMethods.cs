@@ -39,7 +39,7 @@ sealed class SmallMethods(Compiler compiler)
         return Weigh(d.body) <= Limit && IsPlain(d.body) && !Pieces.MayBeLarge(d.body);
     }
 
-    static bool HasPlainParameters(Node n)
+    internal static bool HasPlainParameters(Node n)
     {
         if (n == null)
             return true;
@@ -50,10 +50,13 @@ sealed class SmallMethods(Compiler compiler)
         return all.Length <= 3 && names.Count() == all.Length;
     }
 
-    static bool IsPlain(Node n)
+    /// <param name="temporary">For an object that is not made (<see cref="Temporaries"/>), where a call that stays costs more.</param>
+    internal static bool IsPlain(Node n, bool temporary = false)
     {
         switch (n)
         {
+            case CallNode { block: null, receiver: null, name: "raise" } when temporary:
+            case MultiWriteNode { rest: null, rights: [], value: ArrayNode } m when temporary && m.lefts.All(x => x is InstanceVariableTargetNode or LocalVariableTargetNode):
             case CallNode { block: null } c when Compiler.Evaluates(c) == null && Compiler.EvaluatesString(c) == null && !Compiler.MaySendEval(c) && !Compiler.TakesEval(c) && !IsAboutMethod(c):
             case StatementsNode or ParenthesesNode or ArgumentsNode or ElseNode or IfNode or UnlessNode or AndNode or OrNode or ReturnNode:
             case NilNode or TrueNode or FalseNode or SelfNode or IntegerNode or FloatNode or SymbolNode or StringNode or ArrayNode:
@@ -61,8 +64,10 @@ sealed class SmallMethods(Compiler compiler)
             case LocalVariableReadNode or LocalVariableWriteNode or LocalVariableOperatorWriteNode:
             case InstanceVariableReadNode or InstanceVariableWriteNode or InstanceVariableOperatorWriteNode or InstanceVariableOrWriteNode:
                 bool plain = true;
-                n.Kids(k => plain = plain && IsPlain(k));
+                n.Kids(k => plain = plain && IsPlain(k, temporary));
                 return plain;
+            case InstanceVariableTargetNode or LocalVariableTargetNode:
+                return temporary;
             default:
                 return false;
         }
@@ -75,7 +80,7 @@ sealed class SmallMethods(Compiler compiler)
                 or "private" or "public" or "protected" or "module_function";
 
     /// <summary>About how much code there is, without what has a class of its own.</summary>
-    static int Weigh(Node n)
+    internal static int Weigh(Node n)
     {
         if (n is DefNode or ClassNode or ModuleNode or SingletonClassNode or LambdaNode)
             return 0;
