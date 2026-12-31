@@ -82,6 +82,9 @@ readonly struct RxText
         return text;
     }
 
+    /// <summary>Bytes that are UTF-8 or only ASCII, up to a length.</summary>
+    internal static RxText Plain(byte[] b, int length) => new(b, length, false);
+
     sealed class Converted(REnc enc, RxText text)
     {
         public readonly REnc Enc = enc;
@@ -170,6 +173,15 @@ readonly struct RxText
 
     /// <summary>Like Match, but what is before that position does not belong to the text.</summary>
     public int[] MatchRest(Rx x, int from) => Original(x, x.MatchRest(B, L, places == null ? from : places.Of(from)));
+
+    /// <summary>Like Match, in a text that begins at origin.</summary>
+    internal int[] Search(Rx x, int from, int origin)
+    {
+        var g = new int[x.NR];
+        return places == null
+            ? x.Search(B, L, from, g, origin) ? g : null
+            : Original(x, x.Search(B, L, places.Of(from), g, places.Of(origin)) ? g : null);
+    }
 
     int[] Original(Rx x, int[] g)
     {
@@ -336,7 +348,7 @@ public static partial class RT
         return r;
     }
 
-    static string WarningOf(RRegexp r, string text) =>
+    internal static string WarningOf(RRegexp r, string text) =>
         text.Length + r.Source.Sp.Length * 4 + 4 >= 256 // CRuby's buffer
             ? text
             : $"{text}: {Str(RegexpInspect(r.Source, r.Source.Enc, 0))}";
@@ -416,20 +428,27 @@ public static partial class RT
 
     static RubyError NoPattern(Value v) => Err(CTypeError, $"wrong argument type {Kind(v)} (expected Regexp)");
 
-    static void NeedValid(RString s)
+    static void NeedValid(RString s, int range = 0)
     {
-        if (!s.Valid && s.Enc != REnc.Binary)
+        if ((range == 0 ? !s.Valid : range == 3) && s.Enc != REnc.Binary)
             throw Err(CArgumentError, $"invalid byte sequence in {s.Enc.Name}");
     }
 
     /// <summary>The text of s, after checking that r can be applied to it.</summary>
     internal static RxText TextFor(RRegexp r, RString s)
     {
+        NeedFitting(r, s);
+        return RxText.Of(s);
+    }
+
+    /// <param name="range">RangeForC, or 0</param>
+    static void NeedFitting(RRegexp r, RString s, int range = 0)
+    {
         if (!r.IsText)
-            NeedValid(s);
+            NeedValid(s, range);
         if (r.X == null)
             throw Err(CTypeError, "uninitialized Regexp");
-        if (r.Enc != s.Enc && !(s.Ascii && (r.Enc == REnc.Ascii || r.Enc.AsciiCompatible)))
+        if (r.Enc != s.Enc && !((range == 0 ? s.Ascii : range == 1) && (r.Enc == REnc.Ascii || r.Enc.AsciiCompatible)))
         {
             if (!s.Enc.AsciiCompatible || r.IsFixed)
                 throw Err(
@@ -439,7 +458,45 @@ public static partial class RT
             if ((r.Options & NoEncoding) != 0 && s.Enc != REnc.Binary)
                 Warn($"historical binary regexp match /.../n against {s.Enc.Label} string");
         }
-        return RxText.Of(s);
+    }
+
+    /// <summary>Checks that r can be applied to s, and says which encoding both have then.</summary>
+    internal static REnc CommonEncoding(RRegexp r, RString s)
+    {
+        int range = s.RangeForC;
+        NeedFitting(r, s, range);
+        return r.IsFixed || range == 1 && r.Enc == REnc.Ascii ? r.Enc : s.Enc;
+    }
+
+    /// <summary>For C: the groups of a match in some bytes, or null.</summary>
+    /// <param name="known">A String that these bytes may belong to. Then they are not copied.</param>
+    /// <param name="global">Where \G matches.</param>
+    /// <param name="here">Whether the match has to begin at start. If not, global has to be the same as start.</param>
+    internal static unsafe int[] MatchInMemory(Rx x, byte* text, int length, REnc enc, RString known, int global, int start, bool here)
+    {
+        bool plain = enc.Kind == REnc.Shape8.Utf8;
+        // an ASCII String has the encoding of the regexp here, mostly US-ASCII
+        if (known?.B is { Length: > 0 } b && (known.Enc == enc || enc.AsciiCompatible && known.RangeForC == 1))
+        {
+            long before = text - (byte*)System.Runtime.InteropServices.Marshal.UnsafeAddrOfPinnedArrayElement(b, 0); // C has the address, so it stays there
+            bool ascii = known.Enc != enc;
+            if (before >= 0 && before + length <= known.L && (plain || ascii || before + length == known.L))
+                return In(plain || ascii ? RxText.Plain(b, (int)before + length) : RxText.Of(known), (int)before);
+        }
+        var copy = new ReadOnlySpan<byte>(text, length).ToArray();
+        return In(plain ? RxText.Plain(copy, length) : RxText.Of(new RString(copy) { Enc = enc }), 0);
+
+        int[] In(RxText all, int origin)
+        {
+            var g = here ? all.MatchAt(x, origin + start, origin, origin + global) : all.Search(x, origin + start, origin);
+            if (g == null)
+                return null;
+            g = g[..(2 * (x.NG + 1))];
+            for (int i = 0; i < g.Length; i++)
+                if (g[i] >= 0)
+                    g[i] -= origin;
+            return g;
+        }
     }
 
     public static RMatch RxMatch(RRegexp r, RString s, int from, bool set = true)

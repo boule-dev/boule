@@ -11,8 +11,8 @@ CAPI = pathlib.Path(__file__).resolve().parents[1] / "src/Boule.CApi"
 SIGNATURE = re.compile(r"^    public static (?!unsafe|partial|class)(\w+) (\w+)\(([^)]*)\)", re.M)
 
 # A function of C with its body, or a macro that makes one
-IN_C = re.compile(r"^(?:(?:HIDDEN )?(?!static|typedef|return|else)[A-Za-z_][\w \t*]*[ *]\(?((?:rb|ruby|onigenc)_\w+)\)?\([^;{}]*\)\s*\{|[A-Z]\w*\(((?:rb|ruby)_\w+)[,)])", re.M)
-OWN = ("boule.c", "methods.c", "trace.c", "transcode.c", "profile.c", "scheduler.c")
+IN_C = re.compile(r"^(?:(?:HIDDEN )?(?!static|typedef|return|else)[A-Za-z_][\w \t*]*[ *]\(?((?:rb|ruby|onig|onigenc)_\w+)\)?\([^;{}]*\)\s*\{|[A-Z]\w*\(((?:rb|ruby)_\w+)[,)])", re.M)
+OWN = ("boule.c", "methods.c", "trace.c", "transcode.c", "profile.c", "scheduler.c", "regexp.c")
 
 
 def functions():

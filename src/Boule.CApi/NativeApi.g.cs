@@ -66,9 +66,14 @@ static unsafe class NativeApi
         ["boule_io_writer"] = (nint)(delegate* unmanaged<long, long>)&boule_io_writer,
         ["boule_known_symbol"] = (nint)(delegate* unmanaged<long, long>)&boule_known_symbol,
         ["boule_leave"] = (nint)(delegate* unmanaged<void>)&boule_leave,
+        ["boule_memory"] = (nint)(delegate* unmanaged<long, long, long, long>)&boule_memory,
         ["boule_open_mode"] = (nint)(delegate* unmanaged<long, long, long, long>)&boule_open_mode,
         ["boule_own_stack"] = (nint)(delegate* unmanaged<long, void>)&boule_own_stack,
         ["boule_profile_frame"] = (nint)(delegate* unmanaged<long, int, long>)&boule_profile_frame,
+        ["boule_regexp_groups"] = (nint)(delegate* unmanaged<long, int>)&boule_regexp_groups,
+        ["boule_regexp_match"] = (nint)(delegate* unmanaged<long, long, long, long, long, int, int, long, long>)&boule_regexp_match,
+        ["boule_regexp_prepare"] = (nint)(delegate* unmanaged<long, long, int>)&boule_regexp_prepare,
+        ["boule_regexp_warning"] = (nint)(delegate* unmanaged<long, int, long, long>)&boule_regexp_warning,
         ["boule_rescue"] = (nint)(delegate* unmanaged<long, long, long, long, int, long, long>)&boule_rescue,
         ["boule_return"] = (nint)(delegate* unmanaged<void>)&boule_return,
         ["boule_same_type"] = (nint)(delegate* unmanaged<long, long, int>)&boule_same_type,
@@ -84,6 +89,7 @@ static unsafe class NativeApi
         ["boule_socket_of"] = (nint)(delegate* unmanaged<int, long>)&boule_socket_of,
         ["boule_stat_new"] = (nint)(delegate* unmanaged<long, long>)&boule_stat_new,
         ["boule_str_add"] = (nint)(delegate* unmanaged<long, long, long, long, void>)&boule_str_add,
+        ["boule_str_changed"] = (nint)(delegate* unmanaged<long, void>)&boule_str_changed,
         ["boule_str_convert"] = (nint)(delegate* unmanaged<long, int, int, long>)&boule_str_convert,
         ["boule_str_len"] = (nint)(delegate* unmanaged<long, long>)&boule_str_len,
         ["boule_str_ptr"] = (nint)(delegate* unmanaged<long, long>)&boule_str_ptr,
@@ -838,6 +844,13 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static long boule_memory(long a, long b, long c)
+    {
+        try { return Api.boule_memory(a, b, c); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
     static long boule_open_mode(long a, long b, long c)
     {
         try { return Api.boule_open_mode(a, b, c); }
@@ -855,6 +868,34 @@ static unsafe class NativeApi
     static long boule_profile_frame(long a, int b)
     {
         try { return Api.boule_profile_frame(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_regexp_groups(long a)
+    {
+        try { return Api.boule_regexp_groups(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long boule_regexp_match(long a, long b, long c, long d, long e, int f, int g, long h)
+    {
+        try { return Api.boule_regexp_match(a, b, c, d, e, f, g, h); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_regexp_prepare(long a, long b)
+    {
+        try { return Api.boule_regexp_prepare(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long boule_regexp_warning(long a, int b, long c)
+    {
+        try { return Api.boule_regexp_warning(a, b, c); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
@@ -960,6 +1001,13 @@ static unsafe class NativeApi
     static void boule_str_add(long a, long b, long c, long d)
     {
         try { Api.boule_str_add(a, b, c, d); }
+        catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    static void boule_str_changed(long a)
+    {
+        try { Api.boule_str_changed(a); }
         catch (Exception error) { NativeExtension.Wait(error); }
     }
 

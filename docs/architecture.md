@@ -901,6 +901,11 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
 - **Fiber schedulers** (`c/scheduler.c`, `ApiFibers.cs`): `rb_fiber_scheduler_*` call the methods of the scheduler, as CRuby does. `rb_nogvl` with `RB_NOGVL_OFFLOAD_SAFE` gives its function to `blocking_operation_wait`, whose
   thread may be one that Ruby does not know; IL cannot run there, so an extension that is IL runs the function itself after the scheduler was asked. `rb_io_buffer_*` give C the memory of an `IO::Buffer`: a String or
   array of .NET stays pinned as long as the buffer has it.
+- **Regular expressions** (`c/regexp.c`, `ApiRegexps.cs`): `onig_*` are the functions of Onigmo, but the pattern that C gets has no program in it, only its encoding, the numbers and names of its groups and
+  the Regexp that Boule matches with. `RREGEXP_PTR` makes it when somebody asks. Text of C is copied for each match, unless it is a part of the String that `rb_reg_onig_match` or `rb_reg_prepare_re` was last
+  called with. The String remembers what range it had when C got its address (`RangeForC`), as CRuby's strings do, so scanning a long one does not read all of it for each match,
+  until C says that it changes the bytes (`rb_str_modify`, `ENC_CODERANGE_CLEAR`). That is not so for encodings such as EUC-JP, where each match compares or converts all of the text. Only Ruby's syntax is there, and
+  options such as `ONIG_OPTION_NOTBOL` give `ONIG_NO_SUPPORT_CONFIG`.
 - **A Fiber from `rb_fiber_new`** begins in C, so it always runs on a stack of its own (`FiberStack`), and `rb_fiber_yield` can leave it from inside of C. A Fiber of Ruby code can do that only with a scheduler.
   Such a stack is a thread of the system. One that never ends keeps it, even if nobody has the Fiber any more, so a program can have as many as the system allows threads (often about 30,000). Then there is a FiberError.
 - **`c/include`** comes before CRuby's headers and includes them. It replaces the macros that read `struct RString` and `struct RArray`. `RSTRING_PTR` is the place of
@@ -923,7 +928,7 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   .NET's OpenSSL is loaded before the first of them, because only one libssl of a name can be in a process, and .NET ends the process if it gets one that does not suit it.
   The file has the same name, `x.so.dll`, and `Extension.Load` looks at how it begins. It uses the same `Api` and the same `Handles`. Added to it are:
   - `c/native_api.c` and `NativeApi.g.cs`, made by `tools/generate-native-api.py`: for each function of `Api` one in C that calls one in C# through a pointer. `Open` fills in the pointers by name, so
-    an extension stays usable as long as the functions that it knows are there. **Run the script after adding a function to `Api`, `boule.c`, `methods.c`, `profile.c`, `scheduler.c`, `transcode.c` or `trace.c`.**
+    an extension stays usable as long as the functions that it knows are there. **Run the script after adding a function to `Api`, `boule.c`, `methods.c`, `profile.c`, `regexp.c`, `scheduler.c`, `transcode.c` or `trace.c`.**
     It also makes `c/weak.h`: an extension may have functions with the names of the API itself, for versions of Ruby without them, and its own are used then. All these are hidden as well: macOS
     would otherwise take each weak function from the first extension that has it, for all extensions.
   - `c/native.c`: neither an exception of .NET nor `longjmp` may pass functions of the other side. So `NativeApi` catches the exception and says that it waits, the function in C jumps to where C was entered,

@@ -68,8 +68,8 @@ If that fails, because of C++, Rust, assembly, a library of the system, or file 
   - the profilers `ruby-prof`, `scout_apm`, `skylight` and `stackprof`. They count no allocations, as Boule has no events for new objects.
     `stackprof` takes its samples where a program looks for signals, at calls and turns of loops, so methods with many of these get a larger share. In the mode `:wall` it reports half of the samples as missed, but none is: each signal first comes to a thread of .NET, which passes it on
   - `grpc` with machine code. It compiles its C++ library itself, which takes half an hour
-- **Does not work**: Boule has 923 of the 1293 public functions of CRuby's C API. Missing are those for debuggers (`byebug`), for what the threads of the interpreter do (`vernier`)
-  and for the regular expressions of Onigmo, among others. `unicorn` is compiled, but needs `fork`.
+- **Does not work**: Boule has 1210 of the 1293 public functions of CRuby's C API. Missing are those for debuggers (`byebug`), for what the threads of the interpreter do (`vernier`)
+  and for memory views, among others. `unicorn` is compiled, but needs `fork`.
 - **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
 - **IL** does not use libraries of the system, even if they are installed, and no environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
 - **Machine code** uses all of these. It is slower than IL when C and Ruby call each other often, and only fits
