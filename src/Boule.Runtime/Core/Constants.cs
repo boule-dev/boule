@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 
 namespace Boule.Runtime;
 
@@ -81,6 +82,32 @@ public static partial class RT
     /// <summary>c::n</summary>
     [CompiledCode(4)]
     public static Value ConstAt(Value c, string n) => ConstAt(c, n, true);
+
+    /// <summary>The same, and remembers the value for the module it was asked for last.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [CompiledCode]
+    public static Value ConstAtSite(Value c, ConstSite s) =>
+        s.At is { } known && known.Module == c.O && known.Epoch == ConstEpoch ? known.V : ConstAtSlow(c, s);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static Value ConstAtSlow(Value c, ConstSite s)
+    {
+        int e = Volatile.Read(ref ConstEpoch); // before looking: a change from now on makes the value stale
+        var k = ModuleOf(c);
+        if (!TryConstAt(k, s.Name, out var v, out var hidden))
+            return MissingConst(k, s.Name, hidden);
+        // A constant that an autoload has set may be only for this thread. A singleton class can get modules without a new epoch, and
+        // a .NET class has a table of its own.
+        if (Volatile.Read(ref undisclosed) > 0 || k.IsSing || k is NetClass or NetNamespace)
+            return v;
+        // self.class::X for ever different classes would only make objects here
+        if (s.At is { } before && before.Module != k && ++s.OtherModules > ModulesPerSite)
+            return v;
+        s.At = new(k, e, v);
+        return v;
+    }
+
+    const int ModulesPerSite = 100;
 
     static Value ConstAt(Value c, string n, bool once, bool hiddenToo = false)
     {
@@ -346,15 +373,22 @@ public static partial class RT
     static void MarkConstants(RClass c, Value[] names, Func<ConstantInfo, ConstantInfo> mark)
     {
         Changing(c);
-        foreach (var x in names)
+        BeginConstants();
+        try
         {
-            var n = Str(x);
-            if (!c.K.ContainsKey(n) || n[0] == '@')
-                throw NameErr($"constant {FullName(c, n)} not defined", c, x);
-            c.Constants ??= new();
-            c.Constants[n] = mark(c.Constants.GetValueOrDefault(n) ?? new(null, false));
+            foreach (var x in names)
+            {
+                var n = Str(x);
+                if (!c.K.ContainsKey(n) || n[0] == '@')
+                    throw NameErr($"constant {FullName(c, n)} not defined", c, x);
+                c.Constants ??= new();
+                c.Constants[n] = mark(c.Constants.GetValueOrDefault(n) ?? new(null, false));
+            }
         }
-        Interlocked.Increment(ref ConstEpoch);
+        finally
+        {
+            EndConstants();
+        }
     }
 
     static void DefineConstantMethods()
@@ -402,7 +436,7 @@ public static partial class RT
         {
             var c = (RClass)s.O;
             MarkConstants(c, a, x => x with { Deprecated = x.Deprecated ?? new() });
-            anyDeprecated = true;
+            anyDeprecated = true; // from now on, uses that are not remembered look for the mark
             Interlocked.Increment(ref ConstEpoch);
             return s;
         });
@@ -412,7 +446,10 @@ public static partial class RT
             var c = (RClass)s.O;
             var n = ConstantName(c, a);
             Changing(c);
-            if (!c.K.Remove(n, out var v))
+            BeginConstants();
+            bool there = c.K.Remove(n, out var v);
+            EndConstants();
+            if (!there)
                 throw NameErr($"constant {FullName(c, n)} not defined", c, RSymbol.Get(n));
             Used(c, n, false);
             c.Constants?.TryRemove(n, out _);

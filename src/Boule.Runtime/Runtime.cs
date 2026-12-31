@@ -3173,6 +3173,12 @@ public sealed class ConstSite(string name)
     /// Used instead inside of class &lt;&lt; object and of a class that was copied, where the same code belongs to several classes.
     /// </summary>
     internal KnownConst InClass;
+
+    /// <summary>For c::n, what it was for one c.</summary>
+    internal KnownAt At;
+
+    /// <summary>How often there was another c than the one before.</summary>
+    internal int OtherModules;
 }
 
 /// <summary>Where code runs that was compiled from a string and is kept for the next time.</summary>
@@ -3212,6 +3218,9 @@ public sealed class CodeUse
 
 /// <summary>The value of a constant for code in one place.</summary>
 sealed record KnownConst(Cref Cref, int Epoch, Value V);
+
+/// <summary>The value of a constant of one module.</summary>
+sealed record KnownAt(RClass Module, int Epoch, Value V);
 
 public sealed partial class RubyError : Exception
 {

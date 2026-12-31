@@ -1,0 +1,59 @@
+### constant_path_changes
+module M; A = 1; module N; X = :x; end; end
+def f = [M::A, M::N::X, ::M::N::X]
+2.times { p f }
+$VERBOSE = nil
+M::A = 2; M::N.const_set(:X, :y); 2.times { p f }
+M.send(:remove_const, :A); 2.times { p((f rescue $!.message)) }
+M::A = 3; p f; M::N.private_constant :X; 2.times { p((f rescue $!.message)) }
+M::N.public_constant :X; p f
+old = M; Object.send(:remove_const, :M); module M; A = 5; module N; X = 6; end; end; 2.times { p f }
+module M; def self.const_missing(n) = [n, @n = (@n || 0) + 1]; end
+def g = M::Gone
+3.times { p g }; M::Gone = 1; p g, g
+### constant_path_of_many_classes
+K = Array.new(300) { |i| Class.new { const_set(:V, i); def v = self.class::V } }
+Sub = Class.new(K[0]); O = K.map(&:new)
+2.times { p O.sum(&:v), O.first(3).map(&:v), Sub.new.v }
+Sub.const_set(:V, :own); 2.times { p Sub.new.v, O[0].v }
+K[5].const_set(:V, 50) rescue p $!; p O[5].v
+### constant_path_ancestors
+module A; X = :a; end; module B; X = :b; end; class P; X = :p; end; class C < P; end
+def f = C::X
+2.times { p f }; class C; include A; end; 2.times { p f }; class C; include B; end; 2.times { p f }; C::X = :c; 2.times { p f }
+module Pre; X = :pre; end; C.prepend Pre; 2.times { p f }
+o = Object.new; S = class << o; X = 1 if false; include A; self; end
+def s = S::X
+2.times { p s }; o.extend B; 2.times { p s }
+def t = C::String
+2.times { p((t rescue $!.message)) }
+### constant_path_no_module
+def f(x) = x::Y
+class Q; Y = 1; end
+p f(Q), f(Q); [1, nil, "s", :q].each { |x| p((f(x) rescue [$!.class, $!.message])) }; p f(Q)
+def g(x) = x::to_s
+p g(1)
+### constant_path_autoload
+require "tmpdir"
+Dir.mktmpdir do |d|
+  File.write("#{d}/auto_one.rb", "module Au; One = [:one, (Au::One rescue :none)]; p Au::One; end")
+  module Au; end
+  Au.autoload :One, "#{d}/auto_one.rb"
+  f = -> { Au::One }
+  2.times { p f.call }
+  File.write("#{d}/auto_two.rb", "module Au; Two = :half; Thread.pass; sleep 0.05; $VERBOSE = nil; Two = :whole; end")
+  Au.autoload :Two, "#{d}/auto_two.rb"
+  g = -> { Au::Two }
+  p Array.new(4) { Thread.new { [g.call, g.call] } }.map(&:value).uniq
+end
+### constant_path_deprecated
+Warning[:deprecated] = true; $stderr = $stdout
+module D; Old = 1; end
+def f = D::Old
+p f; D.deprecate_constant :Old; 3.times { p f }
+### constant_path_threads
+module T; X = 0; end; $VERBOSE = nil
+def r = T::X
+ts = Array.new(3) { Thread.new { last = 0; ok = true; 20000.times { x = r; ok &&= x >= last; last = x }; ok } }
+200.times { |i| T.const_set(:X, i + 1); Thread.pass }
+p ts.map(&:value), r
