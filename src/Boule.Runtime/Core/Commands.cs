@@ -179,6 +179,38 @@ public static partial class RT
                     LeaveToProgram(ended.Pid); // the system may use the number again
                 return ended;
             }
+            if ((flags & NoHang) == 0)
+            {
+                const int all = 0, // P_ALL
+                    one = 1, // P_PID
+                    group = 2, // P_PGID
+                    exited = 4; // WEXITED
+                int stopped = OperatingSystem.IsMacOS() ? 8 : 2, // WSTOPPED
+                    keep = OperatingSystem.IsMacOS() ? 0x20 : 0x1000000; // WNOWAIT
+                var (kind, id) =
+                    pid > 0 ? (one, pid)
+                    : pid == -1 ? (all, 0)
+                    : (group, pid == 0 ? NativeProcess.getpgid(0) : -pid);
+                int wanted = exited | keep | ((flags & Untraced) != 0 ? stopped : 0);
+                bool ended = false;
+                unsafe int Wait()
+                {
+                    var info = stackalloc byte[128]; // a siginfo_t
+                    int result = UnixWaitId(kind, id, info, wanted);
+                    ended = result == 0;
+                    return result;
+                }
+                if (SlowCall.Useful)
+                    SlowCall.Run(Wait, _ => { });
+                else
+                    Wait();
+                if (ended && ThreadObj.Current == ThreadObj.Main)
+                {
+                    // Ctrl-C goes to both programs, and .NET reports it a moment after the other one has ended
+                    Signals.Settle();
+                    ThreadObj.Main.Check(true); // the status is not taken yet
+                }
+            }
             int found = UnixWait(pid, out int status, flags | NoHang);
             if (found > 0)
             {
@@ -190,27 +222,7 @@ public static partial class RT
                 return (-1, 0, Marshal.GetLastPInvokeError());
             if ((flags & NoHang) != 0)
                 return (0, 0, 0);
-            const int all = 0, // P_ALL
-                one = 1, // P_PID
-                group = 2, // P_PGID
-                exited = 4; // WEXITED
-            int stopped = OperatingSystem.IsMacOS() ? 8 : 2, // WSTOPPED
-                keep = OperatingSystem.IsMacOS() ? 0x20 : 0x1000000; // WNOWAIT
-            var (kind, id) =
-                pid > 0 ? (one, pid)
-                : pid == -1 ? (all, 0)
-                : (group, pid == 0 ? NativeProcess.getpgid(0) : -pid);
-            int wanted = exited | keep | ((flags & Untraced) != 0 ? stopped : 0);
-            unsafe int Wait()
-            {
-                var info = stackalloc byte[128]; // a siginfo_t
-                return UnixWaitId(kind, id, info, wanted);
-            }
-            if (SlowCall.Useful)
-                SlowCall.Run(Wait, _ => { });
-            else
-                Wait();
-            // the next round sees errors, and whether another thread was first
+            // else another thread was first
         }
     }
 

@@ -991,7 +991,8 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   limits with `prlimit`, sets the mask, and becomes the program. A limit for descriptors that is too small for the shell itself is set last, by the shell. A shell loses environment variables whose names are no identifiers, such as `a.b`.
 - `exec` makes the changes in this process, with a list of how to undo them, and calls `execve`.
 - `WaitFor` waits with `waitid` and `WNOWAIT` in a `SlowCall`, and takes the status afterwards with `waitpid`, which does not wait. So `Thread#raise` can
-  interrupt it without losing a status. All children are reaped there.
+  interrupt it without losing a status. All children are reaped there. Between the two, the main thread waits for the signals that .NET has not reported yet
+  (`Signals.Settle`): Ctrl-C ends the other program at the same moment, and without this the code after `system` would run before the Interrupt.
 - A popen `IoFile` knows its process (`Child`), and closing it waits. `popened` remembers the processes of IOs that nobody closes, and the
   next popen reaps them. Closing keeps the `IoFile` alive until it has
   the status, or a popen in another thread would take that. After `IO#pid` the program can wait itself, so the process is not remembered any more.
@@ -1157,6 +1158,9 @@ A throw takes .NET about a microsecond, and more for each method that the except
 last error or `exit`, also one inside a block. After a `SignalException` that nobody rescues, the process ends itself with that signal, so
 that a shell sees it. In a `Thread`, an `exit` that nobody rescues does the same from that thread. `RubyEngine` hooks
 `AppDomain.ProcessExit` instead and leaves the exit code alone.
+
+After all that come the finalizers of the objects that are left (`Finalizers.RunAtEnd`), on the thread that ends the program. This is how the file of a `Tempfile`
+goes away. `open` has their blocks, but not the objects, so it keeps none of them alive. While they run, Ctrl-C ends the process at once, as in CRuby. Before the end, the finalizers of dead objects run on a thread of their own.
 
 `END { }` is compiled like a block, but has no variables of its own: `Scope.Shares` makes lookups by depth skip it.
 

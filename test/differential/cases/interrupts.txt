@@ -67,3 +67,25 @@ Thread.handle_interrupt(SignalException => :on_blocking) do
   nil while now - start < 0.3
   exec "echo", "started"
 end
+### interrupt_ends_a_program_too
+# As after Ctrl-C, the code after the program must not run. A loaded system can be late once, so there are three tries
+def interrupted
+  3.times.any? do
+    on_time = true
+    begin
+      yield
+      on_time = false
+      sleep 1
+    rescue Interrupt
+      on_time
+    end
+  end
+end
+kill = "kill -INT $PPID"
+p interrupted { system(kill) }, interrupted { `#{kill}` }, interrupted { Process.wait(spawn(kill)) }, interrupted { IO.popen(kill, &:read) }
+p interrupted { Thread.handle_interrupt(Interrupt => :on_blocking) { system(kill) } }
+# the status is still there for a rescue
+pid = nil
+p interrupted { Process.wait(pid = spawn("sleep 0.1; #{kill}; exit 3")) }
+Process.wait(pid)
+p $?.exitstatus

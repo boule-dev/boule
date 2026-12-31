@@ -236,6 +236,36 @@ seen = Queue.new
 ids = Thread.new { make(seen) }.value
 100.times { GC.start; break unless seen.empty?; sleep 0.05 }
 p seen.empty?, ids.include?(seen.pop)
+### finalizers_at_the_end
+# the oldest first, after at_exit and the error; one that raises stops nobody
+$stdout.sync = true
+$objects = Array.new(4) { Object.new }
+def watch(o, &) = ObjectSpace.define_finalizer(o, &)
+watch($objects[0]) { |id| p $!, id == $ids[0] }
+$ids = $objects.map(&:object_id)
+watch($objects[1]) { raise "from a finalizer" }
+watch($objects[1]) { puts "the second one of this object" }
+watch($objects[2]) { watch($more = Object.new) { puts "a new one" } }
+watch($more_later = Object.new) { watch($objects[0]) { puts "once more" } }
+watch($objects[3]) { puts "removed" }
+ObjectSpace.undefine_finalizer($objects[3])
+Thread.new { sleep }.tap { |t| Thread.pass until t.stop? }
+at_exit { puts "at_exit" }
+raise "the end"
+### finalizer_that_defines_itself
+$o = Object.new
+again = proc { puts "once"; ObjectSpace.define_finalizer($o, again) }
+ObjectSpace.define_finalizer($o, again)
+### finalizer_in_the_middle
+# the end waits for one that is running already
+FINISH = proc { $started = true; sleep 0.3; puts "finished" }
+def make = (ObjectSpace.define_finalizer(Object.new, FINISH); nil)
+Thread.new { make }.join
+200.times { break if $started; GC.start; sleep 0.01 }
+### tempfile_after_the_end
+require "tempfile"
+path = IO.popen([RbConfig.ruby, "-e", "require 'tempfile'; $t = Tempfile.new('end'); $t.write('x'); puts $t.path"], &:read).chomp
+p path.empty?, File.exist?(path)
 
 ### objspace_allocations
 require "objspace"

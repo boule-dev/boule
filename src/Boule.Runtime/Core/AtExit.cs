@@ -189,6 +189,7 @@ public static partial class RT
         if (Signals.RunExit() is { } trapped && !IsExit(trapped))
             WriteError(trapped);
         RunAtExit(null);
+        Finalizers.RunAtEnd();
         Out.TryFlush();
         IoFile.FlushAll();
     }
@@ -246,6 +247,8 @@ public static partial class RT
                 WriteError(trapped);
             last = trapped;
         }
+        CurError = null;
+        Finalizers.RunAtEnd();
         if (atVeryEnd.Count > 0)
             Out.TryFlush(); // C has a buffer of its own
         while (atVeryEnd.TryPop(out var action))
