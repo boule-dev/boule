@@ -73,11 +73,15 @@ module Boule
     def musl? = HOST_OS.end_with?("musl")
 
     # On Windows, makefiles need a shell and the programs of Unix. MSYS2 has them, as for CRuby. This finds it without changing PATH for good.
-    def use_msys2
+    # Its programs have to be the first: there may be a make of MinGW, a sh of Git or a gcc of something else in PATH, and those do not work together.
+    def use_msys2(kind)
       return unless windows?
       place = msys2&.tr("/", "\\") or return
-      ENV["PATH"] = "#{place}\\usr\\bin;#{ENV["PATH"]}" unless find("sh") && find("make")
-      ENV["PATH"] += ";#{place}\\ucrt64\\bin" unless find("pkg-config") || ENV["PATH"].include?("#{place}\\ucrt64\\bin")
+      tools, ucrt = "#{place}\\usr\\bin", "#{place}\\ucrt64\\bin"
+      first = kind == "native" ? [ucrt, tools] : [tools] # MSYS2 may also have a gcc that makes programs for itself
+      rest = ENV["PATH"].split(";") - first
+      rest << ucrt unless first.include?(ucrt) || rest.include?(ucrt)
+      ENV["PATH"] = [*first, *rest].join(";")
     end
 
     # Where its installer puts it, alone or with RubyInstaller
@@ -88,7 +92,7 @@ module Boule
 
     # Why it cannot compile, or nil. Downloads what is missing.
     def problem(kind = kinds.first)
-      use_msys2
+      use_msys2(kind)
       case kind
       when "il" then il_problem
       when "native" then native_problem
@@ -105,8 +109,7 @@ module Boule
     end
 
     def native_problem
-      return "machine code can only be made on Linux and macOS so far" unless linux? || macos?
-      unsupported || missing_programs(cc, make, *archiver) || odd_path(directory, OWN, RbConfig.ruby) || LOCK.synchronize { download unless complete? }
+      unsupported || missing_programs(cc, make, *("sh" if windows?), *archiver) || odd_path(directory, OWN, RbConfig.ruby) || LOCK.synchronize { download unless complete? }
     end
 
     # For a C library that knows nothing about Ruby, on any system
@@ -159,7 +162,7 @@ module Boule
       " (`#{command}` installs #{programs.size == 1 ? "it" : "them"})" if command
     end
 
-    MSYS2_PACKAGES = { "sh" => "bash", "tclsh" => "tcl", "pkg-config" => "mingw-w64-ucrt-x86_64-pkgconf" } # MSYS2's own pkgconf does not understand C:/ in lists
+    MSYS2_PACKAGES = { "sh" => "bash", "tclsh" => "tcl", "pkg-config" => "mingw-w64-ucrt-x86_64-pkgconf", "cc" => "mingw-w64-ucrt-x86_64-gcc", "c++" => "mingw-w64-ucrt-x86_64-gcc" } # MSYS2's own pkgconf does not understand C:/ in lists
 
     # Together with make come those that hardly anybody has on Windows: nokogiri needs patch, and sqlite3 tclsh and pkg-config
     def from_msys2(programs)
@@ -168,6 +171,14 @@ module Boule
       command = "#{(msys2 || "C:/msys64").tr("/", "\\")}\\usr\\bin\\bash -lc \"pacman -S --needed #{programs.map { |x| MSYS2_PACKAGES[x] || x }.join(" ")}\""
       return " (`#{command}` installs what is needed)" if msys2
       " (they come from MSYS2: `winget install MSYS2.MSYS2`, then `#{command}`)"
+    end
+
+    # Of those that a gem names, separated by spaces. Each may have a version, such as openssl>=3
+    def missing_packages(names)
+      place = msys2 if windows?
+      missing = names.to_s.split.map { |x| "mingw-w64-ucrt-x86_64-#{x[/\A[\w.+-]+?(?=[<>=]|\z)/]}" }.reject { |x| Dir.glob("#{x}-[0-9]*", base: "#{place}/var/lib/pacman/local").any? } if place
+      return if missing.nil? || missing.empty?
+      "#{missing.join(" and ")} of MSYS2 (`#{place.tr("/", "\\")}\\usr\\bin\\bash -lc \"pacman -S --needed #{missing.join(" ")}\"` installs #{missing.size == 1 ? "it" : "them"})"
     end
 
     # To unpack the download. Windows has one, too, and it need not be that of MSYS2
@@ -310,7 +321,7 @@ module Boule
     def compile_api
       file = File.join(Dir.pwd, "boule_api.object") # not .o: numo-narray compiles its files after a `make clean`, which deletes all of those
       sources = %w[boule native native_api].map { |x| "#{OWN}/#{x}.c" }
-      command = [*cc.split, "-r", "-nostdlib", *("-Wl,-keep_private_externs" if macos?), "-fPIC", "-O2", "-w", "-DBOULE_NATIVE", *include_options, *sources, "-o", file]
+      command = [*cc.split, "-r", "-nostdlib", *("-Wl,-keep_private_externs" if macos?), *("-Wl,--allow-multiple-definition" if windows?), "-fPIC", "-O2", "-w", "-DBOULE_NATIVE", *include_options, *sources, "-o", file]
       system(*command) or raise Error, "#{cc} cannot compile Boule's part of an extension"
       @api = file
     end
@@ -332,8 +343,8 @@ module Boule
 
     def include_options = ["-I#{OWN}/include", "-I#{directory}/ruby", "-I#{native_headers}"]
 
-    # Where the config.h of this system is. In the archives for Linux it is the same as for IL
-    def native_headers = File.directory?("#{directory}/ruby/native") ? "#{directory}/ruby/native" : "#{directory}/ruby/arch"
+    # Where the config.h of this system is. In the archives for Linux it is the same as for IL. That for Windows is RubyInstaller's
+    def native_headers = windows? ? "#{OWN}/windows" : File.directory?("#{directory}/ruby/native") ? "#{directory}/ruby/native" : "#{directory}/ruby/arch"
 
     # The settings of rbconfig.rb that mkmf needs
     def config = common_config.merge(native? ? native_config(compile_api) : il_config)
@@ -359,7 +370,23 @@ module Boule
         "RPATHFLAG" => " -Wl,-rpath,%1$-s",
         "STRIP" => "strip -S -x", # grpc starts it itself
         "rubyarchhdrdir" => native_headers
-      }.merge(macos? ? macos_config(api) : {})
+      }.merge(macos? ? macos_config(api) : windows? ? windows_config(api) : {})
+    end
+
+    # As in RubyInstaller. Its linker takes the first of several functions with a name, so Boule's part has to come after the files of the extension
+    def windows_config(api)
+      # These are linked statically, so that the extension does not need MSYS2 because of them
+      own = "#{api} -Wl,--allow-multiple-definition -Wl,-Bstatic -lpthread -Wl,-Bdynamic -static-libgcc"
+      {
+        "LDSHARED" => "$(CC) -shared", "LDSHAREDXX" => "$(CXX) -shared",
+        "TRY_LINK" => "$(CC) -o conftest$(EXEEXT) $(INCFLAGS) $(CPPFLAGS) $(CFLAGS) $(src) -x none $(LIBPATH) $(LDFLAGS) $(ARCH_FLAG) $(LOCAL_LIBS) $(LIBS)",
+        "CCDLFLAGS" => "",
+        "CPPFLAGS" => "-D_WIN32_WINNT=0x0600 -D__MINGW_USE_VC2005_COMPAT $(DEFS) $(cppflags)",
+        "LIBS" => "#{own} -lshell32 -lws2_32 -liphlpapi -limagehlp -lshlwapi -lbcrypt",
+        "DLDFLAGS" => "-Wl,--enable-auto-image-base,--enable-auto-import",
+        "EXPORT_PREFIX" => " ", "EXTDLDFLAGS" => "$(DEFFILE)", # so that others see only Init_x
+        "RPATHFLAG" => ""
+      }
     end
 
     # Its linker finds what is missing without being asked, and a library calls its own functions
@@ -422,6 +449,7 @@ module Boule
         "OBJEXT" => "o",
         "DLEXT" => "so.dll",
         "EXEEXT" => windows? ? ".exe" : "",
+        "PATH_SEPARATOR" => ":", # of VPATH in the makefile, also on Windows, where make is that of MSYS2
         "AR" => "ar",
         "RANLIB" => "ranlib",
         "RM" => "rm -f",

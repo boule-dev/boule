@@ -89,6 +89,8 @@ public static partial class RT
         CObject.K["Pathname"] = new Autoload(Path.Combine(Library, "boule", "pathname.rb"));
         CObject.K["Gem"] = new Autoload(Path.Combine(Library, "boule", "gems.rb"));
         CObject.K["RbConfig"] = new Autoload(Path.Combine(Library, "rbconfig.rb"));
+        if (OperatingSystem.IsWindows())
+            CObject.K["RubyInstaller"] = new Autoload(Path.Combine(Library, "ruby_installer.rb"));
         foreach (var name in monitors) // RubyGems requires it, so many gems do without
             CObject.K[name] = new Autoload(Path.Combine(Library, "monitor.rb"));
         foreach (var kernel in new[] { CKernel, Sing(CKernel) })
@@ -531,7 +533,7 @@ public static partial class RT
 
     /// <summary>Whether a file that was found in $LOAD_PATH belongs to a library that the Gemfile has to name, or is only there on Windows</summary>
     static bool IsHidden(string file, string name) =>
-        !OperatingSystem.IsWindows() && file.StartsWith(Library + "/win32/", StringComparison.Ordinal)
+        !OperatingSystem.IsWindows() && (file.StartsWith(Library + "/win32/", StringComparison.Ordinal) || file.StartsWith(Library + "/ruby_installer", StringComparison.Ordinal))
         || bundle is { } b && !IsExplicit(name) && file.StartsWith(Library + "/", StringComparison.Ordinal)
         && b.Hidden.Contains(LibraryOf(file[(Library.Length + 1)..]));
 

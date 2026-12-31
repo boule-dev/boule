@@ -566,7 +566,7 @@ int kill(rb_pid_t process, int signal)
     rb_set_errinfo(Qnil);
     return fail(EINVAL);
   }
-  if (signal == SIGINT) return GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, process) ? 0 : fail(EPERM);
+  if (signal == SIGINT) return GenerateConsoleCtrlEvent(process ? CTRL_BREAK_EVENT : CTRL_C_EVENT, process) ? 0 : fail(EPERM);
   if (signal && signal != SIGKILL) return fail(EINVAL);
   HANDLE h = OpenProcess(signal ? PROCESS_TERMINATE : PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process);
   if (!h) return fail(GetLastError() == ERROR_INVALID_PARAMETER ? ESRCH : EPERM);

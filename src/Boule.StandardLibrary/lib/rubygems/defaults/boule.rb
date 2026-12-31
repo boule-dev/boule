@@ -195,6 +195,10 @@ module Gem
           else
             text[/^cannot (?:find -l|link ).*/] || text[/cannot find -l\S+/] || text[/library '\S+' not found/] || text[/fatal error: (.*)/, 1]
           end
+        # Some gems name what they need of MSYS2. With RubyInstaller it is installed without a question
+        if !packages && (names = Boule::CCompiler.missing_packages(@spec.metadata["msys2_mingw_dependencies"]))
+          reason = packages = "it needs #{names}"
+        end
         ["its #{text.match?(/\bcargo (?:rustc|build)\b|^checking for cargo\b/) ? "Rust" : "C"} files cannot be compiled for Boule#{", because #{reason}" if reason}, see #{File.join(@spec.extension_dir, "gem_make.out")}", !!packages]
       end
     end)

@@ -51,8 +51,9 @@ If that fails, because of C++, Rust, assembly, a library of the system, or file 
   For machine code also `cc`, for C++ `c++`, for Rust [`cargo`](https://rustup.rs) and `libclang` (`libclang-dev`; without `cargo`, the gem `rb_sys` downloads Rust for itself), and the development packages of the libraries that the gem needs.
 - **Needed on Alpine Linux**: clang (up to version 22) and `make`: `apk add clang22 make`. In version 3.25 the package `clang` is newer; Boule finds the other one next to it. For machine code also `gcc` or `g++`, and `musl-dev`.
 - **Needed on macOS**: a Mac with Apple silicon and Apple's command line tools (`xcode-select --install`). Libraries come from Homebrew, for example. The clang of Homebrew may be too new: `BOULE_CLANG=/usr/bin/clang` then takes that of Apple.
-- **Needed on Windows**: x64, and [MSYS2](https://www.msys2.org), which RubyInstaller comes with: `winget install MSYS2.MSYS2`, then `C:\msys64\usr\bin\bash -lc "pacman -S --needed make patch tcl mingw-w64-ucrt-x86_64-pkgconf"`. It need not be in `PATH`. No compiler is
-  needed. Only IL is possible there so far, so gems with C++, Rust, assembly, libraries or file numbers of the system do not work: all that are listed below "with machine code", and so `thin` and `puma`.
+- **Needed on Windows**: x64, and [MSYS2](https://www.msys2.org), which RubyInstaller comes with: `winget install MSYS2.MSYS2`, then `C:\msys64\usr\bin\bash -lc "pacman -S --needed make patch tcl mingw-w64-ucrt-x86_64-pkgconf"`. It need not be in `PATH`.
+  For machine code also `mingw-w64-ucrt-x86_64-gcc`, which has C++, too, and the libraries that the gem needs: `mingw-w64-ucrt-x86_64-postgresql` for `pg`, `mingw-w64-ucrt-x86_64-libmariadbclient` for `mysql2`. The program needs these when it
+  runs, too. Boule finds them in MSYS2. Rust is not possible there yet.
 - **An archive with the rest**, 35 to 75 MB, is downloaded the first time.
 - **If a program is missing**, `boule gem install` names all that are, with the command that installs them. The gem is installed without its extension, since some can do without.
 - **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs`, `sqlite3`, `nokogiri`, `oj`, `ox`, `bson`, `cbor`, `RedCloth`, `strptime`, `extlz4` and `syck`. With machine code also `pg`, `mysql2`, `snappy`, `openssl`, `hiredis`,
