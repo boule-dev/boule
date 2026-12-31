@@ -15,7 +15,8 @@ namespace Boule.Verneuil;
 /// When it optimises, the JIT notes a place only where the stack is empty and after a call that returns nothing, and gives it to
 /// one statement. A call without a place gets the one of the code before it or, as part of something inlined, offset 0. The JIT
 /// also moves a call into the next statement if that is the only one to use its value, and the call loses its own place.
-/// Calls of GC.KeepAlive before and after a call prevent both: they return nothing, and nothing moves past them.
+/// Calls of GC.KeepAlive before and after a call prevent both: they return nothing, and nothing moves past them. So does storing the result in a local that
+/// is used many times.
 /// </remarks>
 /// <param name="il">Null only measures the code.</param>
 sealed class BodyWriter(ILGenerator il)
@@ -90,11 +91,33 @@ sealed class BodyWriter(ILGenerator il)
             Place();
         if ((m.MethodImplementationFlags & MethodImplAttributes.AggressiveInlining) != 0)
             return;
-        if (m.ReturnType == typeof(Value))
-            Fence();
-        else
+        if (m.ReturnType != typeof(Value))
             loose = m.ReturnType != typeof(void);
+        else if (awaits)
+            Fence(); // a local that an await comes after could be kept in the Task
+        else
+            Keep();
     }
+
+    /// <summary>
+    /// Stores the result of a call and loads it again, always with the same local. A fence would do for the place of the call, but the JIT needs a local of its own
+    /// for each value that is on the stack then, and never uses the room for it on the stack again. That makes a recursion less deep.
+    /// </summary>
+    void Keep()
+    {
+        if (il != null)
+        {
+            result ??= il.DeclareLocal(typeof(Value));
+            il.Emit(Stloc, result);
+        }
+        Count(Stloc, 2);
+        if (depth == 1)
+            Place();
+        il?.Emit(Ldloc, result);
+        Count(Ldloc, 2);
+    }
+
+    LocalBuilder result;
 
     /// <summary>Calls a method of a type that is not complete yet, so it cannot be asked for its parameters.</summary>
     /// <param name="values">How many it takes from the stack. It leaves one.</param>
