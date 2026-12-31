@@ -385,7 +385,7 @@ public static partial class RT
         });
         DA(c, "dig", 1, -1, (s, b, a) =>
         {
-            var v = Send(s, "[]", a[0]);
+            var v = s.O is RHash h ? HashAref(h, a[0]) : Send(s, "[]", a[0]); // a subclass can have its own [], and collections of .NET use this, too
             if (a.Length == 1 || v.IsNil)
                 return v;
             return CallIfAnswers(v, "dig", Copied(a.AsSpan(1)))

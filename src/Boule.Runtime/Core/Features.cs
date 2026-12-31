@@ -260,6 +260,21 @@ public static partial class RT
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static async Task<Value> ReqRelAsync(string file, Value n) => await RequireFileAsync(Beside(file, ToPath(n)));
 
+    static bool ownRequireRelative; // some class or object of the program defines it
+
+    static Code OwnRequireRelative(Value self) =>
+        ownRequireRelative && ClassOf(self).Find("require_relative") is { } m && m.Owner != CKernel ? m.Traced() : null;
+
+    /// <summary>`require_relative` without a receiver, which the object can define itself.</summary>
+    [CompiledCode]
+    public static Value ReqRelBy(Value self, string file, Value n) =>
+        OwnRequireRelative(self) is { } own ? own.Call1(self, null, n) : ReqRel(file, n);
+
+    /// <summary>ReqRelBy in a Fiber.</summary>
+    [CompiledCode]
+    public static async Task<Value> ReqRelByAsync(Value self, string file, Value n) =>
+        OwnRequireRelative(self) is { } own ? await own.ACall1(self, null, n) : await ReqRelAsync(file, n);
+
     static (string File, string Directory) movedProgram;
 
     /// <summary>
@@ -283,6 +298,10 @@ public static partial class RT
     }
 
     /// <summary>require_relative in a string of code, which has a directory only if the program gave it a file name.</summary>
+    public static Value ReqRelOfEvalBy(Value self, string file, Value n) =>
+        OwnRequireRelative(self) is { } own ? own.Call1(self, null, n) : ReqRelOfEval(file, n);
+
+    /// <summary>For DLLs of an older Boule.</summary>
     public static Value ReqRelOfEval(string file, Value n) =>
         IsUnnamed(file)
             ? throw Err((RClass)CObject.K["LoadError"].O, "cannot infer basepath")

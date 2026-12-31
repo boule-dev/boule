@@ -1574,9 +1574,10 @@ public sealed class Compiler
 
     const string TopLevel = "*toplevel";
 
-    /// <summary>For a bare private, public, protected or module_function, also through send: which one it is.</summary>
+    /// <summary>For a bare private, public, protected or module_function, also through send: which one it is. With `*names`, running it tells whether it is bare.</summary>
     internal static string SetsVisibility(CallNode c) =>
-        OnSelf(c) is ("private" or "public" or "protected" or "module_function", 0) and var (name, _) && c.block == null ? name : null;
+        c is { receiver: null or SelfNode, name: "private" or "public" or "protected" or "module_function", block: null, arguments: ArgumentsNode { arguments: [SplatNode] } } ? c.name
+        : OnSelf(c) is ("private" or "public" or "protected" or "module_function", 0) and var (name, _) && c.block == null ? name : null;
 
     /// <summary>For send(name) and the like, where only running it tells whether that is a bare private.</summary>
     internal static bool MaySetVisibility(CallNode c) =>
@@ -8207,17 +8208,18 @@ sealed partial class Fn
         if (c.receiver == null && c.name == "require_relative" && av.Length == 1)
         {
             var t = ET(av[0]);
+            Self();
             FileName();
             L(t);
             if (C.InEval)
-                g.Emit(Call, typeof(RT).GetMethod("ReqRelOfEval"));
+                g.Emit(Call, typeof(RT).GetMethod("ReqRelOfEvalBy"));
             else if (A)
             {
-                R("ReqRelAsync");
+                R("ReqRelByAsync");
                 g.Emit(Call, Aw);
             }
             else
-                R("ReqRel");
+                R("ReqRelBy");
             Fr(t);
             return;
         }

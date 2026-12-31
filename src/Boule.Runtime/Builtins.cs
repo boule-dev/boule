@@ -442,6 +442,9 @@ public static partial class RT
         return false;
     }
 
+    /// <summary>Whether a class or module may have a method `hash` or `eql?` of its own. Seldom, and they are often keys.</summary>
+    static bool classesCompare;
+
     public static bool Eql(Value a, Value b)
     {
         if (a.O == null || b.O == null)
@@ -450,9 +453,11 @@ public static partial class RT
             return a.O == b.O && (a.D == b.D || a.N == b.N); // an identical NaN, too
         if (a.O == b.O)
             return true;
-        if (a.O is RObject && a.O is not RClass)
+        if (a.O is RObject && (a.O is not RClass || classesCompare))
         {
             var m = ClassOf(a).Find("eql?");
+            if (m == null) // undefined, or a BasicObject: method_missing may answer
+                return Truthy(Send(a, "eql?", b));
             return !IsFirst(m, CKernel) && Truthy(m.Traced().Call1(a, null, b));
         }
         return Overridden(a.O, "eql?") is { } own
@@ -599,7 +604,7 @@ public static partial class RT
             return HashCode.Combine(HashOf(r.A), HashOf(r.B), r.Ex);
         if (v.O is Proc p)
             return HashOf(p);
-        if (v.O is RObject && v.O is not RClass)
+        if (v.O is RObject && (v.O is not RClass || classesCompare))
         {
             var m = ClassOf(v).Find("hash");
             if (m == null) // a BasicObject
@@ -792,6 +797,46 @@ public static partial class RT
     public static Value SrcEnc(string name) => REnc.Find(name) ?? REnc.Utf8;
 
     static RClass[] hidesVariables = [];
+
+    /// <summary>
+    /// The instance variables beginning with @__ in the Ruby and C# files of Boule, for what CRuby keeps in C. Methods do not show them. Others that begin so are a
+    /// program's own. HiddenVariablesTests looks for missing ones.
+    /// </summary>
+    static readonly HashSet<string> ownVariables =
+    [
+        .. (
+            "address algorithm args asked at attributes b base begin block bt buf buffer bundle bytes calls cause certificate cipher ciphers code col critical d "
+            + "default der destination_encoding destination_encoding_name end entries enums errno error_bytes error_char events extensions f facts family fed first "
+            + "from given has_key hash i incomplete_input inner issuer iv_len key key_len kw lexer line m matchee max method min more msg n name now numeric o oid "
+            + "options others out outer owed path private protocol public purpose r readagain_bytes reads receiver result revoked said serial server signature signo "
+            + "size source source_encoding source_encoding_name started state status step steps stop stopped store subject suites tag tag_len tagged time tls to "
+            + "trusted type unnamed unused value version without_end writes"
+        ).Split(' '),
+    ];
+
+    static bool IsOwnVariable(string name) => name.StartsWith("@__") && ownVariables.Contains(name[3..]);
+
+    /// <summary>Whether an object may have such variables: it is of a class of Boule or one derived from that, or has a module of Boule.</summary>
+    static bool IsOfOwnClass(Value v) =>
+        v.O is not (RString or RArray or RHash)
+        && ClassOf(v)
+            .Ancestors()
+            .TakeWhile(c => c != CObject && c != CModule && c != CClass)
+            .Any(c => c != CEnumerable && c != CComparable && IsOwnClass(c.IsSing ? c.Attached as RClass : c));
+
+    static bool IsOwnClass(RClass c)
+    {
+        if (c?.Name == null || c.HasTemporaryName)
+            return false;
+        try
+        {
+            return ConstSourceLocation(CObject, V(c.Name), false).O is RArray place && (!place.TryGet(0, out var file) || IsInLibrary(Str(file)));
+        }
+        catch (RubyError)
+        {
+            return false; // the name is of a class that was there before
+        }
+    }
 
     /// <summary>Those that inspect shows, unless the object has a method for that.</summary>
     static IEnumerable<string> ShownVariables(Value s)
@@ -1340,7 +1385,8 @@ public static partial class RT
     internal static RArray InstanceVariables(Value v)
     {
         var names = v.O is RObject o ? o.Shape.Names : OtherIv(v, all => all.Keys.ToArray()) ?? [];
-        return new RArray([.. names.Where(n => n.StartsWith('@') && !n.StartsWith("@__")).Select(n => (Value)RSymbol.Get(n))]);
+        bool? own = null;
+        return new RArray([.. names.Where(n => n.StartsWith('@') && !n.StartsWith(MemberPrefix) && !(IsOwnVariable(n) && (own ??= IsOfOwnClass(v)))).Select(n => (Value)RSymbol.Get(n))]);
     }
 
     /// <param name="freeze">true, false or nil</param>

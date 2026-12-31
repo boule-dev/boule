@@ -68,7 +68,15 @@ public static partial class RT
             if (load ? TryOwnConst(a, n, out v) : HasOwnConst(a, n))
             {
                 if (load)
+                {
+                    if (!hiddenToo && IsHidden(a, n)) // the file of an autoload made it private
+                    {
+                        hidden = a;
+                        v = default;
+                        return false;
+                    }
                     Used(a, n, once);
+                }
                 return true;
             }
             if (a is NetNamespace && TryNetConst(a, n, out v))
@@ -255,7 +263,7 @@ public static partial class RT
             // until the file of an autoload is over, only the thread that runs it sees the new place
             if (at.K.TryGetValue(n, out var v) && v.O is Autoload { Defined: not null } a && StateOf(a, out _) == AutoloadState.Running)
                 known = a.Place;
-            if (known is not { } place)
+            if (known is not { } place || place.StartsWith(FrameInfo.Prelude + ":"))
                 return new RArray();
             int colon = place.LastIndexOf(':');
             return new RArray([V(place[..colon]), long.Parse(place[(colon + 1)..])]);
@@ -298,14 +306,16 @@ public static partial class RT
         NameText.Shown(name) is not "" and var s
         && char.GetUnicodeCategory(s, 0) is System.Globalization.UnicodeCategory.UppercaseLetter or System.Globalization.UnicodeCategory.TitlecaseLetter;
 
-    static string ConstantName(RClass c, Value name)
+    // the first letter has to be one that has a lower case
+    static bool IsConstantName(string n) => StartsWithUpper(n) && n.All(x => x == '_' || x > 127 || char.IsAsciiLetterOrDigit(x));
+
+    /// <param name="known">Whether the error has the name as a Symbol if there is one, as when a constant is read.</param>
+    static string ConstantName(RClass c, Value name, bool known = true)
     {
         var n = Str(name);
-        // the first letter has to be one that has a lower case
-        return
-            StartsWithUpper(n) && n.All(x => x == '_' || x > 127 || char.IsAsciiLetterOrDigit(x))
+        return IsConstantName(n)
             ? n
-            : throw NameErr($"wrong constant name {n}", c, name);
+            : throw NameErr($"wrong constant name {n}", c, known && RSymbol.Known(n) is { } symbol ? symbol : name);
     }
 
     internal static Value ConstGet(RClass c, Value name, bool inherit)
@@ -399,7 +409,7 @@ public static partial class RT
         {
             var c = (RClass)s.O;
             TakeCall(out var place);
-            SetConst(c, ConstantName(c, a[0]), a[1], place);
+            SetConst(c, ConstantName(c, a[0], false), a[1], place);
             return a[1];
         });
         DA(M, "const_source_location", 1, 2, (s, b, a) => ConstSourceLocation((RClass)s.O, a[0], a.Length < 2 || Truthy(a[1])));
@@ -444,7 +454,9 @@ public static partial class RT
         D1(M, "remove_const", (s, a) =>
         {
             var c = (RClass)s.O;
-            var n = ConstantName(c, a);
+            var n = Str(a);
+            if (!IsConstantName(n))
+                throw NameErr($"'{n}' is not allowed as a constant variable name", c, a);
             Changing(c);
             BeginConstants();
             bool there = c.K.Remove(n, out var v);

@@ -389,6 +389,10 @@ public static partial class RT
         Add("time", (long)GC.GetTotalPauseDuration().TotalMilliseconds);
         Add("minor_gc_count", GC.CollectionCount(0) - GC.CollectionCount(GC.MaxGeneration));
         Add("major_gc_count", GC.CollectionCount(GC.MaxGeneration));
+        // .NET counts bytes, not objects, and those of a thread about every 8 KB. CRuby's smallest slots have 40.
+        long allocated = GC.GetTotalAllocatedBytes() / 40;
+        Add("total_allocated_objects", allocated);
+        Add("total_freed_objects", Math.Max(0, allocated - GC.GetTotalMemory(false) / 40));
         if (a.Length == 0 || a[0].IsNil)
             return h;
         if (a[0].O is RHash given)
