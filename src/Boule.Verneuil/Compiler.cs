@@ -5028,6 +5028,12 @@ sealed partial class Fn
                 if (!ready.ContainsKey(x))
                     Prepare(x);
                 ready.Remove(x, out var to);
+                if (OnlyIndex(x) != null)
+                {
+                    Aset(to.Receiver, to.Arguments, v, x.receiver is SelfNode);
+                    Fr(to.Receiver, to.Arguments);
+                    break;
+                }
                 L(to.Arguments);
                 L(v);
                 R("AppArgs");
@@ -5090,6 +5096,10 @@ sealed partial class Fn
     /// <summary>What targets of an assignment consist of, if it was evaluated before the value; see Prepare.</summary>
     readonly Dictionary<Node, (LocalBuilder Receiver, LocalBuilder Arguments)> ready = new();
 
+    /// <summary>The i of a[i] = v, which can be assigned without an array of arguments. Null if there are more, or a splat or the like.</summary>
+    static Node OnlyIndex(IndexTargetNode x) =>
+        x is { block: null, arguments: ArgumentsNode { arguments: [not (SplatNode or KeywordHashNode or ForwardingArgumentsNode) and var index] } } ? index : null;
+
     /// <summary>
     /// Evaluates the receivers and arguments in the targets of an assignment, which comes before the value. Assign uses the result.
     /// </summary>
@@ -5103,6 +5113,11 @@ sealed partial class Fn
             case IndexTargetNode x:
             {
                 var r = ET(x.receiver);
+                if (OnlyIndex(x) is { } index)
+                {
+                    ready[x] = (r, ET(index));
+                    break;
+                }
                 Args((x.arguments as ArgumentsNode)?.arguments ?? []);
                 var a = g.DeclareLocal(typeof(Value[]));
                 St(a);

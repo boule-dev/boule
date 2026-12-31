@@ -23,3 +23,44 @@ def only_calls(a, i, v) = a.[]=(i, v)
 p only_calls(t, 1, 2), only_calls([1], 0, 5), (only_calls([1].freeze, 0, 5) rescue $!), (only_calls(5, 0, 5) rescue $!)
 def deep(a, i, v) = a.[]=(i, deep(a, i, v))
 begin; deep(t, 1, 2); rescue SystemStackError; p :deep; end
+### assign_swap_elements
+def lg(x) = ($l << x; x)
+$l = []
+class Q; def []=(*a); $l << [:set, *a]; end; def [](*a) = $l << [:get, *a]; end
+def order; q = Q.new; a = [1, 2, 3]; a[lg(0)], q[lg(1)], a[lg(-1)] = lg(7), lg(8), lg(9); p a, $l; end
+order
+def bubble(a); n = a.size; i = 0; while i < n; j = 0; while j < n - 1 - i; a[j], a[j + 1] = a[j + 1], a[j] if a[j] > a[j + 1]; j += 1; end; i += 1; end; a; end
+p bubble([5, 3, 9, 1, 2]), bubble([2.5, -1.0, 7.25, 0.5]), bubble(%w[d a c b])
+def floats(a); i = 0; s = 0.0; while i < a.size - 1; a[i], a[i + 1] = a[i + 1] * 2.0, a[i] + 1.0; s += a[i] + a[i + 1]; i += 1; end; [s, a]; end
+p floats([1.0, 2.0, 3.0]), floats([1.0, nil, 3.0]) rescue p $!.class
+def kinds; h = {}; h[:a], h["b"], (h[1], h[2]) = 1, 2, [3, 4]; a = []; a[5], a[1.5] = 1, 2; a[0, 2], a[1..2] = [9], [8]; a[*[3]], b = 5, 6; p h, a, b; s = +"abc"; s[0], s[-1] = "x", "y"; p s; end
+kinds
+def rest; a = [0] * 5; a[0], *a[1], a[2] = 1, 2, 3, 4; p a; i = 0; i, a[i] = 3, 9; p i, a; for a[4] in [6, 7]; end; p a; end
+rest
+def value; a = [1, 2]; b = (a[0], a[1] = a[1], a[0]); p a, b, b.equal?(a); end
+value
+[[], {a: 1}].each { |o| begin; (o[-20], x = 1, 2); p o; rescue => e; p e.class, e.message; end }
+def frozen; a = [1, 2].freeze; a[0], a[1] = 3, 4; rescue => e; p e.class, e.message, e.backtrace.size; end
+frozen
+def absent; a = nil; a[0], b = 1, 2; rescue => e; p e.class, e.message; end
+absent
+### assign_swap_elements_redefined
+class Array; alias old_set []=; def []=(i, v); $l << [i, v]; old_set(i, v); end; end
+def swap(a); $l = []; a[0], a[1] = a[1], a[0]; p a, $l; end
+swap([1, 2]); swap([3, 4])
+class Own < Array; def []=(i, v); super(i, v * 2); end; end
+swap(Own.new([1, 2]))
+### assign_swap_elements_in_fiber
+def swap(a); a[0], a[1] = a[1], Fiber.yield(1); p a; end
+class Slow; def []=(i, v); p [i, v, Fiber.yield(i)]; end; end
+f = Fiber.new { swap([1, 2]); s = Slow.new; s[Fiber.yield(5)], s[1] = 7, 8; :end }
+p f.resume, f.resume(9), f.resume(4), f.resume(5), f.resume(6)
+### assign_swap_elements_refined
+module R; refine Array do; def []=(i, v); super(i, [v]); end; end; end
+def plain(a); a[0], a[1] = a[1], a[0]; a; end
+using R
+def refined(a); a[0], a[1] = a[1], a[0]; a; end
+p plain([1, 2]), refined([1, 2])
+### assign_swap_elements_threads
+a = [1, 2]; Thread.new { 1000.times { a[0], a[1] = a[1], a[0] } }.join
+p a
