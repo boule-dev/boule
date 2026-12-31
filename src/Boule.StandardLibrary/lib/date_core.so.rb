@@ -447,11 +447,12 @@ class DateTime < Date
 
     def _strptime(string, format = "%FT%T%z") = __strptime(string, format)
 
-    def strptime(string = "-4712-01-01T00:00:00+00:00", format = "%FT%T%z", start = Date::ITALY) = super
-    def parse(string = "-4712-01-01T00:00:00+00:00", comp = true, start = Date::ITALY, limit: 128) = super
-    def iso8601(string = "-4712-01-01T00:00:00+00:00", start = Date::ITALY, limit: 128) = super
-    def xmlschema(string = "-4712-01-01T00:00:00+00:00", start = Date::ITALY, limit: 128) = super
-    def jisx0301(string = "-4712-01-01T00:00:00+00:00", start = Date::ITALY, limit: 128) = super
+    # Without super: programs replace the methods of Date, such as the gem timecop
+    def strptime(string = "-4712-01-01T00:00:00+00:00", format = "%FT%T%z", start = Date::ITALY) = __from(_strptime(string, format), start)
+    def parse(string = "-4712-01-01T00:00:00+00:00", comp = true, start = Date::ITALY, limit: 128) = __from(_parse(string, comp, limit:), start)
+    def iso8601(string = "-4712-01-01T00:00:00+00:00", start = Date::ITALY, limit: 128) = __from(_iso8601(string, limit:), start)
+    def xmlschema(string = "-4712-01-01T00:00:00+00:00", start = Date::ITALY, limit: 128) = __from(_xmlschema(string, limit:), start)
+    def jisx0301(string = "-4712-01-01T00:00:00+00:00", start = Date::ITALY, limit: 128) = __from(_jisx0301(string, limit:), start)
 
     private
 
