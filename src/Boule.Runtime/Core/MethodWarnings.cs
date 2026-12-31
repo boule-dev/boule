@@ -12,7 +12,7 @@ public static partial class RT
     {
         if (name == "initialize" && c != CObject && !Truthy(Verbose))
             return; // most classes have one, and a backtrace takes long
-        if (Backtrace.Current(0) is not [var here, ..] || here.File.StartsWith(Library + "/", StringComparison.Ordinal))
+        if (Backtrace.Here() is not { } here || here.File.StartsWith(Library + "/", StringComparison.Ordinal))
             return;
         if (Truthy(Verbose) && c.M.TryGetValue(name, out var old) && old is not Undef && old.Alias == null && old.Origin != method.Origin && !old.Follows
             && !aliased.TryGetValue(old.Origin, out _))
@@ -58,7 +58,7 @@ public static partial class RT
         // CRuby warns once for all calls that share an entry of its method cache, and otherwise once for each place
         object call = shape >= 0 && Signature.Decode(at.Parameters).All(x => x.Kind is not ("rest" or "keyrest" or "nokey"))
             ? shape
-            : Backtrace.Current(0) is [var here, ..] ? (here.File, here.Line) : "";
+            : Backtrace.Here() is { } here ? (here.File, here.Line) : "";
         lock (toldOf)
             if (!toldOf.Add((method.Origin, call)))
                 return;

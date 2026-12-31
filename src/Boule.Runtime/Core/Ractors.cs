@@ -360,7 +360,7 @@ public static partial class RT
             if (Interlocked.Exchange(ref warnedOfRactors, 1) == 0)
                 WarnAs("experimental", "Ractor API is experimental and may change in future versions of Ruby.");
             block = Isolation.Isolate(block);
-            var place = Backtrace.Current(0) is [var at, ..] ? $"{at.File}:{at.Line}" : null;
+            var place = Backtrace.Here() is { } at ? $"{at.File}:{at.Line}" : null;
             var r = new RactorObj(text, place, (RClass)s.O);
             r.Start(block, a);
             return r;

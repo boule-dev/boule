@@ -1230,6 +1230,9 @@ the start of .NET. The outer process is no program of its own because there is n
 - Each emitted body keeps an IL offset to line table. A nop marks every line change, so that each line has an offset of its own.
   Nothing is maintained while the program runs. In-memory code registers its table with `Backtrace`, saved assemblies
   carry it in `RubyFrameAttribute`.
+- The time for a `StackTrace` grows with the depth of the stack, and most who ask want the first few lines: `caller_locations(1, 1)`,
+  `Thread.each_caller_location` with `break`, the place of a warning or of an `eval`. So `Backtrace.Current()` and `Here()` work out each line only when it is asked for.
+  .NET can take only the innermost methods, too, but has no public way to ask for it. It would make `caller_locations(1, 1)` 40 -> 12 µs in a deep stack.
 - A second table has the syntax node of each call, by the number that Prism gives every node when it parses a file. Parsing the same file again gives the same numbers, so
   that is all `error_highlight` needs to mark the call in the line. A line can have many calls, and an operator, an index or a constant is one, too. In the parts of
   `A::B::C` it is the whole path, as in CRuby. DLLs of older versions do not have this table, and nothing is marked in their code.

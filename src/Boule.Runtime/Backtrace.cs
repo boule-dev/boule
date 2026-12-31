@@ -510,15 +510,25 @@ public static class Backtrace
     /// <param name="below">Leaves out all up to this method of RT.</param>
     /// <param name="fibers">How many Fibers to leave out before.</param>
     /// <param name="innermost">Stops at the first method or block of a program.</param>
-    internal static List<Entry> Raw(CallStack stack, bool fromException = false, string below = null, int fibers = 0, bool innermost = false)
+    internal static List<Entry> Raw(CallStack stack, bool fromException = false, string below = null, int fibers = 0, bool innermost = false) =>
+        Walk(stack, false, fromException, below, fibers, innermost).First();
+
+    /// <param name="oneByOne">Each is worked out only when it is asked for, but the list is used again. Otherwise there is one list with all, which is faster.</param>
+    static IEnumerable<List<Entry>> Walk(CallStack stack, bool oneByOne, bool fromException = false, string below = null, int fibers = 0, bool innermost = false)
     {
         var (st, waiting, scheduled) = stack;
         var r = new List<Entry>();
+        FrameInfo last = null;
         int dispatchers = 0;
         bool seam = false,
             inPiece = false; // then the next frame of the same body is what called the piece
         foreach (var f in waiting == null ? st.GetFrames() : WithWaiting())
         {
+            if (oneByOne && r.Count > 0)
+            {
+                yield return r;
+                r.Clear();
+            }
             var m = f.GetMethod();
             var t = m?.DeclaringType;
             if (below != null)
@@ -532,17 +542,17 @@ public static class Backtrace
             if (fibers > 0)
                 continue;
             if (t == typeof(RT) && natives.TryGetValue(m.Name, out var native))
-                r.Add(new(native, null, false, 0));
+                r.Add(new(last = native, null, false, 0));
             else if (t == typeof(RT) && m.Name == nameof(RT.RunScheduled) && scheduled != null)
             {
-                r.Add(new(new(FrameInfo.Prelude, LabelOf(scheduled.Method), null), null, false, 0));
+                r.Add(new(last = new(FrameInfo.Prelude, LabelOf(scheduled.Method), null), null, false, 0));
                 scheduled = scheduled.Outer;
             }
             else if (m != null && (Find(t) ?? BuiltinFrames.Of(m)) is { } info && FrameInfo.IsAsync(m.Name, out int piece) is var async && !(async && info.OnlyCalls))
             {
                 // ensure and unmatched rescue rethrow, which lists the same activation twice
-                if (!((seam || inPiece || info.Builtin) && r.Count > 0 && r[^1].Info == info))
-                    r.Add(new(info, t, async, FrameInfo.OffsetIn(piece, f.GetILOffset())));
+                if (!((seam || inPiece || info.Builtin) && last == info))
+                    r.Add(new(last = info, t, async, FrameInfo.OffsetIn(piece, f.GetILOffset())));
                 if (innermost && !info.Internal)
                     break;
                 seam = false;
@@ -558,7 +568,7 @@ public static class Backtrace
                     canTellRethrows = false;
                 }
         }
-        return r;
+        yield return r;
 
         IEnumerable<StackFrame> WithWaiting()
         {
@@ -601,16 +611,25 @@ public static class Backtrace
             _ => [label],
         };
 
-    public static List<RubyFrame> ToRuby(List<Entry> entries)
+    static readonly ConcurrentDictionary<(Type Body, string Type, string Field), Site> loops = new();
+
+    static Site SiteOf(Type body, InlineBlock b) =>
+        loops.GetOrAdd((body, b.SiteType, b.SiteField), static x => (Site)x.Body.Assembly.GetType(x.Type).GetField(x.Field).GetValue(null));
+
+    public static List<RubyFrame> ToRuby(List<Entry> entries) => Shown([entries], false).First();
+
+    /// <param name="oneByOne">As for Walk.</param>
+    static IEnumerable<List<RubyFrame>> Shown(IEnumerable<List<Entry>> parts, bool oneByOne)
     {
         var r = new List<RubyFrame>();
         var pending = new List<string>(); // prelude frames waiting for the position of their caller
         var places = new Dictionary<Entry, (int Line, int Node, string Label, InlineBlock[] Blocks)>(); // a deep recursion has few
         bool sorts = false;
+        foreach (var entries in parts)
         foreach (var e in entries)
         {
             IEnumerable<string> LoopsOf(InlineBlock b) =>
-                b.SiteType == "" ? [] : RT.LoopFrames((Site)e.Body.Assembly.GetType(b.SiteType).GetField(b.SiteField).GetValue(null));
+                b.SiteType == "" ? [] : RT.LoopFrames(SiteOf(e.Body, b));
             if (e.Info.Internal)
             {
                 if (!e.Info.Builtin)
@@ -653,8 +672,13 @@ public static class Backtrace
             Add(own, null);
             if (e.Info.EvaluatedBy is { } via)
                 pending.Add(via);
+            if (oneByOne)
+            {
+                yield return r;
+                r.Clear();
+            }
         }
-        return r;
+        yield return r;
     }
 
     /// <summary>The program and the files that it requires have the same label until here.</summary>
@@ -702,6 +726,30 @@ public static class Backtrace
         if (RT.InTraceBlock)
             RT.PlaceReturn(frames);
         return frames.Skip(skip).ToList();
+    }
+
+    /// <summary>
+    /// The same frames, each worked out only when it is asked for: most who ask want the first few of a stack that can have hundreds.
+    /// </summary>
+    internal static IEnumerable<RubyFrame> Current()
+    {
+        if (RT.InTraceBlock)
+        {
+            foreach (var f in Current(0))
+                yield return f;
+            yield break;
+        }
+        foreach (var some in Shown(Walk(CallStack.Now(), true), true))
+        foreach (var f in some)
+            yield return f;
+    }
+
+    /// <summary>The innermost of them, or null.</summary>
+    internal static RubyFrame? Here()
+    {
+        foreach (var f in Current())
+            return f;
+        return null;
     }
 
     /// <summary>The innermost method or block of a program, and in front of it what it called of Boule's own.</summary>
@@ -1006,29 +1054,40 @@ public static partial class RT
         D0(CLocation, "inspect", s => V(Inspect(V(F(s).ToString()))));
 
         // The compiler knows these four by name. This is for Kernel.__method__, method(:__dir__) and the like.
-        static RubyFrame? Caller() => Backtrace.Current(0) is [var f, ..] ? f : null;
         static Value MethodNow(Value s) =>
-            Caller() is { } f && BaseLabel(f.Label) is var name && name[0] != '<' ? RSymbol.Get(name) : Nil;
+            Backtrace.Here() is { } f && BaseLabel(f.Label) is var name && name[0] != '<' ? RSymbol.Get(name) : Nil;
         D0(CKernel, "__method__", MethodNow);
         D0(CKernel, "__callee__", MethodNow);
-        D0(CKernel, "__dir__", s => Caller() is not { File: var file } ? Nil : IsUnnamed(file) ? Nil : DirOf(file));
+        D0(CKernel, "__dir__", s => Backtrace.Here() is not { File: var file } ? Nil : IsUnnamed(file) ? Nil : DirOf(file));
         D1(CKernel, "require_relative", (s, a) =>
-            Caller() is not { File: var file } || IsUnnamed(file) ? ReqRelOfEval("(eval at ", a) : ReqRel(file, a));
+            Backtrace.Here() is not { File: var file } || IsUnnamed(file) ? ReqRelOfEval("(eval at ", a) : ReqRel(file, a));
 
         DN(CKernel, "caller", (s, b, a) =>
-            Slice(Backtrace.Current(0), a, 1) is { } l
+            Slice(null, a, 1) is { } l
                 ? new RArray(l.Select(f => V(f.ToString())).ToArray())
                 : Nil
         );
         DN(CKernel, "caller_locations", (s, b, a) =>
-            Slice(Backtrace.Current(0), a, 1) is { } l ? Locations(l) : Nil
+            Slice(null, a, 1) is { } l ? Locations(l) : Nil
         );
+        // for Thread.each_caller_location in prelude.rb: the program can stop it at any frame
+        var prim = Sing(CPrimitive);
+        DN(prim, "callers", (s, b, a) =>
+        {
+            var (start, length) = Part(null, a, 1, 1);
+            return new Holder(Backtrace.Current().Skip((int)Math.Min(start + 1, int.MaxValue)).Take((int)Math.Min(length, int.MaxValue)).GetEnumerator());
+        });
+        D1(prim, "next_caller", (s, a) =>
+            (IEnumerator<RubyFrame>)((Holder)a.O).O2 is var all && all.MoveNext() ? new LocationObj(all.Current) : Nil);
     }
 
     internal static RArray Locations(List<RubyFrame> l) =>
         new(l.Select(f => (Value)new LocationObj(f)).ToArray());
 
-    static List<RubyFrame> Slice(List<RubyFrame> l, Value[] a, int skip)
+    /// <summary>What the arguments of caller ask for: from where, and how many.</summary>
+    /// <param name="l">Null for the frames of this moment.</param>
+    /// <param name="own">How many of these to leave out at the top.</param>
+    static (long Start, long Length) Part(List<RubyFrame> l, Value[] a, int skip, int own = 0)
     {
         long start = skip,
             length = long.MaxValue;
@@ -1039,7 +1098,7 @@ public static partial class RT
             {
                 long end = Int(r.B);
                 if (end < 0)
-                    end += l.Count;
+                    end += (l ?? Backtrace.Current(0)).Count - own;
                 length = Math.Max(0, end - start + (r.Ex ? 0 : 1));
             }
         }
@@ -1052,10 +1111,24 @@ public static partial class RT
                 CArgumentError,
                 $"negative {(start < 0 ? "level" : "size")} ({(start < 0 ? start : length)})"
             );
+        return (start, length);
+    }
+
+    static List<RubyFrame> Slice(List<RubyFrame> l, Value[] a, int skip)
+    {
+        var (start, length) = Part(l, a, skip);
         if (length == 0 && a.Length > 1) // CRuby looks at the size first
             return [];
-        return start > l.Count
-            ? null
-            : l.Skip((int)start).Take((int)Math.Min(length, l.Count)).ToList();
+        var found = new List<RubyFrame>();
+        long at = 0;
+        foreach (var f in l ?? (length == long.MaxValue ? Backtrace.Current(0) : Backtrace.Current()))
+        {
+            if (at++ < start)
+                continue;
+            if (found.Count >= length)
+                break;
+            found.Add(f);
+        }
+        return at < start ? null : found;
     }
 }

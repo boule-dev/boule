@@ -277,3 +277,28 @@ end
 trace.()
 3000.times { s = Struct.new(:a, :b).new(1, 2) }
 trace.()
+
+### parts_of_the_callers
+def show = (r = yield; p(r.is_a?(Array) ? r.map(&:to_s) : r)) rescue puts("#{$!.class}: #{$!.message}")
+def many(n, &b) = n == 0 ? b.() : many(n - 1, &b)
+def each_caller(*a) = (r = []; x = Thread.each_caller_location(*a) { r << _1.to_s }; r << x.inspect)
+[[], [0], [1], [2], [50], [1, 1], [0, 2], [2, 0], [40, 0], [1, nil], [-1], [1, -1], [0..1], [1..], [..1], [1..-1], [0..-2], [1...-1], [40..], [40..50], [8], [9], [10]].each do |a|
+  many(3) { show { each_caller(*a) } }
+  many(3) { show { caller(*a) } }
+  many(3) { show { caller_locations(*a) } }
+end
+class Sorted; def initialize = [3, 1].sort_by { |x| Thread.each_caller_location { |l| $l = l; break }; x }; end
+Sorted.new; puts $l
+puts eval("Thread.each_caller_location(0) { |l| break [l.to_s, l.path, l.lineno, l.base_label] }", binding, "e.rb")
+begin; Thread.each_caller_location(0) { raise "x" }; rescue => e; puts e.backtrace; end
+### callers_far_down
+def many(n, &b) = n == 0 ? b.() : many(n - 1, &b)
+f = Fiber.new do
+  many(120) { r = []; Thread.each_caller_location { |l| r << l.to_s; Fiber.yield if r.size % 7 == 0 }; p r.size, r.uniq, r == caller(0)[1..] }
+end
+def go(f) = f.resume
+n = 0
+(n += 1; n.odd? ? f.resume : go(f)) while f.alive?
+p n
+many(400) { p caller(300, 3), caller(2, 250).size, caller_locations(1, 1)[0].lineno, caller(399, 10), caller(403), caller(410) }
+many(150) { warn "here", uplevel: 151 }
