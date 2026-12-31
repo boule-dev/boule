@@ -64,9 +64,10 @@ class Thread
   def self.each_caller_location(start = 1, length = nil, **keywords)
     raise ArgumentError, "unknown keyword: #{keywords.keys.map(&:inspect).join(", ")}" unless keywords.empty?
     raise LocalJumpError, "no block given" unless block_given?
-    places = caller_locations(1)
-    places = length.nil? && !start.is_a?(Range) ? places.drop(start) : places[*[start, length].compact]
-    places&.each { |place| yield place }
+    callers = Primitive.callers(start, length)
+    while place = Primitive.next_caller(callers)
+      yield place
+    end
     nil
   end
   class Mutex

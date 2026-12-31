@@ -4098,7 +4098,7 @@ public static partial class RT
     {
         (var from, place) = call;
         call = default;
-        place ??= Backtrace.Current(0) is [var at, ..] ? $"{at.File}:{at.Line}" : null;
+        place ??= Backtrace.Here() is { } at ? $"{at.File}:{at.Line}" : null;
         return from;
     }
 
@@ -4170,7 +4170,7 @@ public static partial class RT
     }
 
     /// <summary>What a string of code is called if the program does not say.</summary>
-    static string EvalName() => Backtrace.Current(0) is [var at, ..] ? $"(eval at {at.File}:{at.Line})" : "(eval)";
+    static string EvalName() => Backtrace.Here() is { } at ? $"(eval at {at.File}:{at.Line})" : "(eval)";
 
     static string NameOf(BindObj at) => $"(eval at {at.File}:{at.Line})";
 
@@ -4195,7 +4195,7 @@ public static partial class RT
     static BindObj MkBind(Value self, Refinements active = null)
     {
         var home = new BodyCode { Refs = active };
-        var at = Backtrace.Current(0) is [var f, ..] ? f : default;
+        var at = Backtrace.Here() ?? default;
         return MkBind(null, new Scope { Rebuilt = true }, self, home, null, at.File ?? "(eval)", at.Line);
     }
 

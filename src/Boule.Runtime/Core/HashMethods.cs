@@ -38,12 +38,12 @@ public static partial class RT
 
     /// <summary>Where the program is, not the standard library, as it stands in front of a warning.</summary>
     static string ProgramPlace() =>
-        Backtrace.Current(0).Find(f => !f.File.StartsWith(Library + "/", StringComparison.Ordinal)) is { File: not null } f ? $"{f.File}:{f.Line}: " : "";
+        Backtrace.Current().FirstOrDefault(f => !f.File.StartsWith(Library + "/", StringComparison.Ordinal)) is { File: not null } f ? $"{f.File}:{f.Line}: " : "";
 
     /// <summary>A warning of a category that CRuby shows only if it is turned on.</summary>
     static void WarnAs(string category, string message)
     {
-        var at = Backtrace.Current(0).Find(f => !f.File.StartsWith(Library + "/", StringComparison.Ordinal)) is { File: not null } f ? $"{f.File}:{f.Line}: " : "";
+        var at = Backtrace.Current().FirstOrDefault(f => !f.File.StartsWith(Library + "/", StringComparison.Ordinal)) is { File: not null } f ? $"{f.File}:{f.Line}: " : "";
         WarnWith(Main, new RString(at + "warning: "), new RArray([NameText.Text(message)]), RSymbol.Get(category));
     }
 
