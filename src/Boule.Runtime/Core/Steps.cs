@@ -1,0 +1,154 @@
+using System.Runtime.CompilerServices;
+
+namespace Boule.Runtime;
+
+using static RT;
+
+/// <summary>Code without a class of its own, which backtraces and others would ask: that of a body which runs step by step.</summary>
+interface ISteps
+{
+    FrameInfo Info { get; }
+}
+
+/// <summary>
+/// A body that runs step by step, by walking its syntax tree, because it would take longer to compile it than to run it once or twice. See
+/// "Code that runs step by step" in docs/architecture.md.
+/// </summary>
+abstract class StepFrame(FrameInfo info)
+{
+    readonly FrameInfo info = info;
+
+    [ThreadStatic]
+    static StepFrame top;
+
+    /// <summary>The next one further down on the stack of this thread. None of them is ever in a Fiber.</summary>
+    StepFrame below;
+
+    /// <summary>The number of the node that runs, which backtraces take for the offset in the code.</summary>
+    protected int At = info.FirstNode;
+
+    protected abstract Value Body();
+
+    /// <summary>This method is on the .NET stack once for each body, and that is how Backtrace.Walk knows where they are.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal Value Run()
+    {
+        below = top;
+        top = this;
+        try
+        {
+            Chk();
+            return Body();
+        }
+        catch (RubyError e)
+        {
+            e.Caught();
+            e.Leaves(info, At);
+            return Passes(e);
+        }
+        catch (Exception e) when (Notes(e))
+        {
+            throw; // never comes here
+        }
+        finally
+        {
+            top = below;
+        }
+    }
+
+    // for exceptions of .NET: which bodies they have left, innermost first
+    static readonly ConditionalWeakTable<Exception, List<(FrameInfo, int)>> left = new();
+
+    /// <summary>Runs before anything is unwound, for each body on the way to whoever catches it.</summary>
+    bool Notes(Exception e)
+    {
+        if (e is not Unwind)
+            lock (left)
+                left.GetOrCreateValue(e).Add((info, At));
+        return false;
+    }
+
+    internal static (FrameInfo, int)[] LeftBy(Exception e)
+    {
+        lock (left)
+            return left.TryGetValue(e, out var all) ? [.. all] : [];
+    }
+
+    /// <summary>All that run in this thread, innermost first.</summary>
+    internal static (FrameInfo, int)[] Now()
+    {
+        if (top == null)
+            return [];
+        var all = new List<(FrameInfo, int)>();
+        for (var f = top; f != null; f = f.below)
+            all.Add((f.info, f.At));
+        return [.. all];
+    }
+}
+
+/// <summary>
+/// What a call finds in place of a method that has not been compiled, on its first calls. No call site keeps it, but others may, so it can go on
+/// with the compiled method at any time.
+/// </summary>
+sealed class StepCode(LazyCode method) : Code, ISteps
+{
+    public FrameInfo Info => Source.StepInfo;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value RawN(Value s, Proc b, Value[] a) => Source.Step(this, s, b, a) is { } frame ? frame.Run() : method.Real().RawN(s, b, a);
+
+    // In a Fiber it may have to wait, which only compiled code can
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Task<Value> ACallN(Value s, Proc b, Value[] a) => method.Real().ACallN(s, b, a);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Task<Value> ACall0(Value s, Proc b) => method.Real().ACall0(s, b);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Task<Value> ACall1(Value s, Proc b, Value x) => method.Real().ACall1(s, b, x);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Task<Value> ACall2(Value s, Proc b, Value x, Value y) => method.Real().ACall2(s, b, x, y);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) => method.Real().ACall3(s, b, x, y, z);
+}
+
+public static partial class RT
+{
+    /// <summary>Whether code may run step by step now: not in a Fiber, and not if a TracePoint or a debugger could ask for more than that tells.</summary>
+    internal static bool MayStep => CurFiber == null && traced == 0 && !HasDebugger;
+
+    /// <summary>The error is the result of a body.</summary>
+    internal static Value Passes(RubyError e)
+    {
+        failing = e;
+        return new(failed);
+    }
+
+    /// <summary>The method for a call that runs only once or twice, so that a call site would not pay off.</summary>
+    internal static Code FindOnce(Value r, string name, Value self, bool fcall, bool vcall)
+    {
+        if (!fcall && ClassOf(r).Find(name) is { V: Vis.Protected } m)
+            return MayCall(m, self) ? WithTrace(Resolve(r, name, false, false), true) : MissingOr(r, name, false, false, m);
+        var found = Resolve(r, name, fcall, vcall, null, true);
+        return IsMissing(found) ? found : WithTrace(found, true);
+    }
+
+    /// <summary>The $~ and $_ of the code around a string for eval, or new ones if that has none. See Compiler.SharedCell.</summary>
+    internal static Value CellOf(BindObj b)
+    {
+        var (e, s) = b.Variables;
+        if (s.Env == null && s.Block)
+            s = s.NextEnv();
+        while (s?.Env != null && e != null)
+        {
+            if (s.F.TryGetValue("*match", out var field))
+                return CapturedLocal.Slot(e, field).Get();
+            if (s.NextEnv() is not { } next)
+                break;
+            (e, s) = ((Env)s.EnvP.GetValue(e), next);
+        }
+        return NewCell(false, null);
+    }
+}

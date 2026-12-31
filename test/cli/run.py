@@ -263,6 +263,24 @@ measure(100_000) { [1].map(&"succ".to_sym) }
 """
     return [int(x) for x in subprocess.run([*boule, "-e", code], stdout=subprocess.PIPE, cwd=folder, text=True, timeout=60).stdout.split()]
 
+def compiled(folder):
+    """How many methods .NET compiles for 100 different strings that run once each: these run step by step"""
+    code = """def count = DotNet::System::Runtime::JitInfo.get_compiled_method_count(false)
+class Few; end
+n = 0
+work = proc do |i|
+  Few.class_eval("def m#{i}(a, b = a) = [a, b, #{i}]")
+  Few.new.send("m#{i}", 1)
+  n += eval("n += #{i}; n > #{i} ? 1 : 2")
+  n += eval("class Few#{i}; def self.x = #{i}; self; end").x
+end
+50.times(&work)
+before = count
+(50...150).each(&work)
+puts count - before
+"""
+    return int(subprocess.run([*boule, "-e", code], stdout=subprocess.PIPE, cwd=folder, text=True, timeout=60).stdout)
+
 with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     folder = pathlib.Path(folder)
     for name, text in FILES.items():
@@ -344,9 +362,12 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     if len(sizes := kept(folder)) != 3 or max(sizes) > 8:
         failed += 1
         print(f"FAIL classes, structs or blocks that nothing uses stay in memory: {sizes} MB")
+    if (many := compiled(folder)) > 60:
+        failed += 1
+        print(f"FAIL strings that run once are compiled: {many} methods for 100")
     if not 4_000_000 < (size := large_objects(folder)) <= 4 << 20:
         failed += 1
         print(f"FAIL the size of large objects: {size}")
-    count = len(COMMANDS) + 13
+    count = len(COMMANDS) + 14
     print(f"{count - failed}/{count} commands")
     sys.exit(failed > 0)

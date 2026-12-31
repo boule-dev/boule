@@ -1138,9 +1138,11 @@ public abstract class Code
     object origin;
 
     /// <summary>The same method with other compiled code.</summary>
-    internal Code CompiledFrom(LazyUnit unit)
+    internal Code CompiledFrom(LazyUnit unit) => Becomes(unit.Get().Clone(), unit);
+
+    /// <summary>Makes this method of another object.</summary>
+    private protected Code Becomes(Code c, LazyUnit unit)
     {
-        var c = unit.Get().Clone();
         c.Owner = Owner;
         c.CopiedFrom = CopiedFrom;
         c.Follows = Follows;
@@ -1953,6 +1955,29 @@ public abstract class LazyUnit
 
     public Code Get() => real ??= Load();
 
+    /// <summary>How often a method runs step by step before it is compiled. Most that are made of strings run only once or twice.</summary>
+    const int MostSteps = 2;
+
+    int stepped;
+
+    /// <summary>Whether a call can do without compiling it.</summary>
+    internal bool MayStep => real == null && stepped < MostSteps && RT.MayStep && CanStep;
+
+    private protected virtual bool CanStep => false;
+
+    /// <summary>What runs this call. Null if that takes the compiled method.</summary>
+    internal StepFrame Step(Code method, Value self, Proc block, Value[] arguments)
+    {
+        if (!MayStep || StepsFor(method, self, block, arguments) is not { } frame)
+            return null;
+        stepped++;
+        return frame;
+    }
+
+    private protected virtual StepFrame StepsFor(Code method, Value self, Proc block, Value[] arguments) => null;
+
+    internal virtual FrameInfo StepInfo => null;
+
     protected abstract Code Load();
 
     /// <summary>Where the method is and its parameters. Null for one that Boule comes with.</summary>
@@ -2062,6 +2087,10 @@ public sealed class LazyCode(LazyUnit u) : Code
     internal override LazyUnit Source => u;
 
     Code r;
+
+    /// <summary>What a call runs now: perhaps not the compiled method yet.</summary>
+    /// <param name="keep">Whether whoever finds it can keep it.</param>
+    internal Code Next(out bool keep) => (keep = r != null || !u.MayStep) ? Real() : Becomes(new StepCode(this), u);
 
     public Code Real()
     {
@@ -4735,7 +4764,7 @@ public static partial class RT
         int epoch = MethodEpoch;
         var t = s.Core ? CoreMethod(r, s.Name) : null;
         t ??= Resolve(r, s.Name, s.Fcall, s.Vcall, active, true); // LookFromSlow has seen to protected methods, for all callers with a self
-        if (t is NoSuchMethod)
+        if (t is NoSuchMethod or StepCode)
             return t;
         // a site that never asks for refinements, or a method that is the same with any of them
         bool any =
@@ -4847,8 +4876,9 @@ public static partial class RT
         var t = active != null ? active.Find(ClassOf(r), n) : ClassOf(r).Find(n);
         if (t is LazyCode lz)
         {
-            t = lz.Real();
-            ClassOf(r).Loaded(n, lz, t);
+            t = lz.Next(out bool keep);
+            if (keep)
+                ClassOf(r).Loaded(n, lz, t);
         }
         if (t != null && (t.V == Vis.Public || fcall || t.V == Vis.Protected && !onlyPublic))
             return active != null && IsBuiltInInject(t)

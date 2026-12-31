@@ -1363,6 +1363,21 @@ again. So `EvalCache` keeps what was made from a string that comes for the secon
 - Not kept: what is evaluated once for its place (`/#{a}/o`, `END`, flip-flops), literals alone, as each `eval("4r")` is another object, code with refinements, types in comments, or that asks blocks for their binding, and anything
   while a TracePoint, a debugger or `coverage` is at work.
 
+### Code that runs step by step
+
+Most strings given to `eval` or `class_eval` differ and run once, and a method that they define is often called once or never. To compile one takes 1 ms, half of it in the JIT. So `Stepper` runs the syntax tree of such a string,
+in 10 to 100 µs, and that of a method in it for the first two calls (`LazyUnit.MostSteps`). With the third call `LazyCode` compiles the method as before. Files, and methods in files, are always compiled.
+
+- `StepCheck` says beforehand whether `Stepper` knows all in the code. If not, it is compiled: blocks, loops, `rescue`, keyword parameters, `binding`, a string inside for `eval`, refinements, types in comments.
+  Each method of a string is asked for itself. A node that `StepCheck` does not name is not known, so new syntax is compiled until somebody adds it to both.
+- `Stepper` does what the code from `Fn` does, with the same methods of `RT`, in the same order. **Whoever changes what a kind of node does in `Fn` has to look there, too.** `test/differential/cases/eval_steps.txt` calls each method
+  three times, so that it compares both.
+- Blocks and errors leave it as they leave compiled code: a `break` comes back from a call as a value (`RT.IsUnw`), an error is an exception.
+- In a Fiber, with a TracePoint or with a debugger, all is compiled (`RT.MayStep`): the first needs methods that can wait, the others the places that only compiled code has.
+- For backtraces each `StepFrame` knows the number of the node at which it is. They are in a list for each thread, and `Backtrace` takes the next one for each `StepFrame.Run` that it finds on the stack of .NET. With an error that has left them,
+  `StepFrame.LeftBy` keeps these places. In a `FrameInfo` for such code the offset is the number of the node, and `LineOf` finds its line.
+- A string that comes for the second time is compiled and kept, see above.
+
 An Array of 16 or more Integers of at most 32 bits is a string in the DLL, from which `IntArrLit` makes a new Array each time. As code, the tables of the parsers in the gem mail, 400,000 numbers, took the JIT
 half of the time that Rails needs to start from a DLL. Arrays of other literals stay code: in the gems of Rails they have 9,000 elements in all.
 

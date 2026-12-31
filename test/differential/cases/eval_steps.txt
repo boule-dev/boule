@@ -1,0 +1,231 @@
+### steps_methods
+# Boule runs a string step by step, and the first two calls of the methods in it. The third call compiles them.
+class Foo; def initialize; @a = 3; end; protected def prot; :p; end; end
+Foo.class_eval <<~'R', __FILE__, 100
+  attr_reader :a
+  def add(x, y = x + 1, *r, z, &b)
+    v = [x, y, r, z, @a]
+    return v if x == 1
+    v << (b ? yield(x) : "s#{x}#{:q}")
+    v
+  end
+  def fw(...) = add(...)
+  def boom(n) = n.nope(1)
+  def dz(n)
+    @a / n
+  end
+  def self.cc = [__method__, name]
+  def pr(o) = o.prot
+  def blk(&b) = [1,2].map(&b)
+  def m(s) = s =~ /(b)(c)/ ? [$1, $~[2], $`] : nil
+  def cs(x)
+    case x
+    when Integer, nil then "i"
+    when /f(o)/ then $1
+    when *[:a, :b] then "sp"
+    else "e"
+    end
+  end
+  def ops; h = {}; h[:a] ||= 1; h[:a] += 2; self.w ||= 5; self.w += 1; @z ||= 9; @@cv = 1; @@cv += 1; [h, w, @z, @@cv]; end
+  attr_accessor :w
+  X = 5
+  Y ||= X + 1
+  private
+  def priv = 1
+R
+f = Foo.new
+3.times do
+  p f.add(1, 2), f.add(2, 3), f.add(2, 3, 4, 5, 6), f.add(5, 6) { |q| q * 2 }
+  p f.fw(2, 3) { |q| q }
+  p f.pr(Foo.new), f.blk { _1 + 1 }, f.m("abcd"), f.cs(1), f.cs("foo"), f.cs(:b), f.cs(2.0), f.ops
+  begin; f.boom(3); rescue => e; puts e.message, e.backtrace; end
+  begin; f.dz(0); rescue => e; puts e.message, e.backtrace; end
+  begin; f.add; rescue => e; puts e.message, e.backtrace; end
+  begin; f.priv; rescue => e; puts e.message; end
+  p Foo.cc
+end
+p Foo::Y
+x = 1
+p eval("y = x + 1; x = y * 2; [x, y]"), x
+p eval("class Bar < Struct.new(:a, :b); Z = 1; def s = super.to_s; def to_s = 'B' + super; p self; end; Bar.new(1,2).to_s")
+begin; eval("x.foo\n  .bar"); rescue => e; puts e.message, e.backtrace; end
+begin; eval("Integer('zz')"); rescue => e; puts e.message, e.backtrace; end
+begin; eval("[1].first(-1)", nil, "q.rb", 7); rescue => e; puts e.message, e.backtrace; end
+def yy; eval("yield 5"); end
+p yy { |x| x + 1 }
+def brk; [1,2].each { |z| eval("yield z") }; end
+p brk { |z| break z * 10 }
+Foo.class_eval "def y2; yield 1; :no; end; def c(&b) = y2(&b); def cl = caller(0)"
+2.times { p Foo.new.y2 { |a| break a + 1 }, Foo.new.c { |a| break a + 7 }, Foo.new.cl }
+p f.instance_eval("@a"), f.instance_eval("a, *b = 1, 2, 3; [a, b, defined?(a), defined?(@q), defined?(zork), defined?(String)]")
+p eval("%w[a b].map(&:to_sym) + [*1..3, k: 1]"), eval("{a: 1, 'b' => 2, **{c: 3}}")
+p (eval("raise 'x'") rescue $!.backtrace)
+"abc" =~ /b/; eval("'xyz' =~ /y/"); p $~
+
+### steps_expressions
+class Foo
+  def self.log = (@log ||= [])
+  def method_missing(n, *a, **k, &b) = [n, a, k, b&.call]
+  def respond_to_missing?(*) = true
+end
+class Base; def hi(a, b = 2, *c, &d) = [a, b, c, d&.call]; def kw(a:, b: 1) = [a, b]; end
+3.times do |round|
+  k = Object.const_set("K#{round}", Class.new(Base))
+  k.class_eval <<~'R', "/x/y.rb", 10
+    def hi(a, b = 3, *c, &d)
+      super
+    end
+    def h2(...) = hi(...)
+    def kw(**o) = super
+    def k2(a) = kw(a: a, b: 4)
+    def k3(h) = kw(**h)
+    def ret(x)
+      return if x == 0
+      return 1, 2 if x == 1
+      return [*x] if x == 2
+      unless x == 3
+        x.zero? || (return :r)
+      else
+        return({a: 1})
+      end
+      5
+    end
+    def rec(n) = n == 0 ? raise("deep") : rec(n - 1)
+    def st = "a" "b"
+    def it2 = [__FILE__, __LINE__, __dir__, __method__]
+    def opt(a, b = (a; 1)) = b
+    def mlt; a, (b, c), *d = 1, [2, 3], 4; [a, b, c, d]; end
+    def ml2; @a, $b, *c = *[1, 2, 3]; [@a, $b, c]; end
+    def _u(_, _) = _
+    def big = 123456789012345678901234567890 + 3r + 2i
+    def rng(a) = [(1..), (1..3), (a...5), (a..)]
+    def rx(a) = [/a#{a}b/i, /\u3042/, %r{x}]
+    def sf(a) = a&.length
+    def sf2(a) = a&.foo = 3
+    def nt(a) = [!a, a != 1, (not a)]
+    def sy = [:"a#{1}b", :"q r", %i[a b]]
+    def aw(a) = (a[0] = 5)
+    def aw2(a) = a.push(1).[]=(0, 9)
+    def io(h) = (h[:a, 1] ||= 3)
+    def cst = [Comparable, ::Kernel, Process::CLOCK_REALTIME]
+    def ncst = Nope
+    def ncst2 = Process::Nope
+    def dfd = [defined?(super), defined?(yield), defined?(Foo), defined?(@@x), defined?($zz), defined?(puts)]
+    def gv = ($gg ||= 1; $gg += 1; $gg)
+    def tos(a) = "#{a}-#{a << 'x'}-#{a}"
+    def frz = "lit".freeze.equal?("lit".freeze)
+    def cb = caller_locations(0, 2).map { }
+  R
+  o = k.new
+  p o.hi(1), o.hi(1, 2, 3) { 4 }, o.h2(1) { 5 }, o.h2(1, 2, 3), o.k2(1), o.k3({a: 1}), o.kw(a: 3)
+  p (0..4).map { |x| o.ret(x) }
+  begin; o.rec(5); rescue => e; puts e.backtrace; end
+  p o.st, o.st.frozen?, o.it2, o.opt(1), o.opt(1, 2), o.mlt, o.ml2, o._u(1, 2), o.big, o.rng(1), o.rx(2), o.sf(nil), o.sf("abc"), o.sf2(nil), o.nt(1), o.nt(nil), o.sy
+  p o.aw([1]), o.aw2([1]), o.io({}) rescue p $!
+  p o.cst
+  [:ncst, :ncst2].each { |m| begin; o.send(m); rescue NameError => e; puts e.detailed_message, e.backtrace; end }
+  p o.dfd, o.gv, o.tos(+"s"), o.frz
+  begin; o.hi; rescue ArgumentError => e; puts e.message, e.backtrace; end
+  begin; o.k3(1); rescue TypeError => e; puts e.message, e.backtrace; end
+  begin; o.kw; rescue ArgumentError => e; puts e.message, e.backtrace; end
+end
+
+### steps_fibers
+class Foo
+  def self.log = (@log ||= [])
+  def method_missing(n, *a, **k, &b) = [n, a, k, b&.call]
+  def respond_to_missing?(*) = true
+end
+f = Fiber.new do
+  Foo.class_eval "def fy(x) = Fiber.yield(x) + 1; def fz(x) = yield(x)"
+  p Foo.new.fy(1)
+  p Foo.new.fz(2) { Fiber.yield 9 }
+  p eval("Fiber.yield(7) * 2")
+end
+p f.resume, f.resume(10), f.resume(3), f.resume(4)
+e = Enumerator.new { |y| Foo.class_eval("def ey(y) = (y << 1; y << 2)"); Foo.new.ey(y) }
+p e.next, e.next
+
+### steps_places
+class Foo
+  def self.log = (@log ||= [])
+  def method_missing(n, *a, **k, &b) = [n, a, k, b&.call]
+  def respond_to_missing?(*) = true
+end
+def ev(s) = eval(s)
+begin; ev("1 +\n foo.bar(2)"); rescue NameError => x; puts x.detailed_message, x.backtrace; end
+begin; ev("1 / 0"); rescue => x; puts x.message, x.backtrace, x.class; end
+p catch(:a) { ev("throw :a, 3") }
+begin; ev("throw :zz"); rescue => x; puts x.message, x.backtrace; end
+p binding.local_variable_defined?(:zork)
+b = binding; b.eval("zork = 1"); p b.local_variables.first(3)
+eval("module Mm; module_function; def mf = 1; private_constant(:Q) if false; end"); p Mm.mf
+class Vis; eval("private; def a1 = 1"); def a2 = 2; class_eval("private; def a3 = 1"); def a4 = 1; end
+p Vis.private_instance_methods(false).sort, Vis.instance_methods(false).sort
+eval("class Vis2; private; def x = 1; public; def y = 2; protected attr_accessor :z; end"); p Vis2.private_instance_methods(false), Vis2.protected_instance_methods.sort
+p Vis2.instance_method(:y).source_location, Vis2.instance_method(:z).source_location, Vis2.instance_method(:y).arity
+class Object; def bt = caller(1, 3); end
+p eval("class Q1; X = bt; class << self; Y = bt; def mm = bt; end; def self.nn = bt; end; [Q1::X, Q1.singleton_class::Y, Q1.mm, Q1.nn]")
+def deep(n) = n == 0 ? 0 : eval("deep(#{n} - 1) + 1")
+p deep(500)
+Foo.class_eval "def inf(x) = inf(x + 1)"
+begin; Foo.new.inf(0); rescue SystemStackError => e; p e.class; end
+s = "def lp(n) = n == 0 ? 0 : eval('lp(' + (n - 1).to_s + ') + 0 * ' + n.to_s)"; eval s
+p lp(300)
+
+### steps_backtraces
+class O; def to_s = raise("to_s"); def hash = raise("hash"); def zz(a) = yield(a); end
+CODES = [%q{(1..'a')}, %q{"#{o}"}, %q{{o => 1}}, %q{"a
+b#{o}"}, %q{[1, 2].freeze << 1}, %q{[1].fetch(9)}, %q{1 + nil}, %q{[3,
+  nil +
+  1]}, %q{@@zz}, %q{Zork::A}, %q{o.zz(1)}, %q{o.zz(1, 2) { }}, %q{raise "x"}, %q{o.nope = 3}, %q{a = 5; a.nope ||= 2}, %q{throw :zz}, %q{Integer("q")},
+  %q{return o.nope if o
+  1}, %q{o.zz(*nil, **3)}, %q{1.fdiv(nil)}, %q{[1].first("a")}, %q{o&.nope&.x}, %q{x = [1, 2]
+x[0] = o.nope}, %q{caller(0, 2)}, %q{o.instance_eval("nope\n")}]
+CODES.each_with_index { |c, i| Object.class_eval("def case#{i}(o)\n#{c}\nend", "code", 1) }
+CODES.each_index do |i|
+  seen = 3.times.map { begin; send("case#{i}", O.new).inspect; rescue Exception => e; [e.class, e.message[/.*/], e.backtrace.first(4)]; end }
+  p seen[0]
+  puts "another the second or third time: #{seen}" unless seen.uniq.size == 1
+end
+
+### steps_threads
+# many threads call the same new method at once
+r = 40.times.map do |i|
+  c = Class.new { class_eval("def go(x) = x.then { _1 + #{i} } rescue 0\ndef add(x, *r)\n  return x if r.empty?\n  x + add(*r)\nend") }
+  6.times.map { |t| Thread.new { 4.times.map { |n| c.new.add(i, t, n) + c.new.go(1) }.sum } }.sum(&:value)
+end
+p r
+
+### steps_binding
+def mk = (q = 1; binding)
+b = mk
+p eval("w = 2; q += w", b), eval("[w, q]", b), b.local_variables, b.local_variable_get(:w)
+p eval("binding.local_variables", b), eval("e1 = 1; binding", b).local_variable_get(:e1)
+3.times { |i| eval("v#{i} = i * 2; q += v#{i}", binding) rescue p $!.class }
+class Late; eval("def late(a, b = a * 2)\n  c = [a, b]\n  bi = binding\n  bi.local_variables + [bi.local_variable_get(:c), eval('a + b')]\nend"); end
+3.times { p Late.new.late(1) }
+eval("def redef = 1"); p redef; eval("def redef = 2"); p redef, redef; eval("def redef = 3"); p redef
+eval("undef redef"); p((redef rescue $!.class))
+lines = []
+eval("def traced(a)\n  b = a\n  b + 1\nend", nil, "tr", 1)
+traced(1)
+TracePoint.new(:line) { |t| lines << t.lineno if t.path == "tr" }.enable { traced(1) }
+p lines, traced(2)
+
+### steps_literals
+o = Object.new
+o.instance_eval("def a = [/a/, 2r, 3i, 99999999999999999999, 1..2, 1.., (1...3), 2.5r]")
+first = o.a
+4.times { p o.a.zip(first).map { |a, b| a.equal?(b) } }
+# with a string that is compiled itself
+o.instance_eval("[1].each { }\nbegin; end while false\ndef b = [/a/, 2r, 3i, 99999999999999999999, 1..2, 1..]\nclass << self; def c = 1..2; end")
+p (1..4).map { o.b.zip(o.b).all? { |a, b| a.equal?(b) } && o.c.equal?(o.c) }
+p Object.new.instance_eval("defined?(@@c)")
+p (begin; eval("@@c"); rescue => e; e.message; end)
+Thread.new { begin; eval("1" + "+1" * 20000); rescue SystemStackError; end; p :over }.join
+$stderr = $stdout
+$VERBOSE = true
+def ignores = 1
+b = proc { }
+3.times { eval("ignores(&b)\nignores(&b)\nignores(&b)") }
