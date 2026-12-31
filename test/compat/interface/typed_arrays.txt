@@ -1,0 +1,9 @@
+static Boule.Runtime.RT.FloatSeenAt(System.ReadOnlySpan<Boule.Runtime.Value>, System.Int64) : System.Double
+static Boule.Runtime.RT.HasSeen(System.ReadOnlySpan<Boule.Runtime.Value>, System.Int64) : System.Boolean
+static Boule.Runtime.RT.HasSeenFloat(System.ReadOnlySpan<Boule.Runtime.Value>, System.Int64) : System.Boolean
+static Boule.Runtime.RT.HasSeenInteger(System.ReadOnlySpan<Boule.Runtime.Value>, System.Int64) : System.Boolean
+static Boule.Runtime.RT.IntegerSeenAt(System.ReadOnlySpan<Boule.Runtime.Value>, System.Int64) : System.Int64
+static Boule.Runtime.RT.PollRan() : System.Boolean
+static Boule.Runtime.RT.SeenAt(System.ReadOnlySpan<Boule.Runtime.Value>, System.Int64) : Boule.Runtime.Value
+static Boule.Runtime.RT.SeenElsewhere(Boule.Runtime.RT+SeenShared&, Boule.Runtime.Value, System.Int64) : Boule.Runtime.Value
+static Boule.Runtime.RT.SeenOnce(Boule.Runtime.Value, Boule.Runtime.RT+SeenShared&) : System.ReadOnlySpan<Boule.Runtime.Value>

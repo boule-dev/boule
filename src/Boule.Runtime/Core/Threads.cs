@@ -1094,6 +1094,16 @@ public static partial class RT
             LookAtInterrupts();
     }
 
+    /// <summary>The same. Whether other code may have run, such as the handler of a signal.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool PollRan()
+    {
+        if (Volatile.Read(ref Interrupted) == 0)
+            return false;
+        LookAtInterrupts();
+        return true;
+    }
+
     [MethodImpl(8)]
     static void LookAtInterrupts() => ThreadObj.CheckCurrent();
 

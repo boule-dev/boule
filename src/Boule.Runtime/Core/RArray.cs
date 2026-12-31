@@ -344,6 +344,21 @@ public sealed class RArray : RShared
         return Small != 0 ? GetElsewhere(i) : RT.Nil;
     }
 
+    /// <summary>
+    /// The elements in place, for a loop that changes no array and runs no code that could. If other threads might, the loop has to ask IsStill after it
+    /// has read an element.
+    /// </summary>
+    internal ReadOnlySpan<Value> Seen(out int version)
+    {
+        bool stable = IsStable(out version);
+        var all = Where(out int start, out int count);
+        // numbers that do not belong together could be outside of the .NET array
+        return stable && Unchanged(version) ? all.AsSpan(start, count) : default;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool IsStill(int version) => Unchanged(version);
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     Value GetElsewhere(long i)
     {

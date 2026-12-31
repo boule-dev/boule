@@ -675,7 +675,7 @@ sealed partial class Fn
         }
         cx.Add(c);
         g.MarkLabel(c.Redo);
-        R("Poll"); // once in each round, also after next and if there is nothing in the block
+        Poll(); // once in each round, also after next and if there is nothing in the block
         if (used)
         {
             E(body);
@@ -698,7 +698,7 @@ sealed partial class Fn
         var around = inBlock;
         InlineBlocks.Add(new(around, at, "", site.DeclaringType.Name, site.Name, FileHere, g.Node));
         StartBlock(InlineBlocks.Count - 1);
-        R("Poll");
+        Poll();
         if (given.Count == 2 && (Cmp.ContainsKey(name) || Ari.ContainsKey(name)))
             Bin(name, given[0], given[1], false);
         else

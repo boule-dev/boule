@@ -15,7 +15,7 @@ enum Known
 /// Decides which variables a loop can keep as a plain long or double, and which arithmetic it can do on them directly. The types are guesses:
 /// the code checks each value that it does not make itself. See "Typed loops" in docs/architecture.md.
 /// </summary>
-sealed class TypePlan
+sealed partial class TypePlan
 {
     static readonly string option = Environment.GetEnvironmentVariable("BOULE_TYPES");
 
@@ -54,9 +54,9 @@ sealed class TypePlan
     readonly HashSet<Node> places = [];
     readonly HashSet<Scope> inside = [];
     readonly List<Variable[]> chains = [];
-    readonly List<(Node Code, Scope Scope)> others = []; // might run any code
+    readonly List<(Node Code, Scope Scope, Round In)> others = []; // might run any code
     readonly List<(Node Code, Scope Scope, Func<Known> Want)> values = []; // where arithmetic can be done directly
-    readonly List<(SlotChange Change, Scope Scope)> changes = [];
+    readonly List<(SlotChange Change, Scope Scope, Round In)> changes = [];
     HashSet<Variable> assigned = []; // whatever the code before this has assigned in any case
     bool closures;
 
@@ -111,15 +111,24 @@ sealed class TypePlan
             operations += plan.Operations(v.Code, v.Scope, pure);
         }
         int calls = 0;
-        foreach (var (c, at) in plan.changes)
+        foreach (var (c, at, round) in plan.changes)
             if (plan.IsDirect(c, at))
             {
                 AddAll(c.Value);
                 operations += plan.Operations(c.Value, at, true) + (c.Operator != null ? 1 : 0);
             }
-            else if (c.Receiver != null)
+            else
+            {
+                round?.RunsOthers();
+                if (c.Receiver != null)
+                    calls++;
+            }
+        foreach (var o in plan.others)
+            if (!direct.Contains(o.Code) && !plan.IsPure(o.Code, o.Scope))
+            {
+                o.In?.RunsOthers();
                 calls++;
-        calls += plan.others.Count(o => !direct.Contains(o.Code) && !plan.IsPure(o.Code, o.Scope));
+            }
         void AddAll(Node n)
         {
             direct.Add(n);
@@ -192,21 +201,21 @@ sealed class TypePlan
                 Either(x.statements, x.else_clause, s);
                 return;
             case WhileNode x:
-                While(x.predicate, x.statements, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0, s);
+                InRounds(x, () => While(x.predicate, x.statements, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0, s));
                 return;
             case UntilNode x:
-                While(x.predicate, x.statements, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0, s);
+                InRounds(x, () => While(x.predicate, x.statements, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0, s));
                 return;
             case CallNode { block: BlockNode b } x when compiler.Plan.Expands(b) && compiler.Plan.IsLoop(b) && !LoopPlan.TakesHash(x):
                 Expression(x.receiver, s);
                 Expression(x.arguments, s);
-                others.Add((x, s)); // looks for the method
+                others.Add((x, s, round)); // looks for the method
                 places.Add(b);
                 Perhaps(() => Block(b, x, s));
                 return;
             case ForNode x when compiler.Plan.Expands(x) && !LoopPlan.TakesHash(CallOf(x)):
                 Expression(x.collection, s);
-                others.Add((x, s));
+                others.Add((x, s, round));
                 Perhaps(() => Block(x, CallOf(x), s));
                 return;
             case MultiWriteNode x when Parallel(x) is var (targets, elements):
@@ -224,7 +233,8 @@ sealed class TypePlan
         {
             Expression(change.Receiver, s);
             Expression(change.Value, s);
-            changes.Add((change, s));
+            changes.Add((change, s, round));
+            round?.ChangesSlots();
             return;
         }
         if (StoreOf(n) is not { } store)
@@ -255,6 +265,7 @@ sealed class TypePlan
         var v = Of(target.Name, target.Depth, s);
         v.writes.Add((value, s));
         assigned.Add(v);
+        round?.Assigns(v);
     }
 
     void While(Node condition, Node body, bool bodyFirst, Scope s)
@@ -288,7 +299,9 @@ sealed class TypePlan
         Expression(n, s);
     }
 
-    void Block(Node block, CallNode call, Scope s)
+    void Block(Node block, CallNode call, Scope s) => InRounds(block, () => Rounds(block, call, s));
+
+    void Rounds(Node block, CallNode call, Scope s)
     {
         var own = compiler.Sc[block];
         inside.Add(own);
@@ -300,6 +313,7 @@ sealed class TypePlan
                 var v = Of(t.name, t.depth, own);
                 v.writes.Add((null, own));
                 assigned.Add(v);
+                round.Assigns(v);
             }
             else
                 Expression(index, own);
@@ -320,6 +334,7 @@ sealed class TypePlan
                     v.writes.Add((null, own));
                 else
                     v.general = true;
+                round.Assigns(v);
             }
         }
         if (IsUsed(RT.LoopMethods[call.name]))
@@ -364,23 +379,34 @@ sealed class TypePlan
                 break;
             case BlockNode or ForNode or LambdaNode:
                 closures = true;
-                others.Add((n, s));
+                others.Add((n, s, round));
                 Closure(n, s);
                 return;
             case DefNode or ClassNode or ModuleNode or SingletonClassNode:
-                others.Add((n, s));
+                others.Add((n, s, round));
                 return;
+            case InstanceVariableWriteNode:
+                round?.ChangesSlots();
+                break;
+            case CallNode when Binary(n) is var (array, op, _) && op == "[]":
+                round?.Elements.Add((Bare(array), n, s));
+                break;
         }
         // whatever is not known to be harmless could run other code
         if (n is not (StatementsNode or ParenthesesNode or ArgumentsNode or IfNode or UnlessNode or ElseNode or AndNode or OrNode
             or BreakNode or NextNode or RedoNode or ReturnNode or NilNode or TrueNode or FalseNode or SelfNode or IntegerNode or FloatNode
             or StringNode or SymbolNode or InstanceVariableReadNode or InstanceVariableWriteNode or ArrayNode
             or LocalVariableWriteNode or LocalVariableOrWriteNode or LocalVariableAndWriteNode))
-            others.Add((n, s));
+            others.Add((n, s, round));
         n.Kids(k => Expression(k, s));
     }
 
-    void General(string name, uint depth, Scope s) => Of(name, depth, s).general = true;
+    void General(string name, uint depth, Scope s)
+    {
+        var v = Of(name, depth, s);
+        v.general = true;
+        round?.Assigns(v);
+    }
 
     /// <summary>A block that stays one. Its variables, and those of the code around it that it uses, live in an Env.</summary>
     void Closure(Node n, Scope s)
@@ -490,7 +516,7 @@ sealed class TypePlan
         bool changed = false;
         foreach (var (code, s, _) in values)
             Look(code, s);
-        foreach (var (c, s) in changes)
+        foreach (var (c, s, _) in changes)
             Look(c.Value, s);
         return changed;
 

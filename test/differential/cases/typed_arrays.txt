@@ -1,0 +1,155 @@
+### typed_arrays_sums
+def dot(a, b, n) = (s = 0.0; i = 0; while i < n; s += a[i] * b[i]; i += 1; end; s)
+def sum(a, n) = (s = 0; i = 0; while i < n; s += a[i]; i += 1; end; s)
+def times(a, n) = (s = 0; n.times { |i| s += a[i] * 2 }; s)
+def back(a, n) = (s = 0; i = 1; while i <= n; s += a[-i] + a[-1]; i += 1; end; s)
+def shifted(a, n, by) = (s = 0; i = 0; while i < n; s += a[i - by]; i += 1; end; s)
+f = [1.5, 2.5, 3.5, 4.5]; x = [1, 2, 3, 4]
+p dot(f, f, 4), sum(x, 4), sum(f, 4), times(x, 4), back(x, 4), shifted(x, 4, 2), dot(x, f, 4), dot(x, x, 4), dot([1, 2.5, 3, 4], f, 4)
+p sum([1, 2**62, 2**62, 2**62], 4), sum([1, 2.5, 2**70, 1r], 4), sum([0.1] * 10, 10), dot([2**60, 1], [0.5, 2], 2)
+[[x, 5], [[1, nil], 2], [["a"], 1], [nil, 1], [[], 1], [{ 0 => 5, 1 => 6 }, 2], ["ab", 1], [5, 3], [->(i) { i + 1 }, 3]].each do |a, n|
+  p((sum(a, n) rescue [$!.class, $!.message.lines.first]), (times(a, n) rescue $!.class), (dot(a, a, n) rescue $!.class))
+end
+### typed_arrays_other_places
+def sum(a, n) = (s = 0; i = 0; while i < n; s += a[i] * 3; i += 1; end; s)
+big = (0...2000).to_a
+a = big.dup; 3.times { a.shift }
+p sum(a, 1997), sum(big[10..], 1990), sum(big.drop(5), 10), sum(big[5, 20], 20), sum(big.first(3).freeze, 3), sum(a, 1997)
+a.unshift(7, 8); p sum(a, 1999)
+b = [1, 2, 3]; b.unshift(9); b.shift; p sum(b, 3), sum(b.dup, 3)
+class Own < Array; def [](i) = 100; end
+p sum(Own.new([1, 2]), 2), sum(Class.new(Array).new([1, 2]), 2)
+### typed_arrays_matrix
+def mul(a, b, n)
+  t = 0.0; i = 0
+  while i < n
+    ai = a[i]; j = 0
+    while j < n
+      bj = b[j]; s = 0.0; k = 0
+      while k < n
+        s += ai[k] * bj[k]; k += 1
+      end
+      t += s; j += 1
+    end
+    i += 1
+  end
+  t
+end
+m = Array.new(8) { |i| Array.new(8) { |j| i + j * 0.5 } }
+p mul(m, m, 8)
+m[3][4] = 7; p mul(m, m, 8)
+m[7][7] = 2r; p mul(m, m, 8)
+m[7] = nil; p((mul(m, m, 8) rescue $!.message))
+def rows(a) = (s = 0; a.each { |r| i = 0; while i < 2; s += r[i] * 2; i += 1; end }; s)
+p rows([[1, 2], [3, 4], [5, 6.5]])
+def grid(g, n) = (s = 0; n.times { |i| r = g[i]; n.times { |j| s += r[j] + g[j][i] } }; s)
+p grid([[1, 2], [3, 4]], 2)
+### typed_arrays_that_change
+def fill(a, n) = (s = 0; i = 0; while i < n; a[i + 1] = i * 2; s += a[i] + a[i + 1]; i += 1; end; s)
+p fill([1], 6)
+def grow(a, n) = (s = 0; i = 0; while i < n; a << i * 3; s += a[i] + a[-1]; i += 1; end; s)
+p grow([1], 6)
+def swap(a, b, n) = (s = 0; i = 0; while i < n; s = s * 3 + a[i] - b[i]; a, b = b, a; i += 1; end; s)
+p swap([1, 2, 3, 4], [5, 6, 7, 8], 4)
+def other(a, b, n) = (s = 0; i = 0; while i < n; s = s * 3 + a[i]; a = b if i == 1; i += 1; end; s)
+p other([1, 2, 3, 4], [5, 6, 7, 8], 4)
+def through(a, n) = (s = 0; i = 0; while i < n; s = s * 3 + a[i]; touch(a, i); i += 1; end; s)
+def touch(a, i) = a[i + 1] += 10
+p through([1, 2, 3, 4, 5], 4)
+def inner(a, n)
+  s = 0; j = 0
+  while j < n
+    i = 0
+    while i < n; s = s * 3 + a[i]; i += 1; end
+    a = a.map { |x| x + 1 } if j == 0
+    a.push(1) if j == 1
+    a[0] = 50 if j > 1
+    j += 1
+  end
+  s
+end
+p inner([1, 2, 3, 4], 4)
+def block(a, n) = (s = 0; i = 0; f = -> { a = [9] * 9 }; while i < n; s = s * 3 + a[i]; f.() if i == 1; i += 1; end; s)
+p block([1, 2, 3, 4], 4)
+### typed_arrays_in_instance_variables
+class Table
+  attr_accessor :a
+  def initialize(a) = (@a = a; @t = 0.0)
+  def sum(n) = (s = 0; i = 0; while i < n; s += @a[i] * 2; i += 1; end; s)
+  def set(n, b) = (s = 0; i = 0; while i < n; s = s * 3 + @a[i]; @a = b; i += 1; end; s)
+  def total(n) = (i = 0; while i < n; @t += @a[i] * 0.5; i += 1; end; @t)
+  def change(n, b) = (s = 0; i = 0; while i < n; s = s * 3 + @a[i]; self.a = b if i == 1; i += 1; end; s)
+end
+t = Table.new([1.5, 2.5, 3.5])
+p t.sum(3), t.total(3), t.sum(3), t.set(3, [7, 8, 9]), t.sum(3), t.change(3, [1, 2, 3]), Table.new(nil).then { |x| x.sum(1) rescue $!.class }
+### typed_arrays_and_signals
+def wait(a, i) = (n = 0; m = 0; while a[i] == 0; n += 1; m += n & 3; end; [a[i], n > 0, m > 0])
+def later(&b) = (trap("USR1", &b); spawn("sleep 0.3; kill -USR1 #{$$}"))
+a = [0, 0]
+later { a[1] = 5 }; p wait(a, 1)
+a = [0]; later { 100.times { a << 1 }; a[0] = 6 }; p wait(a, 0)
+def rebound = (a = [0]; n = m = 0; later { a = [7] }; while a[0] == 0; n += 1; m += n & 3; end; a)
+p rebound
+b = [0]; Thread.new { sleep 0.3; b[0] = 8 }; p wait(b, 0)
+Process.waitall
+### typed_arrays_and_threads
+def sum(a, n) = (s = 0; i = 0; while i < n; s += a[i] * 2; i += 1; end; s)
+a = (1..100).to_a
+p sum(a, 100)
+r = 4.times.map { |k| Thread.new { k == 0 ? (1000.times { a << 1; a.pop }; 0) : 200.times.map { sum(a, 100) }.uniq } }.map(&:value)
+p r
+### typed_arrays_leave_the_loop
+def find(a, x) = (i = 0; n = 0; while i < 100; n += a[i]; return [i, n] if a[i] > x; i += 1; end)
+def brk(a) = (i = 0; n = 0; while true; n += a[i]; break if a[i] == 3; next i += 2 if a[i] == 2; i += 1; end; [i, n])
+def least(a, n) = (m = a[0]; i = 1; while i < n; m = a[i] if a[i] < m; i += 1; end; m)
+def cond(a, b, n) = (c = 0; i = 0; while i < n; c += 1 if a[i] < b[i]; c += 10 unless a[i] == b[i]; i += 1; end; c)
+p find([1, 2, 3, 4], 2), brk([1, 2, 9, 3]), least([4, 2, 2.5, 1.5], 4), cond([1, 2.5, 3], [1.5, 2, 3.0], 3)
+p((find([1, 2], 5) rescue $!.message), (cond([1, nil], [1, 2], 2) rescue $!.message))
+### uncaught_typed_arrays
+def sum(a, n)
+  s = 0
+  i = 0
+  while i < n
+    s +=
+      a[i] * 2
+    i += 1
+  end
+  s
+end
+p sum([1, 2], 2)
+sum([1, 2], 3)
+### typed_arrays_changed_by_threads
+a = [4, 4, 4, 4]; stop = false
+w = [Thread.new { k = 0; until stop; a[0] = k.odd? ? 4 : 2.0; k += 1; Thread.pass; end },
+     Thread.new { until stop; a.push(9); a.pop; a.concat([2] * 50); a.slice!(4, 50); Thread.pass; end }]
+def wrong(a, n) = (bad = 0; i = 0; while i < n; x = a[0]; bad += 1 if x > 9; bad += 1 if x < 2; i += 1; end; bad)
+def mean(a, n) = (s = 0.0; i = 0; while i < n; s += a[0] + a[3]; i += 1; end; s / n)
+p 100.times.sum { wrong(a, 500) }, 100.times.all? { mean(a, 500).between?(6, 8) }
+stop = true; w.each(&:join)
+p a.size
+### typed_arrays_after_a_thread
+Thread.new {}.join
+def sum(a, n) = (s = 0; i = 0; while i < n; s += a[i] * 2; i += 1; end; s)
+big = (0...2000).to_a
+a = big.dup; 3.times { a.shift }
+p sum(a, 1997), sum(big[10..], 1990), sum([1, 2.5, 2**70], 3), sum([1, 2], 2), (sum([1], 2) rescue $!.class), (sum({ 0 => 1 }, 1)), (sum(nil, 1) rescue $!.class)
+### typed_arrays_replaced_by_threads
+def ends(name, &b) = (t = Thread.new(&b); p [name, t.join(20) ? t.value : :hangs]; t.kill)
+class Holder
+  attr_accessor :a, :go
+  def ints = (@a = [0, 1]; i = 0; s = 0; @go = true; while @a[0] == 0; i += 1; s += @a[1] * 2; s = 0 if s > 1000; end; :ended)
+  def floats = (@a = [0.0, 1.5]; s = 0.0; @go = true; while @a[0] < 1.0; s = s * 0.5 + @a[1]; end; :ended)
+end
+%i[ints floats].each do |m|
+  h = Holder.new
+  Thread.new { Thread.pass until h.go; sleep 0.1; h.a = [5, 5] }
+  ends(m) { h.send(m) }
+end
+a = [0, 1]; go = false
+Thread.new { Thread.pass until go; sleep 0.1; a = [5, 5] }
+ends(:block) { i = 0; s = 0; go = true; while a[0] == 0; i += 1; s += a[1] * 2; s = 0 if s > 1000; end; :ended }
+def captured = (b = [0, 1]; Thread.new { sleep 0.1; b = [7, 7] }; i = 0; s = 0; while b[0] == 0; i += 1; s += b[1] * 2; s = 0 if s > 1000; end; :ended)
+ends(:captured) { captured }
+h = Holder.new; trap("USR1") { h.a = [9, 9] }
+Thread.new { Thread.pass until h.go; sleep 0.1; Process.kill("USR1", $$) }
+ends(:signal) { h.ints }
