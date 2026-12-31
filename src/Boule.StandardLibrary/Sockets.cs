@@ -381,8 +381,8 @@ static unsafe partial class Sockets
                         : LastError() is var failed && windows && failed == Again ? InProgress // that is what it says there
                         : failed;
             });
-            if (retried && error == IsConnected) // on macOS
-                return 0L;
+            if (retried && error == IsConnected) // on macOS, also if the connection failed
+                return -(long)With(socket, ErrorOf);
             if (retried && error == Already)
                 error = InProgress;
             if (error != InProgress && error != Interrupted && error != Again || !waits)
