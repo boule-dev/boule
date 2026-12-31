@@ -1546,18 +1546,27 @@ public abstract class Proc : RBasic
     /// <summary>Marked by ruby2_keywords, like a method that is a KeepKw.</summary>
     internal bool KeepKw
     {
-        get => anyKeepsKw && keepingKw.TryGetValue(GetType(), out _);
+        get => anyKeepsKw && keepingKw.TryGetValue(Kind, out _);
         set
         {
             if (value)
-                keepingKw.TryAdd(GetType(), null);
+                keepingKw.TryAdd(Kind, null);
             anyKeepsKw = true;
         }
     }
 
     // as in CRuby it counts for the code, so also for all other blocks from the same place. That has a class
-    static readonly ConditionalWeakTable<Type, object> keepingKw = new();
+    static readonly ConditionalWeakTable<object, object> keepingKw = new();
     static volatile bool anyKeepsKw;
+
+    /// <summary>The same object for all blocks from the same place.</summary>
+    internal virtual object Kind => GetType();
+
+    /// <summary>The variables around a block that runs step by step. Compiled ones have a field for them.</summary>
+    internal virtual (Env Variables, Scope Scope)? Around => null;
+
+    /// <summary>For what looks into the class of a block: this, or for one that runs step by step the one that it has when it is compiled.</summary>
+    internal virtual Proc Compiled => this;
 
     protected Proc()
         : base(CProc) { }
@@ -4091,7 +4100,7 @@ public static partial class RT
         if ((self.O as RClass ?? CObject) is var c && c.VisibilityCalled != by)
             return result;
         c.VisibilityCalled = null;
-        var around = place == 2 ? from : Lexical(from).Body;
+        var around = place == 2 || Lexical(from).IsBody ? from : Lexical(from).Body; // a block that runs as the body of a class has its own
         if (around == null)
             return result;
         if (place == 0)
@@ -4240,6 +4249,8 @@ public static partial class RT
             throw Err(CArgumentError, "Can't create Binding from C level Proc");
         if (p.KnownShareable)
             throw Err(CArgumentError, "Can't create Binding from isolated Proc");
+        if (p.Around is var (variables, scope))
+            return MkBind(variables, scope, p.Self, p.Home, p.OuterBlk, at.File, at.Line);
         var env = (Env)p.GetType().GetField("e")?.GetValue(p);
         return MkBind(env, ScopeOf(env) ?? new Scope { Rebuilt = true }, p.Self, p.Home, p.OuterBlk, at.File, at.Line);
     }
@@ -5809,7 +5820,7 @@ public static partial class RT
             blk != null
             && !blk.Lambda
             && a.Length == 1
-            && a[0].O != null
+            && (a[0].O != null || anyToAry)
             && (n + opt > 1 || n + opt == 1 && rest)
             && TryAry(a[0]) is { } ar
         )
@@ -6257,6 +6268,7 @@ public static partial class RT
         NoteFreeStack();
         var x = ErrorFrom(e);
         CurError = x;
+        NoteRescue(x);
         EndThrow(e);
         return x;
     }

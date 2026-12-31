@@ -1365,13 +1365,18 @@ again. So `EvalCache` keeps what was made from a string that comes for the secon
 
 ### Code that runs step by step
 
-Most strings given to `eval` or `class_eval` differ and run once, and a method that they define is often called once or never. To compile one takes 1 ms, half of it in the JIT. So `Stepper` runs the syntax tree of such a string,
-in 10 to 100 µs, and that of a method in it for the first two calls (`LazyUnit.MostSteps`). With the third call `LazyCode` compiles the method as before. Files, and methods in files, are always compiled.
+Most code runs once: the body of a file or class, the block of a `describe`, a string given to `eval` that differs each time. A method that it defines is often called once or never. To compile a small string takes 1 ms, half of it in the JIT.
+So `Stepper` runs the syntax tree of such a string in 10 to 100 µs. The same goes for files that are not in the compile cache, also the main program, and for classes in them. A method runs that way for its first two calls
+(`LazyUnit.MostSteps`), with the third `LazyCode` compiles it. A block runs that way 100 times (`StepPlan.MostCalls`).
 
-- `StepCheck` says beforehand whether `Stepper` knows all in the code. If not, it is compiled: blocks, loops, `rescue`, keyword parameters, `binding`, a string inside for `eval`, refinements, types in comments.
-  Each method of a string is asked for itself. A node that `StepCheck` does not name is not known, so new syntax is compiled until somebody adds it to both.
+- `StepCheck` says beforehand whether `Stepper` knows all in the code. If not, it is compiled: `while`, `for`, patterns, keyword parameters, refinements, types in comments.
+  Each method and block is asked for itself, so a file with a `while` in a method still runs step by step. A node that `StepCheck` does not name is not known, so new syntax is compiled until somebody adds it to both.
 - `Stepper` does what the code from `Fn` does, with the same methods of `RT`, in the same order. **Whoever changes what a kind of node does in `Fn` has to look there, too.** `test/differential/cases/eval_steps.txt` calls each method
-  three times, so that it compares both.
+  three times, so that it compares both. `BOULE_STEPS=0` compiles all, and the snippets have to pass with it, too.
+- A `StepPlan` has what is known about a body before it runs. The variables are in a `StepEnv`, with a field for each, and a `Scope` tells which, as for compiled code. So a block that has run often can be compiled alone (`Compiler.CompileBlock`)
+  and goes on with the same variables, and a Binding needs nothing special.
+- A call such as `100_000.times { ... }` is compiled at once, with its block (`StepPlan.LoopIn`): when it begins, the number of rounds is known, and then it becomes a loop as in a method that is compiled.
+- What is the same object each time, such as a Regexp, is so for both kinds of code (`Compiler.Literal`).
 - Blocks and errors leave it as they leave compiled code: a `break` comes back from a call as a value (`RT.IsUnw`), an error is an exception.
 - In a Fiber, with a TracePoint or with a debugger, all is compiled (`RT.MayStep`): the first needs methods that can wait, the others the places that only compiled code has.
 - For backtraces each `StepFrame` knows the number of the node at which it is. They are in a list for each thread, and `Backtrace` takes the next one for each `StepFrame.Run` that it finds on the stack of .NET. With an error that has left them,
