@@ -77,3 +77,12 @@ t { [T.variable("SET_BEFORE"), T.variable("LANG"), T.variable("PATH") == ENV["PA
 t { ENV["SET_AFTER"] = "\u3042"; [T.variable("SET_AFTER"), T.variable("NOT_SET")] }
 t { ENV.delete("SET_AFTER"); T.variable("SET_AFTER") }
 t { ENV.update("SET_BEFORE" => nil, "ANOTHER" => ""); [T.variable("SET_BEFORE"), T.variable("ANOTHER")] }
+
+# The handler of an extension runs in the middle of anything, where it can call nothing of .NET
+t(:handler) do
+  T.handle
+  x = Thread.new { 100.times { T.send_signal; sleep 0.002 } }
+  a = nil
+  a = [x, x.to_s] while x.alive?
+  T.handled_all > 50
+end
