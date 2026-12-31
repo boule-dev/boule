@@ -3156,6 +3156,9 @@ public sealed class RxLitSite
 public sealed class ConstSite(string name)
 {
     public readonly string Name = name;
+
+    /// <summary>For code from a string that can run again for other classes, else null.</summary>
+    public CodeUse Use;
     public int Epoch = -1;
     public Value V;
 
@@ -3163,6 +3166,41 @@ public sealed class ConstSite(string name)
     /// Used instead inside of class &lt;&lt; object and of a class that was copied, where the same code belongs to several classes.
     /// </summary>
     internal KnownConst InClass;
+}
+
+/// <summary>Where code runs that was compiled from a string and is kept for the next time.</summary>
+public sealed class CodeUse
+{
+    WeakReference<RClass>[] first;
+    volatile bool inSeveral,
+        isKnown; // the ConstSites have forgotten their values, too
+
+    /// <summary>Its constants can mean different things, as in class &lt;&lt; object.</summary>
+    public bool InSeveral => inSeveral;
+
+    /// <summary>To be called before the code runs or its methods are defined.</summary>
+    public void Note(Cref at)
+    {
+        if (isKnown)
+            return;
+        var known = first;
+        if (known == null)
+        {
+            List<WeakReference<RClass>> all = [];
+            for (var c = at; c != null; c = c.P)
+                all.Add(new(c.C));
+            if ((known = Interlocked.CompareExchange(ref first, [.. all], null)) == null)
+                return;
+        }
+        int i = 0;
+        for (; at != null && i < known.Length && known[i].TryGetTarget(out var c) && c == at.C; at = at.P)
+            i++;
+        if (at == null && i == known.Length)
+            return;
+        inSeveral = true; // before the epoch, as ConstSlow reads them the other way round
+        Interlocked.Increment(ref RT.ConstEpoch); // the values that they remember now count for the first place only
+        isKnown = true; // not earlier: another thread would go on and could still get such a value
+    }
 }
 
 /// <summary>The value of a constant for code in one place.</summary>
@@ -4162,9 +4200,16 @@ public static partial class RT
         return scope;
     }
 
+    /// <summary>The binding that the code of an eval extends, if it does. This thread runs it next, and Extend comes first in it.</summary>
+    [ThreadStatic]
+    static BindObj extended;
+
     /// <summary>Adds the variables of a scope inside a binding to it.</summary>
+    /// <param name="b">Null for `extended`.</param>
     public static void Extend(BindObj b, Env e, Scope s)
     {
+        if (b == null)
+            (b, extended) = (extended, null);
         b.Variables = (e, s);
         Monitor.Exit(b.Lock); // see EvalB
     }
@@ -4200,16 +4245,27 @@ public static partial class RT
         // From here until the new variables are there, no other thread can add any. The code itself runs without the lock
         Monitor.Enter(b.Lock);
         Proc p = null;
+        bool extends = false;
         try
         {
             p = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, true, out literal);
         }
         finally
         {
-            if (p == null || !b.Extends) // otherwise Extend does it, first of all
+            extends = p != null && b.Extends;
+            if (!extends) // otherwise Extend does it, first of all
                 Monitor.Exit(b.Lock);
         }
-        TraceScript(p);
+        try
+        {
+            TraceScript(p);
+        }
+        catch when (extends)
+        {
+            Monitor.Exit(b.Lock);
+            throw;
+        }
+        extended = extends ? b : null; // not before, as a TracePoint can use eval, too
         return p;
 
         void TraceScript(Proc code)
@@ -5292,15 +5348,15 @@ public static partial class RT
     [MethodImpl(256)]
     [CompiledCode(1)]
     public static Value Const(ConstSite s, Code home) =>
-        s.Epoch == ConstEpoch ? s.V : ConstSlow(s, home);
+        Volatile.Read(ref s.Epoch) == ConstEpoch ? s.V : ConstSlow(s, home);
 
     [MethodImpl(8)]
     static Value ConstSlow(ConstSite s, Code home)
     {
-        int e = ConstEpoch;
+        int e = Volatile.Read(ref ConstEpoch); // before all that it stands for, such as InSeveral
         if (s.InClass is { } known && known.Cref == home.Cref && known.Epoch == e)
             return known.V;
-        bool shared = false;
+        bool shared = s.Use is { InSeveral: true };
         for (var c = home.Cref; c != null; c = c.P)
             shared |= c.C.IsSing || c.C.HasCopies;
         for (var c = home.Cref; c != null; c = c.P)
@@ -5319,10 +5375,12 @@ public static partial class RT
             if (shared)
                 s.InClass = new(home.Cref, e, v);
             else
-            {
-                s.V = v;
-                s.Epoch = e;
-            }
+                lock (s)
+                    if (e > s.Epoch) // else a slower thread would put an old value next to a new epoch
+                    {
+                        s.V = v;
+                        Volatile.Write(ref s.Epoch, e);
+                    }
             return v;
         }
     }

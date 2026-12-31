@@ -684,6 +684,9 @@ public static class Backtrace
     internal static string LabelOf(RClass owner, string name) =>
         (owner.IsSing ? owner.Attached as RClass : owner) is { Name: { } c, HasTemporaryName: false } ? $"{c}{(owner.IsSing ? '.' : '#')}{name}" : name;
 
+    /// <summary>What LabelOf puts before the name of a method, or "".</summary>
+    public static string ClassLabel(RClass owner) => LabelOf(owner, "");
+
     /// <summary>The Ruby code that has led to the call of a method of RT.</summary>
     internal static List<RubyFrame> CallersOf(string method)
     {

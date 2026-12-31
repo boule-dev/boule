@@ -96,6 +96,11 @@ public sealed class Compiler
         return f;
     }
 
+    /// <summary>For the code of an eval that EvalCache keeps, else null.</summary>
+    CodeUse use;
+
+    internal ConstSite ConstantHere(string name) => new(name) { Use = use };
+
     readonly Dictionary<Node, FieldBuilder> once = new();
 
     /// <summary>The mark of an END { } that has registered its block; the same for both variants of a body.</summary>
@@ -141,7 +146,7 @@ public sealed class Compiler
     internal bool Probes;
 
     /// <summary>For a method that is compiled again because a TracePoint asks for its lines or blocks.</summary>
-    internal Compiler WithProbes() => new() { NotesFrames = NotesFrames || RT.HasDebugger, File = File, enc = enc, mod = mod, ScopedBlocks = ScopedBlocks, KeepsAll = true, variablesAt = variablesAt, Evaluated = Evaluated, Counts = Counts, Probes = true };
+    internal Compiler WithProbes() => new() { NotesFrames = NotesFrames || RT.HasDebugger, File = File, enc = enc, mod = mod, use = use, ScopedBlocks = ScopedBlocks, KeepsAll = true, variablesAt = variablesAt, Evaluated = Evaluated, Counts = Counts, Probes = true };
 
     /// <summary>The code of files, classes and evals says when it begins and ends, for a debugger.</summary>
     internal bool NotesFrames { get; private set; }
@@ -170,8 +175,8 @@ public sealed class Compiler
     /// <summary>The source of that and its first line, for a debugger.</summary>
     internal Tuple<byte[], int> Evaluated { get; init; }
 
-    /// <summary>The binding that gets the variables of a scope.</summary>
-    internal BindObj KeptIn(Scope s) => keep && s.N is ProgramNode ? B : null;
+    /// <summary>Whether the binding gets the variables of a scope.</summary>
+    internal bool IsKept(Scope s) => keep && s.N is ProgramNode;
 
     public static double ParseMs,
         EmitMs;
@@ -404,6 +409,7 @@ public sealed class Compiler
             enc = enc,
             mod = mod,
             unit = unit,
+            use = use,
             late = block,
             Sc = Sc,
             Plan = Plan,
@@ -521,12 +527,15 @@ public sealed class Compiler
         lock (typeof(Compiler))
         {
             var w = System.Diagnostics.Stopwatch.StartNew();
-            from.mod ??= from.NewModule("rb" + uid++, new()).Item2; // see Define
+            var mod = from.mod ?? from.NewModule("rb" + uid++, new()).Item2; // see Define
+            if (from.use == null) // else the compiler stays, and should not keep all that was needed to make the classes
+                from.mod = mod;
             var c = new Compiler
             {
                 File = from.File,
                 enc = from.enc,
-                mod = from.mod,
+                mod = mod,
+                use = from.use,
                 unit = d,
                 unitLabel = label,
                 unitPlace = place,
@@ -556,11 +565,13 @@ public sealed class Compiler
     /// <param name="keep">The binding is to know the variables of the code afterwards.</param>
     /// <param name="via">The method that was called to run it, as backtraces show it.</param>
     /// <param name="variablesAt">For FrameInfo</param>
-    internal static Proc CompileEval(ProgramNode root, string file, BindObj b, string via, bool keep, Func<int, string[]> variablesAt = null, CoveragePlan counts = null, Tuple<byte[], int> evaluated = null)
+    /// <param name="use">See EvalCache.</param>
+    internal static Proc CompileEval(ProgramNode root, string file, BindObj b, string via, bool keep, CodeUse use, Func<int, string[]> variablesAt = null, CoveragePlan counts = null, Tuple<byte[], int> evaluated = null)
     {
         var c = new Compiler
         {
             File = file,
+            use = use,
             B = b,
             Refined = b.Home.Refs != null,
             via = via,
@@ -576,8 +587,12 @@ public sealed class Compiler
     /// Runs a string that only defines methods, without compiling it: libraries give class_eval thousands of these, and making .NET classes for each would take
     /// ten times as long as reading it. The methods are compiled when they are called, as always.
     /// </summary>
+    /// <param name="units">The methods: those that were made for this tree before, or empty to get them.</param>
+    /// <param name="name">For the only method, if not that in the source. See EvalCache.</param>
     /// <returns>The value, or null if the string has to be compiled. Nothing has happened then.</returns>
-    internal static Value? Define(ProgramNode root, string file, BindObj b, string via, Func<int, string[]> variablesAt)
+    internal static Value? Define(
+        ProgramNode root, string file, BindObj b, string via, CodeUse use, Func<int, string[]> variablesAt, Dictionary<DefNode, AstUnit> units, string name = null
+    )
     {
         if (root is not { locals: [], statements: StatementsNode { body: var all }, Refines: false, MentionsTracePoint: false } || RT.WantsProbes)
             return null;
@@ -589,7 +604,7 @@ public sealed class Compiler
             switch (n)
             {
                 case DefNode { receiver: null or SelfNode } d:
-                    (d.receiver == null ? names : own).Add(d.name);
+                    (d.receiver == null ? names : own).Add(name ?? d.name);
                     break;
                 case AliasMethodNode { new_name: SymbolNode, old_name: SymbolNode } a:
                     if (!names.Contains(Loader.NameIn(a.old_name)))
@@ -610,6 +625,7 @@ public sealed class Compiler
         var compiler = new Compiler
         {
             File = file,
+            use = use,
             enc = root.Encoding,
             Refined = b.Home.Refs != null,
             KeepsAll = root.AsksBlocks,
@@ -625,9 +641,12 @@ public sealed class Compiler
             {
                 case DefNode d:
                     var place = compiler.PlaceOf(d, scope);
-                    var unit = new AstUnit(compiler, d, DefLabel(d, scope), place, compiler.Refined);
+                    if (!units.TryGetValue(d, out var unit))
+                        units[d] = unit = new AstUnit(compiler, d, DefLabel(d, scope), place, compiler.Refined);
+                    if (name != null)
+                        MethodPlaces.Rename(place, name);
                     var method = RT.Placed(new LazyCode(unit, ArityOf(d.parameters), MaxArgsOf(d.parameters)), place);
-                    value = d.receiver == null ? RT.DefM(method, b.Home, null, b.Self, d.name) : RT.DefS(method, b.Home, b.Self, d.name);
+                    value = d.receiver == null ? RT.DefM(method, b.Home, null, b.Self, name ?? d.name) : RT.DefS(method, b.Home, b.Self, d.name);
                     break;
                 case AliasMethodNode a:
                     RT.AliasM(b.Home, Loader.NameIn(a.new_name), Loader.NameIn(a.old_name));
@@ -2955,9 +2974,9 @@ sealed partial class Fn
             StL(Compiler.Cell, 0, t);
             Fr(t);
         }
-        if (C.KeptIn(s) is { } binding)
+        if (C.IsKept(s))
         {
-            K(binding);
+            g.Emit(Ldnull); // the code may run again for another one
             L(own.Env);
             K(s);
             g.Emit(Call, typeof(RT).GetMethod("Extend"));
@@ -3691,7 +3710,7 @@ sealed partial class Fn
                 break;
             case ConstantReadNode x:
                 // one field for both, as in a DLL each has an object of its own
-                var constant = Measures ? null : C.Const(new ConstSite(x.name));
+                var constant = Measures ? null : C.Const(C.ConstantHere(x.name));
                 Action args = () =>
                 {
                     KeptIn(constant);
@@ -3717,7 +3736,7 @@ sealed partial class Fn
                         "ConstAtWaits",
                         () =>
                         {
-                            K(new ConstSite(x.name));
+                            K(C.ConstantHere(x.name));
                             L(module);
                         },
                         "LoadConstAt",
@@ -3820,7 +3839,7 @@ sealed partial class Fn
                 Str(x.name);
                 R("ConstDef");
                 g.Emit(Brfalse, no);
-                K(new ConstSite(x.name));
+                K(C.ConstantHere(x.name));
                 Home();
                 R("Const");
                 var t = T();
@@ -4410,7 +4429,7 @@ sealed partial class Fn
                 OpW(
                     () =>
                     {
-                        K(new ConstSite(x.name));
+                        K(C.ConstantHere(x.name));
                         Home();
                         R("Const");
                     },
@@ -4423,7 +4442,7 @@ sealed partial class Fn
                 Lg(
                     () =>
                     {
-                        K(new ConstSite(x.name));
+                        K(C.ConstantHere(x.name));
                         Home();
                         R("Const");
                     },
@@ -8530,6 +8549,9 @@ public sealed class CompilerHost : ICompilerHost
 
     public Proc CompileEval(byte[] source, string encoding, string file, int line, BindObj binding, string via, bool keep, out Value literal)
     {
+        var known = EvalCache.Find(source, encoding, file, line, binding, via, keep);
+        if (known?.Again(file, binding, via, out var again, out literal) == true)
+            return again;
         // Prism wants the enclosing scopes outermost first, plus an empty one for the eval itself.
         var scopes = RT.Chain(binding.S).Select(q => (q.HasIt ? q.Names.Where(n => n != "it").ToArray() : q.Names, Forwarding(q.N))).Append(([], 0)).ToList();
         var root = Loader.Parse(source, file, line, scopes, encoding: encoding, types: Compiler.ChecksTypes(file));
@@ -8554,13 +8576,20 @@ public sealed class CompilerHost : ICompilerHost
             var again = Loader.Parse(source, file, line, scopes, encoding: encoding, known: true);
             return Compiler.VariablesAt(again, node, scopes.SelectMany(s => s.Item1));
         }
-        if (counts == null && Compiler.Define(root, file, binding, via, VariablesAt) is { } defined)
+        if (counts != null || known?.CanKeep(root) == false)
+            known = null;
+        var units = new Dictionary<DefNode, AstUnit>();
+        if (counts == null && Compiler.Define(root, file, binding, via, known?.Use, VariablesAt, units) is { } defined)
         {
+            known?.Keep(root, VariablesAt, units);
             literal = defined;
             return null;
         }
+        Proc code;
         lock (typeof(Compiler))
-            return Compiler.CompileEval(root, file, binding, via, keep, VariablesAt, counts, ForDebugger(source, line));
+            code = Compiler.CompileEval(root, file, binding, via, keep, known?.Use, VariablesAt, counts, ForDebugger(source, line));
+        known?.Keep(code, binding.Extends);
+        return code;
     }
 
     /// <summary>

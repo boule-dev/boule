@@ -1304,6 +1304,25 @@ for a million rounds.
 Code that is only a literal, or an Array of them, is not compiled: `CompileEval` gives the value itself. Not while a TracePoint waits for lines. Data that was written as Ruby code has thousands of these.
 `it` and `_1` are in the scope's names too, but `Scope.IsImplicit` keeps them apart from variables.
 
+### Strings that come again
+
+To compile a small string takes 2 ms, one with a template 20 ms, and .NET never frees machine code. Programs such as `ERB.new(text).result(binding)`, or Rails with its page for errors, compile the same string again and
+again. So `EvalCache` keeps what was made from a string that comes for the second time, for the last 1,000 of these or 2 MB of source, and an `eval` that finds its string there takes about 1 µs. `BOULE_EVAL_CACHE=0` turns it off, to compare.
+
+- The same string means the same bytes, encoding, file and line in the same `Scope` object, which each call of `eval` has of its own. `EvalCache.Key` has the rest, such as `$VERBOSE`, since compiling prints warnings.
+- For compiled code a new object of its .NET class is made, with other variables, `self` and `Home`. The binding that gets the variables is no constant of the code: `RT.CompileEval` leaves it to the thread, which runs the code next.
+  For a string that only defines methods the tree and the compiled methods are kept, and `Compiler.Define` adds them to the class again.
+- One string can run for several classes, in which a constant means different things. `CodeUse` notices the first time that this happens, and from then on the `ConstSite`s ask for the `Cref`, as in `class << object`
+  (3 ns instead of 0.5).
+- Rails puts a number into the name of the method of each template. So the name of the `def` with which a string begins does not count, unless its code can tell it (`__method__`, `super`, `binding`...; text in a template with these words does not matter).
+  A frame only knows its .NET class, so a backtrace shows the name that the code was given last (`MethodPlaces.Rename`). It is the wrong one if methods with the same source but different names are in use at the same time.
+  Rails looks for this name to show the line of a template that failed.
+- For classes with a name each has code of its own, because backtraces name it. Those without a name share it, and backtraces show just the method,
+  also if one of them gets a name later.
+- What is kept for a string can need far more memory than its source: 1,000 strings that define a method of 2 KB, about 100 MB.
+- Not kept: what is evaluated once for its place (`/#{a}/o`, `END`, flip-flops), literals alone, as each `eval("4r")` is another object, code with refinements, types in comments, or that asks blocks for their binding, and anything
+  while a TracePoint, a debugger or `coverage` is at work.
+
 An Array of 16 or more Integers of at most 32 bits is a string in the DLL, from which `IntArrLit` makes a new Array each time. As code, the tables of the parsers in the gem mail, 400,000 numbers, took the JIT
 half of the time that Rails needs to start from a DLL. Arrays of other literals stay code: in the gems of Rails they have 9,000 elements in all.
 
