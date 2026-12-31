@@ -355,6 +355,60 @@ eval(source.to_str) rescue p Boule.error_place($!.backtrace_locations[0], source
     # files of other programs with the same name, and a version of Rails that has nothing of this
     "rails/none/action_view/template.rb": "",
     "rails/none/action_dispatch/middleware/exception_wrapper.rb": "module ActionDispatch; class ExceptionWrapper; end; end\n",
+    # the views of Rails' page for errors and of web-console: a template is a method of the class that renders it first, made by the resolver that finds it
+    "views/lib/action_view/base.rb": """module ActionView
+  class FileSystemResolver
+    def initialize(path) = @path = path
+    def to_path = @path
+    def method_in(container) = @method ||= :"render_#{__id__}".tap { |name| container.define_method(name) { name } }
+  end
+  class LookupContext
+    attr_reader :view_paths
+    def initialize(paths) = @view_paths = paths.map { |path| String === path ? FileSystemResolver.new(path) : path }
+  end
+  class Base
+    def self.with_empty_template_cache = Class.new(self) { |made| define_method(:compiled_method_container) { made } }
+    def self.with_view_paths(paths, assigns = {}) = new(LookupContext.new(paths), assigns, nil)
+    def initialize(lookup_context, assigns, controller) = (@lookup_context, @assigns = lookup_context, assigns)
+    def render = [@assigns, @lookup_context.view_paths.map { |path| send(path.method_in(compiled_method_container)) }]
+  end
+end
+""",
+    "views/lib/action_dispatch/middleware/debug_view.rb": """require 'action_view/base'
+module ActionDispatch
+  class DebugView < ActionView::Base
+    RESCUES_TEMPLATE_PATHS = [File.expand_path('templates', __dir__)]
+    def initialize(assigns) = super(ActionView::LookupContext.new(RESCUES_TEMPLATE_PATHS.dup), assigns, nil)
+    def compiled_method_container = self.class
+  end
+end
+""",
+    "views/lib/web_console/view.rb": """require 'action_view/base'
+module WebConsole
+  class View < ActionView::Base
+    def render_javascript(template) = nil
+  end
+end
+""",
+    "views/app.rb": """require 'action_dispatch/middleware/debug_view'
+require 'web_console/view'
+# the templates of all pages, then how many of them each directory has
+def show(pages) = p(pages.map(&:first), pages.map(&:last).transpose.map { |names| names.uniq.size })
+debug = ActionDispatch::DebugView
+show [1, 2, 3].map { |x| debug.new(x).render }
+debug::RESCUES_TEMPLATE_PATHS.unshift('/of/the/app') # may change while the app runs
+show [1, 2, 3].map { |x| debug.new(x).render }
+show [debug, Class.new(debug)].map { |view| view.new(view == debug).render }
+view = WebConsole::View
+paths = [File.expand_path('lib/web_console/templates'), '/of/the/app']
+show [1, 2, 3].map { |x| view.with_empty_template_cache.with_view_paths(paths, x).render }
+p view.with_empty_template_cache.equal?(view.with_empty_template_cache), view.method_defined?(:compiled_method_container)
+own = Class.new(view)
+p own.with_empty_template_cache.superclass == own, own.with_empty_template_cache.equal?(own.with_empty_template_cache)
+""",
+    # files of other programs with the same name, and a version that has nothing of this
+    "views/none/action_dispatch/middleware/debug_view.rb": "",
+    "views/none/web_console/view.rb": "module WebConsole; class View; end; end\n",
     # what web-console wants from the gem bindex, whose Ruby files have nothing for an engine that they do not know
     "bindex/lib/bindex.rb": "require_relative 'skiptrace'\nBindex = Skiptrace\n",
     "bindex/lib/skiptrace.rb": "require 'skiptrace/binding_locations'\n",
@@ -922,6 +976,8 @@ STEPS = [
     ("concurrent", "for d in none class own; do boule -I$d -e 'p require(\"concurrent/utility/engine\"), defined?(Concurrent) && Concurrent.on_cruby?'; done", 0, ["true\nnil\ntrue\n:own\ntrue\n:own\n"]),
     ("rails", "boule -Ilib app.rb", 0, ['{first_lineno: 3, first_column: 19, last_column: 25, snippet: "a = 1; a.to_s; post.title; a\\n"}\nnil\nnil\nnil\nnil\nnil\nnil\nTypeError\nTypeError\nTypeError\n[3, 5]\n']),
     ("rails", "boule -Inone -e 'p require(\"action_view/template\"), require(\"action_dispatch/middleware/exception_wrapper\")'", 0, ["true\ntrue\n"]),
+    ("views", "boule -Ilib app.rb", 0, ["[1, 2, 3]\n[1]\n[1, 2, 3]\n[3, 1]\n[true, false]\n[2, 2]\n[1, 2, 3]\n[1, 3]\ntrue\nfalse\ntrue\nfalse\n"]),
+    ("views", "boule -Inone -e 'p require(\"action_dispatch/middleware/debug_view\"), require(\"web_console/view\")'", 0, ["true\ntrue\n"]),
     ("bindex", "boule -Ilib app.rb", 0, ["[]\ntrue\nmain\n[]\n2\n[Location, nil, []]\nAdded\n3\nmain\n"]),
     ("bindex", "for d in none newer; do boule -I$d -e 'require \"skiptrace\"; p Exception.method_defined?(:bindings) && Exception.new.bindings'; done", 0, ["false\n:own\n"]),
     ("power", "boule -Ilib app.rb", 0, [

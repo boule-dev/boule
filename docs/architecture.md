@@ -690,6 +690,12 @@ other engines not even the method `Exception#bindings`. So the page failed with 
   own variables, but not those of the action that failed, whichever frame is chosen.
 - `binding.console` in the code of the app opens the console there, with everything, as `binding` is compiled for that.
 
+Rails compiles the templates of this page again for each error (7 for a wrong URL), and web-console its 10, too. In CRuby that takes 30 ms. In Boule it took 300 of 400 ms, and 2.6 MB of memory that never came back, as
+.NET does not unload compiled code (Rails' own 7 methods stay in CRuby, too).
+
+- `boule/rails/debug_view.rb` and `boule/rails/web_console_view.rb`, after the files of the same name, let all pages share one resolver, which keeps the compiled templates (`Boule.reuse_templates`).
+- Only the templates in the directories of the two gems are kept, as they do not change while the app runs. Who works on the gems themselves has to start the server again after a change to such a template.
+
 ## power_assert
 
 The gem `power_assert`, which `test-unit` needs, shows the value of every call in `assert { a.size == b }`. It asks for `RubyVM::InstructionSequence`, and takes the values from a TracePoint that it switches on for

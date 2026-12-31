@@ -758,6 +758,8 @@ public static partial class RT
     [
         ("/action_view/template.rb", "boule/rails/template.rb"),
         ("/action_dispatch/middleware/exception_wrapper.rb", "boule/rails/exception_wrapper.rb"),
+        ("/action_dispatch/middleware/debug_view.rb", "boule/rails/debug_view.rb"),
+        ("/web_console/view.rb", "boule/rails/web_console_view.rb"),
         ("/skiptrace.rb", "boule/bindex.rb"),
         ("/bootsnap/cli.rb", "boule/bootsnap_cli.rb"),
         ("/mini_racer/version.rb", "boule/mini_racer.rb"),
