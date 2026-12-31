@@ -80,6 +80,7 @@ Differences while C code runs:
 
 - An extension that is IL has a C library of its own. It sees the environment variables as they were when the extension was loaded, and only the changes of the current directory that Ruby makes.
   Machine code uses the C library of the system, and sees each change of `ENV`.
+- An extension that is IL has a `long double` of 16 bytes on every system. On macOS with ARM processors and on Windows, C usually has only the 8 bytes of a `double`, so the last digits of such a number can differ there.
 - An extension that is IL has the numbers of Linux on macOS and Windows, too: those of errors, signals, sockets, and options such as `File::CREAT`. An error that C reports with `rb_sys_fail` and the like has the
   right class in Ruby. But a plain number that C hands to Ruby or Ruby to C, such as `Errno::EAGAIN::Errno`, may mean something else on the other side.
 - `Timeout`, `Thread#raise` and `Thread#kill` end what C does without the lock (`rb_thread_call_without_gvl`), if the extension says how. In IL, that is not possible with `RUBY_UBF_IO`, which

@@ -4,6 +4,8 @@
 #include <ruby/thread.h>
 #include <errno.h>
 #include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 #include <sys/select.h>
 
 static int waits; /* whether a function has started */
@@ -42,9 +44,21 @@ static VALUE has_started(VALUE self) { return waits ? Qtrue : Qfalse; }
 
 static VALUE variable(VALUE self, VALUE name) { char *p = getenv(StringValueCStr(name)); return p ? rb_utf8_str_new_cstr(p) : Qnil; }
 
+/* snprintf in a handler, which can interrupt any code */
+static volatile int handled;
+static pthread_t receiver;
+static void on_signal(int number)
+{
+  char text[500];
+  handled += snprintf(text, sizeof text, "%d %f %s", 7, 1e200, "x") > 200 && text[0] == '7';
+}
+static VALUE handle(VALUE self) { signal(SIGUSR2, on_signal); receiver = pthread_self(); return Qnil; }
+static VALUE send_signal(VALUE self) { return INT2NUM(pthread_kill(receiver, SIGUSR2)); }
+static VALUE handled_all(VALUE self) { return INT2NUM(handled); }
+
 void Init_signals_test(void)
 {
   VALUE m = rb_define_module("SignalsTest");
 #define F(name, n) rb_define_module_function(m, #name, name, n);
-  F(wait_with_signal, 1) F(poll_twice, 1) F(has_started, 0) F(select_file, 1) F(variable, 1)
+  F(wait_with_signal, 1) F(poll_twice, 1) F(has_started, 0) F(select_file, 1) F(variable, 1) F(handle, 0) F(send_signal, 0) F(handled_all, 0)
 }

@@ -303,117 +303,343 @@ VALUE rb_yield_values(int n, ...)
 
 void boule_str_add(VALUE s, VALUE t, long width, long most);
 
-/* snprintf, but with Ruby's names for what is no finite number */
-static int boule_float(char *to, size_t room, const char *spec, double x)
+/* ---- printf as Ruby has it, for rb_sprintf and all that take such a format, and for snprintf, which ruby.h defines as ruby_snprintf */
+
+struct sink {
+  VALUE s; /* the String, or 0 if it goes to `at` */
+  char *at, *end;
+  long all; /* bytes so far, also those without room */
+  char own[240]; /* for a String: each call of rb_str_cat takes a while */
+};
+
+static void hand_over(struct sink *k)
 {
-  if (__builtin_isfinite(x))
-    return snprintf(to, room, spec, x);
-  size_t flags = strspn(spec + 1, "-+ #0'");
-#define HAS(flag) (memchr(spec + 1, flag, flags) != NULL)
-  const char *name = __builtin_isnan(x) ? "NaN" : "Inf", *sign = x < 0 ? "-" : HAS('+') ? "+" : HAS(' ') ? " " : "";
-  int width = atoi(spec + 1 + flags), left = HAS('-'), zeros = HAS('0') && !left ? width - 3 - (int)strlen(sign) : 0;
-#undef HAS
-  char text[5];
-  snprintf(text, sizeof text, "%s%s", sign, name);
-  return zeros > 0 ? snprintf(to, room, "%s%0*d%s", sign, zeros, 0, name) : snprintf(to, room, "%*s", left ? -width : width, text);
+  if (k->at > k->own)
+    rb_str_cat(k->s, k->own, k->at - k->own);
+  k->at = k->own;
 }
 
-/* printf, and %"PRIsVALUE" for to_s of an object, with + for inspect */
-VALUE rb_str_vcatf(VALUE s, const char *format, va_list l)
+static void put(struct sink *k, const char *p, long n)
 {
-  for (const char *p = format; *p;) {
+  k->all += n;
+  if (k->s && n > k->end - k->at) {
+    hand_over(k);
+    if (n >= (long)sizeof k->own) {
+      rb_str_cat(k->s, p, n);
+      return;
+    }
+  }
+  if (n > k->end - k->at)
+    n = k->end - k->at;
+  if (n > 0) {
+    memcpy(k->at, p, n);
+    k->at += n;
+  }
+}
+
+static void pad(struct sink *k, char c, long n)
+{
+  char many[32];
+  memset(many, c, sizeof many);
+  for (; n > 0; n -= sizeof many)
+    put(k, many, n < (long)sizeof many ? n : (long)sizeof many);
+}
+
+/* Whether all of it can be printed, in the encoding of the output */
+static int printable(VALUE s)
+{
+  rb_encoding *e = rb_enc_get(s), *output = rb_default_internal_encoding();
+  int ascii = rb_enc_str_coderange(s) == ENC_CODERANGE_7BIT;
+  if (!ascii && e != (output ? output : rb_default_external_encoding()))
+    return 0;
+  for (const char *p = RSTRING_PTR(s), *end = p + RSTRING_LEN(s); p < end;) {
+    int n = ascii ? ONIGENC_CONSTRUCT_MBCLEN_CHARFOUND(1) : rb_enc_precise_mbclen(p, end, e);
+    if (!MBCLEN_CHARFOUND_P(n) || !(ascii ? ISPRINT(*p) : rb_enc_isprint(rb_enc_mbc_to_codepoint(p, end, e), e)))
+      return 0;
+    p += MBCLEN_CHARFOUND_LEN(n);
+  }
+  return 1;
+}
+
+/* Everything but the printable characters of ASCII as escapes. Unlike inspect, this leaves quotes and backslashes alone */
+static VALUE in_ascii(VALUE s)
+{
+  static const char plain[] = "\n\r\t\f\v\b\a\033\177", *const escapes[] = {"\\n", "\\r", "\\t", "\\f", "\\v", "\\b", "\\a", "\\e", "\\c?"};
+  rb_encoding *e = rb_enc_get(s);
+  int unicode = ONIGENC_IS_UNICODE(e), ascii = rb_enc_asciicompat(e);
+  VALUE all = rb_enc_str_new(0, 0, rb_usascii_encoding());
+  for (const char *p = RSTRING_PTR(s), *end = p + RSTRING_LEN(s); p < end;) {
+    char text[16];
+    int n = rb_enc_precise_mbclen(p, end, e);
+    if (!MBCLEN_CHARFOUND_P(n)) {
+      snprintf(text, sizeof text, "\\x%02X", *p++ & 0xff);
+      rb_str_cat_cstr(all, text);
+      continue;
+    }
+    unsigned int c = rb_enc_mbc_to_codepoint(p, end, e);
+    const char *known = c && c < 128 ? strchr(plain, c) : NULL;
+    p += MBCLEN_CHARFOUND_LEN(n);
+    if (known || !c) {
+      rb_str_cat_cstr(all, c ? escapes[known - plain] : "\\0");
+      continue;
+    }
+    snprintf(text, sizeof text, (unicode || ascii) && c < 127 && ISPRINT(c) ? "%c" : unicode ? c < 0x10000 ? "\\u%04X" : "\\u{%X}" : c < 0x100 ? "\\x%02X" : "\\x{%X}", c);
+    rb_str_cat_cstr(all, text);
+  }
+  RB_GC_GUARD(s);
+  return all;
+}
+
+/* An object in a format: + is for inspect. With a space, a text that cannot be printed is escaped, but there are no quotes around it */
+static VALUE shown(VALUE v, char sign)
+{
+  if (sign == '+')
+    return rb_inspect(v);
+  VALUE s = SYMBOL_P(v) ? rb_sym2str(v) : rb_obj_as_string(v);
+  if (sign != ' ' || (printable(s) && (!SYMBOL_P(v) || rb_enc_symname2_p(RSTRING_PTR(s), RSTRING_LEN(s), rb_enc_get(s)))))
+    return s;
+  return in_ascii(s);
+}
+
+#ifdef _WIN32 /* a long double of gcc is none of Microsoft's */
+#define snprintf_long __mingw_snprintf
+#else
+#define snprintf_long snprintf
+#endif
+
+static void format_to(struct sink *k, const char *p, va_list l)
+{
+  while (*p) {
     size_t plain = strcspn(p, "%");
     if (plain) {
-      rb_str_cat(s, p, plain);
+      put(k, p, plain);
       p += plain;
       continue;
     }
-    char spec[64], small[128];
-    int n = 0, longs = 0; /* 1 for a long, 2 for what has 64 bits everywhere */
-    spec[n++] = *p++;
-    while (*p && strchr("-+ #0123456789.*'", *p) && n < 40) {
-      if (*p == '*')
-        n += snprintf(spec + n, sizeof spec - n, "%d", va_arg(l, int));
-      else
-        spec[n++] = *p;
-      p++;
-    }
+    p++;
+    int left = 0, zeros = 0, other = 0, width = 0, most = -1;
+    int half = 0, longs = 0, large = 0; /* 1 for a long, 2 for what has 64 bits everywhere; large for a long double */
+    char sign = 0;
+    for (;; p++) { /* in any order, as in Ruby */
+      if (*p == '-') left = 1;
+      else if (*p == '+') sign = '+';
+      else if (*p == ' ') sign = sign ? sign : ' ';
+      else if (*p == '#') other = 1;
+      else if (*p == '0') zeros = 1;
+      else if (*p == '*') {
+        width = va_arg(l, int);
+        if (width < 0) {
+          left = 1;
+          width = -width;
+        }
+      }
+      else if (*p >= '1' && *p <= '9') {
+        for (width = 0; *p >= '0' && *p <= '9'; p++) width = 10 * width + (*p - '0');
+        p--;
+      }
+      else if (*p == '.' && p[1] == '*') {
+        p++;
+        most = va_arg(l, int);
+        if (most < 0) most = -1;
+      }
+      else if (*p == '.') {
+        for (most = 0; p[1] >= '0' && p[1] <= '9'; p++) most = 10 * most + (p[1] - '0');
+      }
+      else if (*p == 'h') half = 1; /* hh is the same as h in Ruby */
+      else if (*p == 'l') longs++;
+      else if (*p == 'L') large = 1; /* in Ruby it takes a double, which is another argument where a long double has more bits. IL has 16 bytes on every system */
+      else if (*p && strchr("qjzt", *p)) longs = 2;
 #ifdef _WIN32
-    if (!strncmp(p, "I64", 3)) {
-      longs = 2;
-      p += 3;
-    }
+      else if (*p == 'I') {
+        longs = !strncmp(p + 1, "32", 2) ? 1 : 2;
+        if (!strncmp(p + 1, "32", 2) || !strncmp(p + 1, "64", 2)) p += 2;
+      }
 #endif
-    int half = 0;
-    for (; *p && strchr("hlqjzt", *p); p++) {
-      if (*p == 'h')
-        half = 1; /* hh is the same as h in Ruby */
-      else
-        longs += *p == 'l' ? 1 : 2;
+      else break;
     }
     char c = *p;
     if (!c)
-      break;
+      return;
     p++;
-    if (strchr("diuoxX", c)) { /* for others, ll means something else: a long double */
-      if (longs)
-        n += sprintf(spec + n, "ll");
-      else if (half)
-        spec[n++] = 'h';
-    }
-    spec[n++] = c;
-    spec[n] = 0;
-    if (c == 'i' && *p == '\v') {
+    if (c == 'i' && *p == '\v' && k->s) {
       p++;
-      VALUE v = va_arg(l, VALUE), t = strchr(spec, '+') ? rb_inspect(v) : rb_obj_as_string(v);
-      const char *dot = strchr(spec, '.'), *digits = spec + 1 + strspn(spec + 1, "-+ #0");
-      long width = labs(atol(digits));
-      if (strchr(spec, '-') && !(dot && strchr(spec, '-') > dot))
-        width = -width;
-      boule_str_add(s, t, width, dot ? atol(dot + 1) : -1);
+      hand_over(k);
+      VALUE t = shown(va_arg(l, VALUE), sign);
+      StringValueCStr(t); /* raises if there is a zero in it */
+      long n = RSTRING_LEN(t);
+      if (zeros && !left)
+        pad(k, '0', width - (most >= 0 && most < n ? most : n));
+      hand_over(k);
+      n = RSTRING_LEN(k->s);
+      boule_str_add(k->s, t, left ? -(long)width : zeros ? 0 : width, most);
+      k->all += RSTRING_LEN(k->s) - n;
       continue;
     }
-    va_list again;
-    va_copy(again, l);
-    char *to = small;
-    size_t room = sizeof small;
-    int size;
-    for (;;) {
-      switch (c) {
-        case 'd': case 'i': case 'u': case 'x': case 'X': case 'o': case 'c':
-          if (!longs) size = snprintf(to, room, spec, va_arg(l, int));
-          else if (longs > 1) size = snprintf(to, room, spec, va_arg(l, long long));
-          else size = snprintf(to, room, spec, c == 'd' || c == 'i' ? (long long)va_arg(l, long) : (long long)va_arg(l, unsigned long));
-          break;
-        case 'e': case 'E': case 'f': case 'F': case 'g': case 'G': case 'a': case 'A':
-          size = boule_float(to, room, spec, va_arg(l, double));
-          break;
-        case 'p': { /* always 16 digits in Ruby */
-          char address[19], *dot = strchr(spec, '.');
-          snprintf(address, sizeof address, "0x%016llx", va_arg(l, unsigned long long));
-          strcpy(dot ? dot : spec + n - 1, "s");
-          size = snprintf(to, room, spec, address);
+
+    char small[512], *big = NULL;
+    const char *body = small, *prefix = "";
+    long size, digits = 0; /* as many at least, with zeros */
+    unsigned long long number = 0;
+    int base = 0;
+    if (c == 'D' || c == 'O' || c == 'U') {
+      c += 'a' - 'A';
+      if (!longs) longs = 1;
+    }
+    switch (c) {
+      case 'd': case 'i': {
+        long long x = longs > 1 ? va_arg(l, long long) : longs ? va_arg(l, long) : va_arg(l, int);
+        if (half && !longs) x = (short)x;
+        if (x < 0) sign = '-';
+        number = x < 0 ? -(unsigned long long)x : (unsigned long long)x;
+        base = 10;
+        break;
+      }
+      case 'u': case 'o': case 'x': case 'X':
+        number = longs > 1 ? va_arg(l, unsigned long long) : longs ? va_arg(l, unsigned long) : va_arg(l, unsigned int);
+        if (half && !longs) number = (unsigned short)number;
+        base = c == 'u' ? 10 : c == 'o' ? 8 : 16;
+        sign = 0;
+        if (other && number && base == 16) prefix = c == 'x' ? "0x" : "0X";
+        break;
+      case 'p': /* always 16 digits in Ruby */
+        number = (uintptr_t)va_arg(l, void *);
+        base = 16;
+        most = 16;
+        sign = 0;
+        prefix = "0x";
+        break;
+      case 'e': case 'E': case 'f': case 'F': case 'g': case 'G': case 'a': case 'A': {
+        long double wide = 0;
+        double x;
+        if (large) x = (double)(wide = va_arg(l, long double));
+        else x = va_arg(l, double);
+        if (c == 'a' || c == 'A') large = 0; /* there are several ways to write the same number. What a double has no room for becomes Inf or 0 */
+        int moved = 0; /* this many powers of two: C has several ways to write a very small number, Ruby always starts with 0x1 */
+        if ((c == 'a' || c == 'A') && __builtin_fpclassify(0, 1, 2, 3, 4, x) == 3) {
+          moved = 1022;
+          x *= 0x1p1022;
+        }
+        int finite = large ? __builtin_isfinite(wide) : __builtin_isfinite(x);
+        if (!finite) {
+          body = __builtin_isnan(x) ? "NaN" : "Inf";
+          size = 3;
+          if (x < 0) sign = '-';
           break;
         }
-        case 's':
-          size = snprintf(to, room, spec, va_arg(l, void *));
-          break;
-        default:
-          size = snprintf(to, room, "%%");
-      }
-      if (size < (int)room)
+        if (__builtin_signbit(x)) {
+          sign = '-';
+          x = -x;
+          wide = -wide;
+        }
+        char all[24], *spec = all + sizeof all; /* from its end */
+        *--spec = 0;
+        *--spec = c;
+        if (large) *--spec = 'L';
+        if (most >= 0) {
+          int rest = most;
+          do *--spec = '0' + rest % 10;
+          while (rest /= 10);
+          *--spec = '.';
+        }
+        if (other) *--spec = '#';
+        *--spec = '%';
+        size = large ? snprintf_long(small, sizeof small, spec, wide) : snprintf(small, sizeof small, spec, x);
+        char *text = small;
+        if (size >= (long)sizeof small - 4) { /* 4: for a longer exponent, below */
+          body = text = big = malloc(size + 5); /* not ruby_xmalloc: a signal handler can call nothing of .NET. malloc is not always safe there either, so small has room for each double without a precision */
+          if (!big) return;
+          if (large) snprintf_long(big, size + 1, spec, wide);
+          else snprintf(big, size + 1, spec, x);
+        }
+        if (c == 'a' || c == 'A') { /* zeros come after it */
+          prefix = c == 'a' ? "0x" : "0X";
+          body += 2;
+          size -= 2;
+          char *power = moved ? strpbrk(text, "pP") + 1 : NULL;
+          if (moved) size = power - body + snprintf(power, 6, "%d", atoi(power) - moved);
+        }
         break;
-      va_end(l);
-      va_copy(l, again);
-      to = ruby_xmalloc(room = size + 1);
+      }
+      case 's':
+        body = va_arg(l, const char *);
+        if (!body) body = "(null)";
+        if (most >= 0) {
+          const char *end = memchr(body, 0, most);
+          size = end ? end - body : most;
+          sign = 0;
+        }
+        else size = strlen(body);
+        break;
+      case 'n':
+        if (longs > 1) *va_arg(l, long long *) = k->all;
+        else if (longs) *va_arg(l, long *) = k->all;
+        else if (half) *va_arg(l, short *) = (short)k->all;
+        else *va_arg(l, int *) = (int)k->all;
+        continue;
+      default: /* % and what has no meaning */
+        small[0] = c == 'c' ? (char)va_arg(l, int) : c;
+        size = 1;
+        sign = 0;
     }
-    va_end(again);
-    if (size > 0)
-      rb_str_cat(s, to, size);
-    if (to != small)
-      ruby_xfree(to);
+    if (base) {
+      char *q = small + sizeof small;
+      if (number || most)
+        do *--q = (c == 'X' ? "0123456789ABCDEF" : "0123456789abcdef")[number % base];
+        while (number /= base);
+      if (other && base == 8 && q < small + sizeof small && *q != '0') *--q = '0';
+      body = q;
+      size = small + sizeof small - q;
+      if (most >= 0) {
+        digits = most - size;
+        zeros = 0;
+      }
+    }
+    long rest = width - (sign != 0) - (long)strlen(prefix) - (digits > 0 ? digits : 0) - size;
+    if (!left && !zeros) pad(k, ' ', rest);
+    if (sign) put(k, &sign, 1);
+    put(k, prefix, strlen(prefix));
+    if (!left && zeros) pad(k, '0', rest);
+    pad(k, '0', digits);
+    put(k, body, size);
+    if (left) pad(k, ' ', rest);
+    free(big);
   }
+}
+
+VALUE rb_str_vcatf(VALUE s, const char *format, va_list l)
+{
+  struct sink k;
+  k.s = s;
+  k.at = k.own;
+  k.end = k.own + sizeof k.own;
+  k.all = 0;
+  format_to(&k, format, l);
+  hand_over(&k);
   return s;
+}
+
+int ruby_vsnprintf(char *to, size_t room, const char *format, va_list l)
+{
+  if (to && (ptrdiff_t)room < 1)
+    return -1;
+  struct sink k;
+  k.s = 0;
+  k.at = to;
+  k.end = to ? to + room - 1 : NULL;
+  k.all = 0;
+  format_to(&k, format, l);
+  if (to)
+    *k.at = 0;
+  return (int)k.all;
+}
+
+int ruby_snprintf(char *to, size_t room, const char *format, ...)
+{
+  va_list l;
+  va_start(l, format);
+  int n = ruby_vsnprintf(to, room, format, l);
+  va_end(l);
+  return n;
 }
 
 VALUE rb_vsprintf(const char *format, va_list l) { return rb_str_vcatf(rb_str_new(0, 0), format, l); }
@@ -919,16 +1145,6 @@ unsigned long ruby_strtoul(const char *text, char **end, int base)
     return ULONG_MAX;
   }
   return negative ? -all : all;
-}
-
-int ruby_vsnprintf(char *to, size_t room, const char *format, va_list l) { return vsnprintf(to, room, format, l); }
-int ruby_snprintf(char *to, size_t room, const char *format, ...)
-{
-  va_list l;
-  va_start(l, format);
-  int n = vsnprintf(to, room, format, l);
-  va_end(l);
-  return n;
 }
 
 /* ---- arguments */
