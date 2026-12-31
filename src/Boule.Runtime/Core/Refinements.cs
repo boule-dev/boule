@@ -594,7 +594,7 @@ public static partial class RT
     static Proc AsBody(Proc b, Code own)
     {
         own.IsBody = true;
-        own.Body = null;
+        own.Body = own; // for a bare private, also in a method
         own.VisGiven = false;
         own.DefVis = Vis.Public;
         own.ModFunc = false;
