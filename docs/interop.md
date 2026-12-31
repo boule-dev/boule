@@ -180,8 +180,8 @@ For Alpine Linux it is `-r linux-musl-x64` or `linux-musl-arm64`, and the progra
 - `-p:EnableCompressionInSingleFile=true` makes the file less than half as large, but it starts more slowly and needs about 200 MB more memory.
 - `-p:IncludeAllContentForSelfExtract=true` makes a file that unpacks itself into `~/.net` or `DOTNET_BUNDLE_EXTRACT_BASE_DIR` when it first runs, for programs that need all their files on the disk.
 
-On arm64, programs that the .NET SDK makes can spend much of their time on garbage collection if they have many objects in use. Start them with the environment variable
-`DOTNET_GCgen0size=1000000` (16 MB, in hexadecimal), which the command `boule` and the programs of `boule build` do themselves there.
+Programs allocate up to 16 MB between two collections of .NET's youngest generation. A project can set another limit in bytes with `System.GC.Gen0MaxBudget` in its `runtimeconfig.template.json`, and whoever starts the program with the environment variable
+`DOTNET_GCGen0MaxBudget` (in hexadecimal; `0` for .NET's own choice): [why 16 MB](architecture.md#the-size-of-the-youngest-generation).
 
 Launchers for macOS are signed, but not notarized by Apple, so macOS may refuse one that was downloaded.
 

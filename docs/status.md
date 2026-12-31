@@ -1,15 +1,16 @@
 # Status
 
-Target: Ruby **4.0.10**. The numbers are from linux-x64: ruby/spec and start-up of 2026-12-30 (commit 001411a), speed of 2026-12-29 (commit 096d1b5).
+Target: Ruby **4.0.10**. The numbers are from linux-x64, 2026-12-31 (commit d8b9417), unless a line says otherwise.
 
 | | |
 |---|---|
 | ruby/spec, language | 2692 / 2692 (100%) |
 | ruby/spec, core | 22264 / 22302 (99.8%) |
 | ruby/spec, library | 5102 / 5112 (99.8%) |
-| speed after warming up, geometric mean | 1.47 times YJIT (20 benchmarks of the language), 1.45 times (47 of Strings, Arrays and Hashes) |
-| the same on linux-arm64 | 1.68 times YJIT (language), but 0.65 times for the 26 programs of ruby-bench; 1.26 times over all 114 benchmarks, [with JRuby and TruffleRuby](status/performance.md#compared-with-other-implementations) |
-| start of `puts 1` | 70 ms, 62 ms once compiled files are in the cache (`ruby` 41 ms, `ruby --disable-gems` 9 ms) |
+| ruby/spec, C API | 1613 / 1639 (98.4%) as machine code, 1588 (96.9%) as IL |
+| speed after warming up, geometric mean | 1.71 times YJIT (20 benchmarks of the language), 1.35 times (47 of Strings, Arrays and Hashes) |
+| the same on linux-arm64, 2026-12-29 (commit 096d1b5) | 1.68 times YJIT (language), but 0.65 times for the 26 programs of ruby-bench; 1.26 times over all 114 benchmarks, [with JRuby and TruffleRuby](status/performance.md#compared-with-other-implementations) |
+| start of `puts 1` | 66 ms, 56 ms once compiled files are in the cache (`ruby` 38 ms, `ruby --disable-gems` 8 ms) |
 
 | Document | What it has |
 |---|---|

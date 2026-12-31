@@ -1,35 +1,35 @@
 # Performance
 
-Part of the [status](../status.md) of Boule. Measured on 2026-12-29 (commit 096d1b5), the published build with .NET 11.0.1 on linux-x64 (cloud VM, 4 vCPUs of a 2.3 GHz Xeon), against
+Part of the [status](../status.md) of Boule. Measured on 2026-12-31 (commit d8b9417), the published build with .NET 11.0.1 on linux-x64 (cloud VM, 4 vCPUs of a 2.3 GHz Xeon), against
 Ruby 4.0.10, unless a line says otherwise.
 
 Compared with YJIT (`ruby --disable-gems --yjit`). Each benchmark repeats its work and reports the fastest round, so this is the speed after warming up. Median of three runs; above 1 Boule is faster.
-Single numbers can be off by a tenth or more, because the speed of this VM varies. On 2026-12-30, commit 001411a and the older c72fb13 ran both files in turns: no difference beyond that
-(geometric means of the times 1.01 and 0.98).
+Single numbers can be off by a tenth or more, because the speed of this VM varies. In turns with the older commit c72fb13,
+`bench/language.rb` took 0.90 times as long on average, and `bench/collections.rb` 0.96 times.
 
-`bench/language.rb`, 20 benchmarks, geometric mean **1.47**:
+`bench/language.rb`, 20 benchmarks, geometric mean **1.71**:
 
 | Faster | | About the same | | Slower | |
 |---|---|---|---|---|---|
-| mandelbrot | 10.2x | calls of different `area` methods | 0.92x | fib(30) | 0.79x |
-| nbody | 5.0x | | | binary trees | 0.75x |
-| `break` out of `each` | 3.5x | | | 1000! (big Integers) | 0.59x |
-| `times` with a block | 3.4x | | | many small objects | 0.57x |
-| sieve | 2.8x | | | `Enumerator#next` | 0.51x |
-| integer hash | 2.4x | | | ordinary code inside a Fiber | 0.50x |
-| `map`, `select`, `sum` | 2.4x | | | switching Fibers | 0.43x |
-| string interpolation | 2.1x | | | | |
+| mandelbrot | 10.2x | binary trees | 0.93x | fib(30) | 0.79x |
+| nbody | 5.3x | calls of different `area` methods | 0.91x | 1000! (big Integers) | 0.78x |
+| integer hash | 4.6x | | | many small objects | 0.58x |
+| `break` out of `each` | 4.5x | | | `Enumerator#next` | 0.56x |
+| string interpolation | 4.5x | | | ordinary code inside a Fiber | 0.51x |
+| `times` with a block | 3.5x | | | switching Fibers | 0.44x |
+| `map`, `select`, `sum` | 3.1x | | | | |
+| sieve | 2.8x | | | | |
 
-`while`, String keys that are counted, `raise` with `rescue`, and appending to a String are 1.3 to 1.7 times faster. The benchmarks run one after the other in one process. That slows YJIT down in nbody, which takes it
-68 ms here and 24 ms alone; Boule takes 14 ms.
+`while`, String keys that are counted, `raise` with `rescue`, and appending to a String are 1.6 to 1.8 times faster. The benchmarks run one after the other in one process. That slows YJIT down in nbody, which takes it
+68 ms here and 24 ms alone; Boule takes 13 ms.
 
-`bench/collections.rb`, 47 benchmarks, geometric mean **1.45**; 1.25 for Strings and Arrays, 1.68 for Hashes:
+`bench/collections.rb`, 47 benchmarks, geometric mean **1.35**; 1.38 for Strings and Arrays, 1.32 for Hashes:
 
-- Much faster (over 2x): `length` of a UTF-8 String (61x), `Hash#count`, `find`, `each`, `sum`, `values`, `map` and `group_by` (2.5 to 14x), `Array#include?` (2.7x), interpolation (2.2x), reading Integer keys (2.2x)
-- Much slower (under 0.6x): `split` with a String (0.35x) and with a regex (0.48x), sorting Strings (0.42x) and Integers (0.54x), `push` and `pop` (0.43x), looking up String keys (0.53x), `Hash#each` with one parameter
-  (0.53x)
+- Much faster (over 2x): `length` of a UTF-8 String (61x), `Hash#count`, `find`, `each`, `map`, `sum` and `values` (2.1 to 7.8x), `Array#include?` (2.8x), interpolation (2.6x), `flatten` (2.3x), `upcase` and `tr` (2.3x)
+- Much slower (under 0.6x): `push` and `pop` (0.37x), `Hash#min_by` (0.37x), `split` with a String (0.40x), `Hash#merge` with a block (0.45x), sorting Strings (0.47x) and Integers (0.57x), looking up String keys (0.54x),
+  `Hash#each` with one parameter (0.56x)
 
-**Exceptions**: a `raise` that is rescued in the same method takes 0.3 us (YJIT 0.5), through 10 methods 0.7 us (0.9), through 50 methods 1.2 us (1.9). Once a file mentions `backtrace`, it
+**Exceptions** (2026-12-29, commit 096d1b5): a `raise` that is rescued in the same method takes 0.3 us (YJIT 0.5), through 10 methods 0.7 us (0.9), through 50 methods 1.2 us (1.9). Once a file mentions `backtrace`, it
 takes 7, 10 and 17 us, and 16 and 30 us through 10 and 50 methods if it also asks for the backtrace (YJIT 12 and 31), because then .NET walks the whole stack. Most errors of builtin methods, such as those of `Float("x")` and
 `fetch`, are slower as well, because .NET throws them.
 
@@ -43,7 +43,7 @@ Without dynamic PGO (`DOTNET_TieredPGO=0`, one run on 2026-12-28), `fib` takes 1
 Measured on 2026-12-29 (commit 096d1b5) on linux-arm64, a VM with 8 cores of an Apple CPU. CRuby 4.0.10, JRuby 10.1.3.1 (Ruby 4.0.9, OpenJDK 25), TruffleRuby 40.1.1
 (Oracle's native build), the last two with up to 3 GB of memory. Each benchmark runs in a process of its own, and the speed is the median of the last 40% of its time.
 Since then, `boule` lets .NET allocate [more between two collections](platforms.md#arm64) there, and [long parts and copies of Arrays](../architecture.md#core-classes) share their elements; both are
-not in these numbers.
+not in these numbers, nor are the changes of 2026-12-31, with which the 26 programs of ruby-bench took 0.88 times as long on arm64. On x64 their speed went from 0.56 to 0.70 times that of YJIT (one run of each).
 Benchmarks that had not settled ran again for up to 45 s, those of ruby-bench 90 s. The numbers above are from another machine, and of the fastest round with all benchmarks in one process, so they differ.
 
 Geometric means, YJIT = 1, higher is faster:
@@ -97,32 +97,41 @@ Of the examples in ruby/spec that CRuby passes there, not counting those of the 
 
 ## Start-up
 
-Measured on 2026-12-30 (commit 001411a) on the x64 VM. Whole process, median of 17:
+Measured on 2026-12-31 (commit d8b9417) on the x64 VM. Whole process, median of 17:
 
 | | without the cache | compiled files in the [cache](../../README.md#compile-cache) | ruby | ruby --disable-gems |
 |---|---|---|---|---|
-| `puts 1` | 70 ms | 62 ms | 41 ms | 9 ms |
-| small script | 101 ms | 77 ms | 41 ms | 9 ms |
-| 3,200 lines | 237 ms | 121 ms | 58 ms | 26 ms |
+| `puts 1` | 66 ms | 56 ms | 38 ms | 8 ms |
+| small script | 91 ms | 68 ms | 38 ms | 8 ms |
+| 3,200 lines | 214 ms | 101 ms | 54 ms | 23 ms |
 
 The cache is on by default, and saves files while the program goes on, so it can take several runs until all are in it. For programs that load 50 files or more from it, it also keeps a list of the files and
-methods that a run used, and the next run compiles these to machine code on other threads, ahead of the program. `boule -e` and standard input are not saved. That list cost small programs, too, 2 to 3 ms at their end; they no longer pay for it, which is not in the table yet.
+methods that a run used, and the next run compiles these to machine code on other threads, ahead of the program. `boule -e` and standard input are not saved.
 
 An empty .NET program takes 20 ms (this and the number of types are from 2026-12-27). More than half of the rest is .NET loading types, about 3,000 of them for `puts 1`; how to keep that small is in [architecture.md](../architecture.md#start-up). Plain `ruby` loads
 RubyGems at every start. Boule has a smaller `Gem` and only loads the rest when a program asks for it, which is part of the difference to `--disable-gems`.
 
-What `require` adds, median of 15, with `ruby --disable-gems` in brackets: `date` 8 ms (0.1), `erb` 12 (3), `Pathname` 14 (built in), `socket` 20 (3), `json` 26 (2), `ffi` 28, `yaml` 30 (8), `fiddle` 36,
-`ripper` 47 (5), `openssl` 48 (19), `optparse` with `uri` 51 (14), `net/http` 111 (32), `prism` 168 (28; without native code, which would take 62 MB more). `ffi` and `fiddle` were not in the Ruby that this was compared with.
+What `require` adds, median of 15, with `ruby --disable-gems` in brackets: `date` 7 ms (0.1), `erb` 12 (2), `Pathname` 14 (built in), `socket` 17 (3), `prism` 20 (27), `json` 26 (2), `ffi` 27, `yaml` 27 (8), `fiddle` 33,
+`openssl` 38 (18), `ripper` 41 (4), `optparse` with `uri` 48 (14), `net/http` 101 (31). `ffi` and `fiddle` were not in the Ruby that this was compared with.
 
-The [gems that count as installed](standard-library.md) have no native code. `boule irb` shows its prompt after 1.7 s, or 1.2 s with `IRB_COMPLETOR=regexp`, which
-completes without types (CRuby 0.2 s). Code with thousands of strings for `class_eval` starts slowest, as each is compiled when it runs: `require "rss"` takes 4.0 s (CRuby 0.3).
+The [gems that count as installed](standard-library.md) and `prism` have native code only for what `irb` uses, as all of it would take over 200 MB. `boule irb` shows its prompt after 0.6 s,
+or 0.4 s with `IRB_COMPLETOR=regexp`, which completes without types (CRuby 0.2 s). Code with thousands of strings for `class_eval` starts slowest, as each is compiled when it runs: `require "rss"` takes 3.8 s (CRuby 0.2).
 
-A new Rails app starts in 4 to 5 s, from the third time on: [Rails](../gems.md#concurrent-ruby-and-rails).
+A new Rails app starts in about 4 s, but in 8 s the first time after `boule bundle install`: [Rails](../gems.md#concurrent-ruby-and-rails).
 
 With `dotnet boule.dll` instead of the published build, `puts 1` took 122 ms on a linux-arm64 machine where the published build took 39 ms (2026-12-27).
 
 An error message costs more the first time, because `did_you_mean`, `error_highlight` and `syntax_suggest` are only loaded then: a program that ends with a NoMethodError takes about 0.1 s longer than an
 empty one (CRuby 0.03), and one with a syntax error about 0.38 s longer (CRuby 0.07).
+
+## Memory
+
+.NET lets a program allocate more between two collections if the processor has a large cache, which servers often have. Boule limits that to 16 MB. On a server with a cache of 504 MB, ten larger programs need 0.45 times as much memory with it,
+in about the same time on average. A Rails server needs 690 to 740 MB instead of 845 there, and the slowest of 100 requests is faster (68 instead of 110 ms), but it answers 15 to 20% fewer requests in a second. Programs that keep many
+objects for a while are slower, up to 3 times. `DOTNET_GCGen0MaxBudget=0` in the environment turns the limit off. With a cache of 32 MB or less nearly nothing changes. More in [architecture.md](../architecture.md#the-size-of-the-youngest-generation).
+
+Objects of 85 KB to 4 MB, such as long Strings, are no longer collected together with the oldest ones. Programs that make many of them are faster, but one that does little else than keep them took 1.2 to 2.5 times as long
+([large objects](../architecture.md#large-objects)).
 
 ## Things that were tried and rejected
 

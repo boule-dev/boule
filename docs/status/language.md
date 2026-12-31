@@ -4,7 +4,7 @@ Part of the [status](../status.md) of Boule. Differences from CRuby 4.0.10.
 
 ## Language, eval and bindings
 
-- Syntax errors and warnings follow CRuby, but without colours on a terminal. A Symbol literal whose interpolated parts are all literals is only checked when it runs. There is no
+- Syntax errors and warnings follow CRuby. A Symbol literal whose interpolated parts are all literals is only checked when it runs. There is no
   deprecation warning for a String literal that is changed
 - `block_given?` works only under its own name, not through `alias`, `send` or `Kernel.block_given?`
 - Code for `eval`, `instance_eval` and the like sees no local variables if only running the program tells that it is code: `send(name, code)` with a name that is not a literal, or an alias of `eval`
@@ -34,8 +34,9 @@ Part of the [status](../status.md) of Boule. Differences from CRuby 4.0.10.
 - A constant after `deprecate_constant` warns once for each line that uses it, where CRuby warns once for each place in the line
 - After 0.1.0-preview.2, methods, blocks and files can have any length, but only 65,535 variables that blocks or `binding` use; more are a StandardError (TypeLoadException). Code nested more than about 22,000 levels deep is a
   SystemStackError when it is loaded
-- A recursion that never ends gets deeper than in CRuby before its SystemStackError, 200,000 levels and more if the method is short. That takes 0.1 to 0.2 s for ordinary methods (1.5 s in 0.1.0-preview.2), but up to about 4 s through blocks of
-  `sort` and `Hash.new` or `map(&method(:x))`, 2 s in a Fiber, and longer if the methods make many objects
+- A recursion that never ends gets deeper than in CRuby before its SystemStackError, but at most about 100,000 methods deep. Methods that Boule has in C# count as well, so through blocks of `sort` it is about 11,000 levels. Methods with hundreds of
+  local variables get less deep, and so do Threads. The error mostly comes within a second, which took several seconds in 0.1.0-preview.2. In a Fiber
+  it takes over a minute if the recursion goes through a block of `sort` or through `inspect`. Through a block that a .NET method calls, it can end the program instead, for example in the comparison of a `List<T>.Sort`
 - With `-w`, a block that may be ignored gets a warning although a method of the same name uses its block, if that one is in another file and never defined. CRuby shows none then
 - Implicit conversions, `==`, `hash` and the like of the program are now and then called once more or once less than in CRuby, for example by `grep`, `tally` and `divmod`
 
@@ -74,7 +75,7 @@ except in files that mention `TracePoint`, where blocks at the top level are slo
 
 ## The command
 
-- It takes the options of `ruby` except `-i`, `-y`, `--dump` and `--copyright`. For `-i`, `ARGF.inplace_mode=` works
+- It takes the options of `ruby` except `-y`, `--dump` and `--copyright`
 - `--debug` is Boule's own, for debuggers; `-d` sets `$DEBUG`, but does not show each exception
 - Options for CRuby's JIT are ignored, also wrong ones
 - A few errors that come before the program runs start with its name instead of `boule:`
