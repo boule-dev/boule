@@ -65,3 +65,22 @@ p other
 ### queue_timeout_converted_once
 class Late < Numeric; def initialize(q) = @q = q; def to_f = (puts "to_f"; Thread.new { @q.size }.value; 0.0); end
 q = SizedQueue.new(1); q << 1; p q.push(2, timeout: Late.new(q)); q.clear; p q.pop(timeout: Late.new(q))
+### thread_regexp_literals
+# a Regexp literal is one object, also if several threads come to it for the first time at once
+def several(code)
+  100.times.count do |i|
+    o = Object.new
+    o.instance_eval(code.sub("0", i.to_s.encode(code.encoding)))
+    go = false
+    threads = 4.times.map { Thread.new { Thread.pass until go; o.rx } }
+    go = true
+    threads.map { _1.value.object_id }.uniq.size > 1
+  end
+end
+p several("def self.rx = /a0b/"), several("def self.rx = /あ0/".encode("EUC-JP")), several('def self.rx = /a#{0}b/o')
+# and in a Fiber
+def rx = /xa/
+def ro = /xb#{1}/o
+def ry = [1].each { return /xc/ }
+first = [rx, ro, ry]
+p first.zip(Fiber.new { [rx, ro, ry] }.resume).map { |a, b| a.equal?(b) }
