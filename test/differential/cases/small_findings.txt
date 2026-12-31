@@ -57,3 +57,23 @@ class E2 < E1; def to_s = "own\xff"; end
   p E1.new(text).inspect.bytes rescue p $!.class
 end
 p E1.new(5).inspect, E1.new(nil).inspect, E1.new.inspect, E2.new.inspect
+### datetime_when_date_is_replaced
+require "date"
+class << Date # as the gem timecop does
+  %i[parse strptime iso8601 xmlschema jisx0301].each do |name|
+    alias_method :"old_#{name}", name
+    define_method(:"new_#{name}") { |*a| [:new, name, __send__(:"old_#{name}", *a)] }
+    alias_method name, :"new_#{name}"
+  end
+end
+class << DateTime
+  alias_method :old_parse, :parse
+  def new_parse(*a) = [:new_too, old_parse(*a)]
+  alias_method :parse, :new_parse
+end
+p DateTime.parse("2020-01-02T03:04:05+09:00"), DateTime.parse("H31.04.30T01:02", true, Date::GREGORIAN), DateTime.parse
+p DateTime.strptime("2020-01-02 03:04", "%F %R"), DateTime.strptime, DateTime.iso8601("2020-W10-1T01:02:03Z"), DateTime.iso8601
+p DateTime.xmlschema("2020-01"), DateTime.xmlschema, DateTime.jisx0301("H31.04.30T01:02:03+09:00"), DateTime.jisx0301
+p Date.parse("2020-01-02"), Date.strptime("2020-01-02", "%F")
+[-> { DateTime.iso8601("x") }, -> { DateTime.strptime("x") }, -> { DateTime.xmlschema("1" * 200) }, -> { DateTime.jisx0301(5) }].each { |f| p f.call rescue p $!.class, $!.message }
+p DateTime.iso8601("2020-01-01" + " " * 200, limit: nil) rescue p $!.class
