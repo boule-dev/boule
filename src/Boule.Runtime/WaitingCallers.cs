@@ -10,6 +10,7 @@ namespace Boule.Runtime;
 /// <param name="Scheduled">From the Fiber.</param>
 sealed record CallStack(StackTrace Running, List<Exception> Waiting, ScheduledCall Scheduled)
 {
+    internal readonly (FrameInfo, int)[] Steps = InterpFrame.Top == null ? [] : [.. InterpFrame.All()];
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static CallStack Now() => new(new StackTrace(false), RT.CurFiber?.Suspended is { } body ? WaitingCallers.Of(body) : null, RT.CurFiber?.Scheduled);
 

@@ -99,7 +99,7 @@ public static class CompileCache
     }
 
     /// <param name="place">Becomes null if nothing is to be saved there.</param>
-    public static Code Load(ref string place, byte[] source)
+    public static Code Load(ref string place, byte[] source, string file)
     {
         if (!canLoad)
             return null;
@@ -109,6 +109,8 @@ public static class CompileCache
                 return null;
             if (new FileInfo(place).Length > 0 && File.ReadAllBytes(place + ".src").AsSpan().SequenceEqual(source))
             {
+                if ((Interp.Level & 2) != 0 && (file != Backtrace.MainFile || (Interp.Level & 8) != 0) && File.Exists(place + ".defs"))
+                    return Interp.FromCache(place, source, file);
                 var top = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(place).GetType("top");
                 UsedCode.Note(top);
                 StartCode.Loaded();
@@ -279,7 +281,11 @@ public static class CompileCache
         var output = new MemoryStream();
         try
         {
+            bool steps = (Interp.Level & 2) != 0 && Interp.OkFile(root);
+            Interp.Noted = steps ? [] : null;
             Compiler.CompileTo(root, file, output, Path.GetFileNameWithoutExtension(place));
+            if (steps)
+                File.WriteAllLines(place + ".defs", Interp.Noted.Select(d => d.Key + " " + d.Value));
             return output.ToArray();
         }
         catch (Exception) // most often NotSupportedException. Whatever it is, a program can compile the file

@@ -236,22 +236,31 @@ public sealed class Compiler
         if (file == Backtrace.MainFile)
             main = (src, wrap, encoding);
         var p = WantsSymbols || RT.WantsProbesIn(file) || CoveredFile.IsSetUp ? null : CompileCache.PlaceFor(src, file, wrap, encoding);
-        if (p != null && CompileCache.Load(ref p, src) is { } saved)
+        if (p != null && CompileCache.Load(ref p, src, file) is { } saved)
         {
             Hit = true;
             return SavedUnit.WithSource(saved, () => (src, 1));
         }
         var w = System.Diagnostics.Stopwatch.StartNew();
         var root = Loader.Parse(src, file, encoding: encoding, types: ChecksTypes(file), wrap: wrap);
+        bool keptTop = false;
         if (file == Backtrace.MainFile)
         {
             if (root.Data >= 0)
                 RT.DefineData(src, root.Data);
             if (KeepTopLevel(root, src))
-                p = null;
+                (p, keptTop) = (null, true);
         }
         ParseMs += w.Elapsed.TotalMilliseconds;
         var counts = CoveragePlan.For(root, file);
+        if (counts == null && wrap == 0 && (Interp.Level & 2) != 0 && (file != Backtrace.MainFile || (Interp.Level & 8) != 0 && !keptTop) && Interp.OkFile(root))
+        {
+            if (root.WantsTraces)
+                RT.NeedTraces();
+            if (p != null && !root.HasWarned && root.Data < 0)
+                CompileCache.Save(new(p, src, file, wrap, encoding));
+            return Interp.Top(root, file, null, null);
+        }
         if (counts == null && CompileWithSymbols(root, src, file) is { } withSymbols)
             return withSymbols;
         w.Restart();
@@ -263,6 +272,8 @@ public sealed class Compiler
             CompileCache.Save(new(p, src, file, wrap, encoding));
         return c;
     }
+
+    internal Interp Stepper;
 
     // Lazy units: a def is registered as (AST, module) and only turned into IL when a call site first resolves to it.
     sealed class Mod
@@ -4015,7 +4026,9 @@ sealed partial class Fn
                     K(new AstUnit(C, x, Compiler.DefLabel(x, s), place, C.IsRefined(x), C.NeedsProbes(x)));
                 else
                 {
-                    Str(C.SubUnit(x, Compiler.DefLabel(x, s), place));
+                    var unit = C.SubUnit(x, Compiler.DefLabel(x, s), place);
+                    Boule.Verneuil.Interp.Note(x, unit);
+                    Str(unit);
                     g.Emit(Ldtoken, C.KT);
                     I(
                         C.File == FrameInfo.Prelude ? SavedUnit.NotImportable
@@ -8475,22 +8488,30 @@ sealed partial class Fn
 /// <summary>A def that has been parsed but not yet compiled.</summary>
 public sealed class AstUnit(Compiler compiler, DefNode def, string label, string place, bool refined, bool probes = false) : LazyUnit
 {
-    protected override Code Load() => Compiler.CompileUnit(compiler, def, label, place, refined, probes);
+    protected override Code Load()
+    {
+        if ((Interp.Level & 4) != 0 && !probes && !refined && compiler.File != FrameInfo.Prelude && !RT.WantsProbes && Interp.OkMethod(def))
+        {
+            var i = compiler.Stepper ??= Interp.For(compiler);
+            return new InterpMethod { I = i, D = def, Info = new FrameInfo(i.File, place == null ? label : def.name, null) { Interpreted = true }, Compile = () => Compiler.CompileUnit(compiler, def, label, place, refined, probes) };
+        }
+        return Compiler.CompileUnit(compiler, def, label, place, refined, probes);
+    }
 
-    protected override Signature Signature =>
+    protected internal override Signature Signature =>
         compiler.File == FrameInfo.Prelude ? null
         : signature ??= new(compiler.File, def.Line, Compiler.WordsOf(def), def.LastLine, probes ? Compiler.EventsIn(def, CoveragePlan.LinesOf(def)) : null) { Covered = compiler.Counts?.MethodOf(def) };
 
     Signature signature;
 
-    protected override bool WantsProbes => compiler.Probes;
+    protected internal override bool WantsProbes => compiler.Probes;
 
-    protected override LazyUnit ForTracePoint() =>
+    protected internal override LazyUnit ForTracePoint() =>
         probes ? this
         : compiler.InPrelude ? null
         : new AstUnit(compiler.WithProbes(), def, label, place, refined, true);
 
-    protected override LazyUnit ForRefinements() => refined ? this : new AstUnit(compiler, def, label, place, true, probes);
+    protected internal override LazyUnit ForRefinements() => refined ? this : new AstUnit(compiler, def, label, place, true, probes);
 }
 
 /// <summary>The block of a call that has become a loop, not yet compiled.</summary>
@@ -8586,6 +8607,12 @@ public sealed class CompilerHost : ICompilerHost
             return null;
         }
         Proc code;
+        if (known == null && counts == null && (Interp.Level & 1) != 0 && !(keep && root.locals.Length > 0) && binding.Home.Refs == null && !RT.WantsProbes && Interp.OkFile(root))
+        {
+            if (root.WantsTraces)
+                RT.NeedTraces();
+            return Interp.Eval(root, file, binding, via, around.N is DefNode);
+        }
         lock (typeof(Compiler))
             code = Compiler.CompileEval(root, file, binding, via, keep, known?.Use, VariablesAt, counts, ForDebugger(source, line));
         known?.Keep(code, binding.Extends);

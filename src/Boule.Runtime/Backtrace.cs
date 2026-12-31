@@ -139,7 +139,8 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     }
 
     /// <summary>A method in C#, where one Call method may call another.</summary>
-    public bool Builtin => lines == null;
+    public bool Builtin => lines == null && !Interpreted;
+    public bool Interpreted;
 
     /// <summary>Code given to eval</summary>
     public bool InEval;
@@ -260,6 +261,8 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     /// <summary>The blocks around an offset that are part of this body, innermost first.</summary>
     internal IEnumerable<InlineBlock> BlocksAt(bool isAsync, int offset)
     {
+        if (Interpreted)
+            yield break;
         if (Volatile.Read(ref sync) == null)
             Decode();
         int at = -1;
@@ -275,6 +278,8 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
 
     public int LineAt(bool isAsync, int offset)
     {
+        if (Interpreted)
+            return offset;
         if (Volatile.Read(ref sync) == null)
             Decode();
         var t = isAsync ? async : sync;
@@ -291,6 +296,8 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     /// <summary>The number of the node with the call at an offset, 0 if it is not known.</summary>
     internal int NodeAt(bool isAsync, int offset)
     {
+        if (Interpreted)
+            return 0;
         if (Volatile.Read(ref sync) == null)
             Decode();
         int node = 0;
@@ -389,6 +396,7 @@ public sealed class Trace : RBasic
         var own = new List<Backtrace.Entry>();
         foreach (var e in each)
         {
+            InterpFrame.Asked = e;
             var part = e is RubyError error ? error.Entries() : Backtrace.Raw(new(new(e, false), null, null), true);
             if (own.Count == 0)
                 own = part;
@@ -514,6 +522,7 @@ public static class Backtrace
     {
         var (st, waiting, scheduled) = stack;
         var r = new List<Entry>();
+        var steps = InterpFrame.Frames(fromException, stack.Steps);
         int dispatchers = 0;
         bool seam = false,
             inPiece = false; // then the next frame of the same body is what called the piece
@@ -521,6 +530,11 @@ public static class Backtrace
         {
             var m = f.GetMethod();
             var t = m?.DeclaringType;
+            if (t == typeof(InterpFrame) && m.Name == "Run" && steps.MoveNext() && below == null && steps.Current is var (at, line))
+            {
+                r.Add(new(at, null, false, line));
+                continue;
+            }
             if (below != null)
             {
                 if (t == typeof(RT) && m.Name == below)
