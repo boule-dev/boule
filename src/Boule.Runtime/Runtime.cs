@@ -1849,8 +1849,21 @@ public sealed class CodeProc : BN
     [MethodImpl(256)]
     Code Target(Value r)
     {
-        var m = active == null ? Look(site, r) : LookOn(site, r, active, null);
+        var m = active != null ? LookOn(site, r, active, null) : Look(site.Many ? OwnSite() : site, r);
         return m.V == Vis.Protected ? NotCallable(r, site.Name, m) : m;
+    }
+
+    int calls;
+
+    /// <summary>
+    /// When the site that the blocks of a symbol share sees many classes, a block that is called often gets one of its own, as it may see only a few.
+    /// For others that would take longer than it saves.
+    /// </summary>
+    Site OwnSite()
+    {
+        if (!site.Owned && ++calls > 32)
+            site = Site.OfObject(site.Name, false);
+        return site;
     }
 
     (Value, Value[]) Split(Value[] a)
@@ -2911,10 +2924,10 @@ public sealed class Site
     internal bool Filled;
 
     /// <summary>
-    /// Set if this belongs to an object and not to compiled code, which stays for ever. RT then only knows it by this, or it would keep the object, and the class
+    /// It belongs to an object and not to compiled code, which stays for ever. RT then only has weak references to it, or it would keep the object, and the class
     /// that was called here last with all its methods.
     /// </summary>
-    internal WeakReference<Site> Owned;
+    internal bool Owned;
 
     /// <summary>More classes come here than an Entry can remember, so the methods of others are looked up in the classes. That takes no lock.</summary>
     internal volatile bool Many;
@@ -2938,12 +2951,13 @@ public sealed class Site
     }
 
     /// <summary>For the calls that an object makes, such as those of a class to initialize.</summary>
-    internal static Site OfObject(string name, bool fcall)
-    {
-        var s = new Site { Name = name, Fcall = fcall };
-        s.Owned = new(s);
-        return s;
-    }
+    internal static Site OfObject(string name, bool fcall) =>
+        new()
+        {
+            Name = name,
+            Fcall = fcall,
+            Owned = true,
+        };
 
     [CompiledCode(1)]
     public Site(string name, bool fcall, bool vcall, bool fresh)
@@ -3296,7 +3310,7 @@ public static partial class RT
                 all.RemoveAll(static w => !w.TryGetTarget(out _));
                 most = Math.Max(16, 2 * all.Count);
             }
-            all.Add(s.Owned);
+            all.Add(new(s));
         }
 
         public void Reset(bool unfill)
@@ -4656,7 +4670,7 @@ public static partial class RT
             if (!s.Reg)
             {
                 s.Reg = true;
-                if (s.Owned != null)
+                if (s.Owned)
                 {
                     if (!ownedSites.TryGetValue(s.Name, out var owned))
                         ownedSites[s.Name] = owned = new();
@@ -4680,7 +4694,7 @@ public static partial class RT
                 if (!s.Filled)
                 {
                     s.Filled = true;
-                    if (s.Owned != null)
+                    if (s.Owned)
                         filledOwned.Add(s);
                     else
                         filledSites.Add(s);
