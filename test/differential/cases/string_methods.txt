@@ -270,3 +270,69 @@ begin; "a".freeze << 98; rescue => e; p e.class, e.message; end
 class Odd < String; end
 p (Odd.new("a") << 98).class
 all = +""; 4.times.map { |i| Thread.new { 5000.times { all << 97 + i } } }.each(&:join); p all.size, all.chars.tally.sort
+### interpolation_few_parts
+# "#{}" with 2 to 6 parts: encodings, errors, numbers, own to_s, and results that can be changed.
+names = %w[UTF-8 US-ASCII BINARY EUC-JP Shift_JIS ISO-8859-1]
+texts = ["", "ab", "\xE9".b, "\u00E9".b, "abcd", "abcdefghi" * 9]
+all = names.product(texts).map { |n, t| t.b.force_encoding(n) }.select { _1.encoding != Encoding::US_ASCII || _1.ascii_only? } + [0, -5, 2**62, -2**63, 2**64, 1.5, nil, :sym, :"\u00E9", [1]]
+seen = []
+try = ->(&b) { seen << (b.call.then { |r| [r.encoding.name, r.b, r.frozen?, r.valid_encoding?, r.ascii_only?] } rescue [$!.class.name, $!.message]) }
+all.each do |a|
+  try.() { "#{a}" }
+  try.() { "x#{a}" }
+  try.() { "#{a}x" }
+  try.() { "\u00E9#{a}" }
+  try.() { "x#{a}y" }
+  all.each do |b|
+    try.() { "#{a}#{b}" }
+    try.() { "#{a}-#{b}" }
+    try.() { "-#{a}-#{b}" }
+    try.() { "-#{a}-#{b}-" }
+    try.() { "-#{a}-#{b}-#{a}" }
+  end
+end
+p seen.size, seen.uniq.size
+seen.each_slice(250) { p _1.map(&:inspect).join.sum(32) }
+# only ASCII before other characters, then ASCII again: they decide the encoding
+[2, 300].each do |n|
+  others = [("\xE9" * n).b, ("\xA4\xA2" * n).dup.force_encoding("EUC-JP"), ("\x82\xA0" * n).dup.force_encoding("Shift_JIS")]
+  others.each do |o|
+    [("x#{o}y"), "<b>#{o}</b>", "#{1}#{o}#{2}", "x#{o}#{o}y", "x#{o}y#{3}z#{o}"].each { |r| p [r.encoding, r.bytesize, r.valid_encoding?, r.b.sum] }
+    p ("x#{o}\u00E9" rescue $!.class), ("\u00E9#{o}y" rescue $!.class), ("x#{o}y#{others[0]}" rescue $!.class)
+  end
+end
+wide = "ab".encode("UTF-16LE")
+p "#{wide}#{wide}", "#{wide}#{wide}#{wide}", ("a#{wide}" rescue $!.message), ("#{wide}#{wide}a" rescue $!.message)
+s = "a#{1}b"
+s << "\u00E9" << 2.to_s
+p s, s.encoding, "a#{1}b", "#{1}#{2}".encoding, "#{s}#{s}"
+class Loud
+  def initialize(s) = @s = s
+  def to_s = (@s << "!"; @s)
+end
+t = +"t"
+p "#{t}#{Loud.new(t)}", "#{t}#{Loud.new(t)}#{t}", "#{Loud.new(t)}#{t}#{Loud.new(t)}", "<#{t}#{t}#{Loud.new(t)}>"
+class Odd; def to_s = 5; end
+p "x#{Odd.new}y".sub(/0x\h+/, ""), ("a#{raise "no"}b" rescue $!.message)
+def early = "a#{return 7}b"
+p early, [1, 2].map { |i| "#{i}#{next 9 if i == 1}" }
+p Fiber.new { "a#{Fiber.yield(1)}b#{Fiber.yield(2)}" }.then { |f| [f.resume, f.resume("x"), f.resume(:y)] }
+class Integer; alias old_to_s to_s; def to_s(*) = "I"; end
+p "a#{1}b", "#{1}#{2}", "#{1}#{2}#{3}#{4}"
+class Integer; alias to_s old_to_s; end
+p "a#{1}b"
+### interpolation_threads
+# Other threads change the parts: each result has whole contents.
+part = +"aaaa"
+stop = false
+writer = Thread.new { i = 0; until stop; part.replace((i += 1).odd? ? "aaaa" : "bbbbbbbbbbbb"); end }
+bad = 0
+50_000.times do
+  bad += 1 unless "<#{part}>".match?(/\A<(aaaa|b{12})>\z/)
+  bad += 1 unless "#{part}#{1}".match?(/\A(aaaa|b{12})1\z/)
+  bad += 1 unless "<#{part}|#{part}>".match?(/\A<(aaaa|b{12})\|(aaaa|b{12})>\z/)
+  bad += 1 unless "<#{part}|#{part}|#{2}>".match?(/\A<(aaaa|b{12})\|(aaaa|b{12})\|2>\z/)
+end
+stop = true
+writer.join
+p bad

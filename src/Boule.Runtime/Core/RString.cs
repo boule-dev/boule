@@ -413,6 +413,71 @@ public sealed class RString : RShared
 
     static bool SameKind(RString a, RString b) => ReferenceEquals(a.Enc, b.Enc) || a.L == 0 || a.Ascii && b.Ascii;
 
+    // For "#{}", if its parts are Strings and Integers that fit together: PartLength of each, then PutPart of each, then OfParts.
+
+    /// <summary>How many bytes a part takes, about: another thread may be changing it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static long PartLength(Value v) => v.O == null ? LengthOf(v.N) : Unsafe.As<RString>(v.O).L;
+
+    /// <summary>
+    /// Writes a part and returns where the next one goes, or a negative number if it is not so simple: an encoding does not contain ASCII, there
+    /// are other characters in two encodings, or another thread changes the part.
+    /// </summary>
+    /// <param name="number">The encoding so far: US-ASCII at first, then that of the first String in another one, or of the first with other characters.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int PutPart(byte[] all, int at, Value v, ref byte number)
+    {
+        if (at < 0)
+            return at;
+        if (v.O == null)
+            return PutDigits(all, at, v.N);
+        var t = Unsafe.As<RString>(v.O);
+        if (!t.IsStable(out int seen))
+            return -1;
+        var from = t.B;
+        int length = t.L;
+        if (t.encoding != number && !t.Joins(all.AsSpan(0, at), ref number) || (uint)length > (uint)from.Length || length > all.Length - at)
+            return -1;
+        if (length <= 8)
+            for (int i = 0; i < length; i++)
+                all[at + i] = from[i];
+        else
+            Buffer.BlockCopy(from, 0, all, at, length);
+        return t.Unchanged(seen) ? at + length : -1;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int PutDigits(byte[] all, int at, long n) =>
+        System.Buffers.Text.Utf8Formatter.TryFormat(n, all.AsSpan(at), out int length) ? at + length : -1;
+
+    bool Joins(ReadOnlySpan<byte> before, ref byte number)
+    {
+        if (encoding != 0 && !Enc.AsciiCompatible)
+            return false;
+        if (number != REnc.Ascii.Number)
+        {
+            if (System.Text.Ascii.IsValid(Raw))
+                return true;
+            // only ASCII before, as in "x#{binary}": this part decides, unless it is US-ASCII with wrong bytes
+            if (before.IsEmpty || encoding == REnc.Ascii.Number || !System.Text.Ascii.IsValid(before))
+                return false;
+        }
+        number = encoding;
+        return true;
+    }
+
+    /// <returns>Null if a part did not fit.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static RString OfParts(byte[] all, int end, byte number) => end == all.Length ? new(all) { encoding = number } : null;
+
+    static int LengthOf(long n)
+    {
+        int length = n < 0 ? 2 : 1;
+        for (ulong rest = n < 0 ? 0 - (ulong)n : (ulong)n; rest >= 10; rest /= 10)
+            length++;
+        return length;
+    }
+
     /// <summary>The digits of an Integer, in US-ASCII.</summary>
     internal static RString Digits(long n)
     {

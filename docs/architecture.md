@@ -193,7 +193,7 @@ Every method and block becomes a sealed class that overrides `Raw0..3/RawN` **an
 - Copy arguments and other small arrays with `RT.Copied` and `RT.Joined`, not with `a[1..]` or `[.. a, .. b]`. .NET copies references with a call
   that takes longer than a few elements, and in its last tier 100 ns and more on some processors.
 - In `"#{a}#{b}"` the `to_s` of `a` is due before `b` is evaluated. So `RT.PartOrFail` follows each value, unless all later ones are literals, `self` or local variables that no block or
-  eval can change. An instance variable is not enough, as that `to_s` can set it. `RT.StrCatOrFail` calls the ones that are left, and only then reads the contents, because a `to_s` can also change a String before it.
+  eval can change. An instance variable is not enough, as that `to_s` can set it. `RT.StrCatOrFail` calls the ones that are left, and only then reads the contents, because a `to_s` can also change a String before it. With two to four parts, `RT.StrCat2OrFail` and the like do that without an array for them.
 - `case` with Integers, Symbols and Strings as literals finds the branch in a table (`CaseTable`), and then jumps there with the IL instruction `switch`. Such values in a
   row, perhaps of several branches, make one table (`LiteralRun`); what is between them is compared in its turn. The code that compares one after the other follows.
   It runs if `RT.FindCase` returns -1: a class of literals has another `===`, or the object is one whose `==` could be called. Code with refinements has no tables.

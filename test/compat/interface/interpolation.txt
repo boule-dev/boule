@@ -1,2 +1,5 @@
 static Boule.Runtime.RT.NeedsText(Boule.Runtime.Value) : System.Boolean
 static Boule.Runtime.RT.PartOrFail(Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.StrCat2OrFail(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.StrCat3OrFail(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.StrCat4OrFail(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
