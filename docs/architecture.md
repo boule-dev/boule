@@ -913,7 +913,7 @@ the mark functions of the extensions. Boule can do the second, but not the first
 - **`NativeMemoryUse`** counts what `xmalloc` hands out. .NET sees only a small object that owns a large struct and would collect far too late.
 - **`ExtensionCode`** goes with every function pointer. Extensions that are compiled to IL each have their own numbers for functions.
 
-`BOULE_CAPI_STRESS=1` collects after every call, which finds objects that are not kept. `test/capi` runs random programs that use objects as C does, with one
+`BOULE_CAPI_STRESS=1` collects after every call, which finds objects that are not kept, and ends the process if a VALUE is converted without the lock of C. `test/capi` runs random programs that use objects as C does, with one
 and several threads.
 
 ## C extensions

@@ -33,11 +33,14 @@ public static unsafe partial class Api
                 throw Err(CTypeError, $"superclass mismatch for class {Full(scope, name)} ({c.Super.Real().Name} is given but was {super.Name})"); // CRuby has them the wrong way round
             return ToC(old);
         }
-        using var _ = new Outside();
-        var made = NewClass(null, super, super == null);
-        SetConstant(scope, name, made);
-        if (super != null)
-            Inherited(made);
+        RClass made;
+        using (new Outside())
+        {
+            made = NewClass(null, super, super == null);
+            SetConstant(scope, name, made);
+            if (super != null)
+                Inherited(made);
+        }
         Handles.KeepForever(made); // C has it in a variable, as in CRuby
         return ToC(made);
     }
@@ -389,9 +392,10 @@ public static unsafe partial class Api
 
     public static void rb_error_frozen_object(long v)
     {
+        var o = ToRuby(v);
         RubyError error;
         using (new Outside())
-            error = FrozenErr(ToRuby(v));
+            error = FrozenErr(o);
         throw error;
     }
 
@@ -551,9 +555,10 @@ public static unsafe partial class Api
 
     public static long rb_ary_concat(long a, long b)
     {
+        var given = ToRuby(b);
         RArray more;
         using (new Outside())
-            more = ToAry(ToRuby(b));
+            more = ToAry(given);
         Writable(Array(a)).Push(more.ToArray());
         return a;
     }
@@ -562,22 +567,28 @@ public static unsafe partial class Api
 
     public static long rb_obj_dup(long v)
     {
+        var o = ToRuby(v);
         using (new Outside())
-            return ToC(DupV(ToRuby(v)));
+            o = DupV(o);
+        return ToC(o);
     }
 
     public static long rb_obj_clone(long v)
     {
+        var o = ToRuby(v);
         using (new Outside())
-            return ToC(Clone(ToRuby(v), Nil));
+            o = Clone(o, Nil);
+        return ToC(o);
     }
 
     public static long rb_any_to_s(long v) => ToC(new RString(AnyS(ToRuby(v))));
 
     public static long rb_obj_method(long v, long name)
     {
+        var (o, called) = (ToRuby(v), ToRuby(name));
         using (new Outside())
-            return ToC(MethodOf(ToRuby(v), ToRuby(name), false, null));
+            o = MethodOf(o, called, false, null);
+        return ToC(o);
     }
 
     public static int rb_obj_method_arity(long v, long id) => (int)rb_num2int(Invoke(rb_obj_method(v, rb_id2sym(id)), "arity"));
@@ -648,6 +659,7 @@ public static unsafe partial class Api
         var all = new Value[n];
         for (int i = 0; i < n; i++)
             all[i] = RSymbol.Get(Text(((long*)members)[i]));
+        var into = scope != 0 ? Module(scope) : CObject;
         RClass made;
         using (new Outside())
         {
@@ -655,7 +667,7 @@ public static unsafe partial class Api
             foreach (var member in all)
                 Send(made, "remove_method", member, RSymbol.Get(((RSymbol)member.O).Name + "="));
             if (name != 0)
-                SetConstant(scope != 0 ? Module(scope) : CObject, Text(name), made);
+                SetConstant(into, Text(name), made);
         }
         if (name != 0)
             Handles.KeepForever(made);

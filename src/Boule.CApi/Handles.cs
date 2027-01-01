@@ -242,6 +242,8 @@ static unsafe class Handles
     [MethodImpl(256)]
     internal static byte* Of(RBasic o)
     {
+        if (ChecksLock)
+            CheckLock();
         var slot = Find(o);
         if (slot == null)
             slot = Add(o);
@@ -253,12 +255,21 @@ static unsafe class Handles
     [MethodImpl(256)]
     internal static RBasic Object(ulong value)
     {
+        if (ChecksLock)
+            CheckLock();
         var o = Target((byte*)value);
         if (o is null)
             Gone(value);
         if (o is DataObject || RT.Threads) // with threads, `passed` has to know what C uses
             Hold(o, (byte*)value);
         return o;
+    }
+
+    /// <summary>Also a program with one thread, which takes no lock, shows with this where the API converts a VALUE inside an Outside.</summary>
+    static void CheckLock()
+    {
+        if (!InC && marks == null)
+            Environment.FailFast("a VALUE is converted while other threads may be in C");
     }
 
     static void Gone(ulong value) =>
@@ -460,8 +471,11 @@ static unsafe class Handles
     static int recentLimit = 4096,
         slotLimit = LeastSlots;
 
+    /// <summary>For tests: check that nothing here is used while other threads may be in C. .NET compiles the checks away if it is false.</summary>
+    static readonly bool ChecksLock = Environment.GetEnvironmentVariable("BOULE_CAPI_STRESS") == "1";
+
     /// <summary>For tests: look at everything after every call.</summary>
-    internal static bool Stress = Environment.GetEnvironmentVariable("BOULE_CAPI_STRESS") == "1";
+    internal static bool Stress = ChecksLock;
 
     /// <summary>Addresses of variables of C, from rb_gc_register_address.</summary>
     static readonly List<nint> variables = [];
