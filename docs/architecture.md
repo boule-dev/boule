@@ -392,10 +392,12 @@ instructions for most of these, too.
 - The elements and the argument are evaluated first, in Ruby's order. Then `OrderOf`, `EqualTo` or `HashOfElements` looks at them. These know only
   numbers, Symbols, Strings, `nil`, `true` and `false`, and never call a method of the program. For anything else, and for NaN, they give up, and an
   ordinary call follows, with an Array of the values that are there already. So errors, backtraces and own methods are as without this.
+- `max` and `min` differ there: CRuby's instruction asks each new element about the best so far, and `Array#max` the other way round. So `__minmax` follows
+  instead of `max`, unless the elements are constants (`AsksNewElements`) or Array has its own `max` (`MaxIsPlain`). That goes for longer literals, too.
 - `HashOfElements` has to give the same number as `ContainerHash`, because the same key can come from either.
 - `RT.NeedsNoArray` is false once Array finds another one of the five methods (`LookForOwnOnLiterals`), operators are redefined or a TracePoint waits for calls.
 - `[:a, :b].include?(x)` with only literals does not even load them into variables, and takes the same frozen String each time.
-- Not with a block, `&.`, a splat or keywords, nor where refinements are active.
+- Not with a block, `&.`, a splat or keywords. A refinement of Array with one of these methods counts as another one everywhere, active or not, as in CRuby.
 
 ## Typed loops
 

@@ -580,14 +580,14 @@ module Enumerable
   def drop_while; return to_enum(:drop_while) unless block_given?; r = []; d = true; __each_or_none { |x, n| d = false if d && !(n.nil? ? yield : yield(x)); r << x unless d }; r; end
   def group_by; return to_enum(:group_by) { __esize } unless block_given?; h = {}; __each_or_none { |x, n| k = (n.nil? ? yield : yield(x)); (h[k] ||= []) << x }; h; end
   def partition; return to_enum(:partition) { __esize } unless block_given?; a = []; b = []; __each_or_none { |x, n| (n.nil? ? yield : yield(x)) ? a << x : b << x }; [a, b]; end
-  def min(n = nil, &b); !n.nil? && (n = __extreme_count(n)) == 0 ? [] : __to_a.min(n, &b); end
-  def max(n = nil, &b); !n.nil? && (n = __extreme_count(n)) == 0 ? [] : __to_a.max(n, &b); end
+  def min(n = nil, &b); return __to_a.__minmax(-1) if n.nil? && !b; !n.nil? && (n = __extreme_count(n)) == 0 ? [] : __to_a.min(n, &b); end
+  def max(n = nil, &b); return __to_a.__minmax(1) if n.nil? && !b; !n.nil? && (n = __extreme_count(n)) == 0 ? [] : __to_a.max(n, &b); end
   def __extreme_count(n)
     n = Primitive.long(n)
     n < 0 ? raise(ArgumentError, "negative size (#{n})") : n
   end
   def minmax(&b)
-    return __to_a.minmax unless b
+    return __to_a.__minmax(3) unless b
     # two at a time, and only the lower one with the lowest and the higher one with the highest, as in CRuby
     low = high = last = nil
     none = true
@@ -1190,7 +1190,7 @@ class Array
   end
   def min(n = nil, &b)
     return(b ? sort(&b) : sort).first(__extreme_count(n)) unless n.nil?
-    return __minmax(-1) unless b
+    return __minmax(-2) unless b
     r = nil
     i = 0
     while i < size
@@ -1203,7 +1203,7 @@ class Array
   end
   def max(n = nil, &b)
     return(b ? sort(&b) : sort).reverse.first(__extreme_count(n)) unless n.nil?
-    return __minmax(1) unless b
+    return __minmax(2) unless b
     r = nil
     i = 0
     while i < size

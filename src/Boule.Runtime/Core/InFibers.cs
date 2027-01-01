@@ -425,6 +425,8 @@ public static partial class RT
         var x = (RArray)a.O;
         if (b.O is not RArray y)
             return OwnMethod(CArray, "<=>").Call1(a, null, b);
+        if (x == y)
+            return 0L;
         using var running = new Running(x, y, 1);
         if (!running.Already)
             for (int i = 0; x.TryGet(i, out var p) && y.TryGet(i, out var q); i++)
@@ -661,12 +663,30 @@ public static partial class RT
             var all = Ar(s);
             var m = all.Get(0);
             long want = a[0].N;
+            if (want == 3)
+                return await BothAsync(all);
             for (int i = 1; all.TryGet(i, out var v); i++)
                 if (want is 1 or -1 ? Math.Sign(await CompareAsync(v, m)) == want : Math.Sign(await CompareAsync(m, v)) == want / -2)
                     m = v;
             return m;
         };
         InFiber(CArray, "__minmax", compares, minmax);
+        static async Task<Value> BothAsync(RArray all)
+        {
+            Value low = Nil,
+                high = Nil;
+            for (int i = 0; all.TryGet(i, out var p); i += 2)
+            {
+                var q = p;
+                if (all.TryGet(i + 1, out var next) && await CompareAsync(p, next) is not 0 and var way)
+                    (p, q) = way < 0 ? (p, next) : (next, p);
+                if (i == 0 || await CompareAsync(p, low) < 0)
+                    low = p;
+                if (i == 0 || await CompareAsync(q, high) > 0)
+                    high = q;
+            }
+            return ArrOf([low, high]);
+        }
 
         // blocks in a class
         foreach (var name in new[] { "class_eval", "module_eval" })

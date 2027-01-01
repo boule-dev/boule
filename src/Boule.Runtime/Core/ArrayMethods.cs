@@ -674,11 +674,12 @@ public static partial class RT
                 return true;
             }
         });
-        // which is 1 for the largest, -1 for the smallest. With 2 and -2 the best one so far is asked about the new one, as minmax does it
+        // which is 2 for the largest, -2 for the smallest. With 1 and -1 each new element is asked about the best one so far, as Enumerable and [a, b].max
+        // do it. 3 is for both in an Array, as Enumerable#minmax does it
         DA(c, "__minmax", 1, 1, (s, b, a) =>
         {
             return Whole(Ar(s), (int)a[0].N, static (arr, want) =>
-                !arr.TryGet(0, out var first) ? Nil
+                !arr.TryGet(0, out var first) ? want == 3 ? ArrOf([Nil, Nil]) : Nil
                 : first.O is RString ? Find<SortsStrings>(arr, first, want)
                 : first.O is RObject ? Find<SortsObjects>(arr, first, want)
                 : first.O is RSymbol ? Find<SortsSymbols>(arr, first, want)
@@ -686,11 +687,34 @@ public static partial class RT
 
             static Value Find<K>(RArray arr, Value m, int want)
             {
+                if (want == 3)
+                    return Both<K>(arr);
                 var order = new ByOrder<K>();
+                bool asksNew = want is 1 or -1;
+                int better = asksNew ? want : want / -2;
                 for (int i = 1; arr.TryGet(i, out var v); i++)
-                    if (want is 1 or -1 ? Math.Sign(order.Compare(v, m)) == want : Math.Sign(order.Compare(m, v)) == want / -2)
+                    if (Math.Sign(asksNew ? order.Compare(v, m) : order.Compare(m, v)) == better)
                         m = v;
                 return m;
+            }
+
+            // two at a time, and only the lower one with the lowest and the higher one with the highest
+            static Value Both<K>(RArray arr)
+            {
+                var order = new ByOrder<K>();
+                Value low = Nil,
+                    high = Nil;
+                for (int i = 0; arr.TryGet(i, out var p); i += 2)
+                {
+                    var q = p;
+                    if (arr.TryGet(i + 1, out var next) && order.Compare(p, next) is not 0 and var way)
+                        (p, q) = way < 0 ? (p, next) : (next, p);
+                    if (i == 0 || order.Compare(p, low) < 0)
+                        low = p;
+                    if (i == 0 || order.Compare(q, high) > 0)
+                        high = q;
+                }
+                return ArrOf([low, high]);
             }
         });
         D1(c, "__sum", (s, a) => Whole(Ar(s), a, Sum));

@@ -1,0 +1,1 @@
+static Boule.Runtime.RT.MaxIsPlain(System.Boolean) : System.Boolean
