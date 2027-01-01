@@ -3,3 +3,7 @@ static Boule.Runtime.RT.PartOrFail(Boule.Runtime.Value) : Boule.Runtime.Value
 static Boule.Runtime.RT.StrCat2OrFail(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
 static Boule.Runtime.RT.StrCat3OrFail(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
 static Boule.Runtime.RT.StrCat4OrFail(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.StrCat5OrFail(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.StrCat6OrFail(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.StrCat7OrFail(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.StrCat8OrFail(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
