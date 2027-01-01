@@ -56,6 +56,11 @@ with tempfile.TemporaryDirectory() as t:
     # whose class only shows when the program runs
     twice("backtrace", "module A; end\ndef A.x = [1].each { raise 'y' }\nbegin\n  A.x\nrescue => e\n  puts e.backtrace_locations.map(&:label)\nend\n", "block in A.x\nArray#each\nA.x\n<main>\n")
 
+    # what ruby2_keywords adds to the parameters
+    source = "ruby2_keywords def m(*a, &b) = a\nTracePoint.new(:call) { |t| p t.parameters }.enable { m(1) }\n"
+    runs = twice("marked", source, "[[:rest, :a], [:keyrest, :**], [:block, :b]]\n")
+    check("marked: from the cache", [hit for _, hit in runs] == [False, True], runs)
+
     # a variable whose name takes two UTF-16 units
     runs = twice("name", "\U0001d4ea = 1\nputs binding.local_variables.size\n", "1\n")
     check("name: from the cache", [hit for _, hit in runs] == [False, True], runs)
