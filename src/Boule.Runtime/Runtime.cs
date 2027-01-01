@@ -4329,6 +4329,8 @@ public static partial class RT
     {
         if (env == null)
             return null;
+        if (env is StepEnv { Scope: { } known })
+            return known;
         var type = env.GetType();
         var scope = new Scope { Rebuilt = true, Env = type, EnvP = type.GetField("p") };
         scope.P = ScopeOf((Env)scope.EnvP?.GetValue(env));

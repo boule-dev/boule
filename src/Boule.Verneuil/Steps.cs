@@ -689,7 +689,7 @@ sealed class Stepper(StepPlan plan, Env around) : StepFrame(plan.Info)
     static StepEnv NewVariables(StepPlan plan, Env around)
     {
         var e = StepEnv.New(plan.Names.Length);
-        e.p = around;
+        (e.p, e.Scope) = (around, plan.Scope);
         return e;
     }
 
