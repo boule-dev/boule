@@ -196,7 +196,7 @@ public sealed class RArray : RShared
         else
         {
             var own = new Value[(int)Math.Min((long)count + room, Array.MaxLength)];
-            Array.Copy(all, start, own, 0, count);
+            CopyTo(all, start, own, 0, count);
             items = own;
         }
         Lies(0, count);
@@ -256,10 +256,19 @@ public sealed class RArray : RShared
             MoveTo(new Value[(int)Math.Min(Math.Max(Math.Max(start == 0 ? 4 : 16, size), count * 2L), Array.MaxLength)], 0);
     }
 
+    static void CopyTo(Value[] from, int first, Value[] to, int at, int count)
+    {
+        if (count <= 8 && from != to) // Array.Copy takes over 100 ns, however little there is to copy
+            for (int i = 0; i < count; i++)
+                to[at + i] = from[first + i];
+        else
+            Array.Copy(from, first, to, at, count);
+    }
+
     void MoveTo(Value[] to, int at)
     {
         var from = Where(out int first, out int count);
-        Array.Copy(from, first, to, at, count);
+        CopyTo(from, first, to, at, count);
         if (from == to) // the garbage collector must not find elements where there are none
             if (at < first)
                 Array.Clear(from, Math.Max(at + count, first), Math.Min(count, first - at));
