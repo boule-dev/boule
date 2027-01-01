@@ -116,7 +116,7 @@ if RUBY_PLATFORM.match?(/mingw|darwin/)
     Dir.chdir(dir) do
       ["long directory", "long directory/", "LONG DIRECTORY/some file.text", "LONG~1/SOMEFI~1.TEX", "LONG~1/*", "./long directory/../LONG~1", "./long directory/../LONG DIRECTORY",
        "**/some file.text", "long directory/**/*", "{long directory,LONG~1}/some*", "long directory./some file.text", "long directory//*", "long directory/none", "none/*",
-       "LON? dir*", "LON? dir*/SOME*", "link", "link/", "link/some file.text", "link/*", "cafe\u0301 a", "caf\u00E9 a", "CAFE\u0301 b", "caf\u00E9 b", "CAF\u00C9 b", "caf*", "\u00C9",
+       "LON? dir*", "LON? dir*/SOME*", "[l]ong*", "[kl]ong*", "[^l]ong*", "[a-l]ONG*", "link", "link/", "link/some file.text", "link/*", "cafe\u0301 a", "caf\u00E9 a", "CAFE\u0301 b", "caf\u00E9 b", "CAF\u00C9 b", "caf*", "\u00C9",
        "\u00E9", "E\u0301", "\u212B \u2126", "\u00C5 \u03A9", "*"].each do |pattern|
         t(pattern) { Dir.glob(pattern) }
         t(pattern) { Dir.glob(pattern, base: dir.upcase) }

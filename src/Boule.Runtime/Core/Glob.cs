@@ -468,8 +468,7 @@ sealed class Glob
                 p++;
             if (p >= pattern.Length)
                 return -1;
-            uint low = pattern[p++],
-                high = low;
+            uint low = pattern[p++];
             if (p + 1 < pattern.Length && pattern[p] == '-' && pattern[p + 1] != ']')
             {
                 p++;
@@ -477,10 +476,13 @@ sealed class Glob
                     p++;
                 if (p >= pattern.Length)
                     return -1;
-                high = pattern[p++];
+                uint high = pattern[p++];
+                // CRuby compares with both ends first, so that they match also if they are the wrong way round
+                matched |= c == low || c == high || (fold ? Fold(low) <= Fold(c) && Fold(c) <= Fold(high) : low <= c && c <= high);
             }
-            // CRuby compares with both ends first, so that they match also if they are the wrong way round
-            matched |= c == low || c == high || low <= c && c <= high || fold && Fold(low) <= Fold(c) && Fold(c) <= Fold(high);
+            else
+                // where upper and lower case do not matter, CRuby compares with the character after the one that it should look at: [a] is not A, but [xa] is
+                matched |= c == low || fold && p < pattern.Length && Fold(c) == Fold(pattern[p]);
         }
         return p < pattern.Length && matched != negated ? p + 1 : -1;
     }
