@@ -410,3 +410,35 @@ rescue SystemStackError => e
   [e.class, e.message]
 end
 p deep("1" + ".itself" * 3000), deep("1" + " + 1.succ" * 60_000)
+### large_methods_medium
+# About 60 lines are enough for a method to be divided: locals, blocks, jumps, errors and backtraces are as in a small one.
+body = 30.times.map do |i|
+  <<~RUBY
+    x#{i} = (n * #{i + 3} ^ @a) & 0xffff
+    @a = (@a + x#{i}) & 0xffffff
+    n -= 1 if x#{i} > @b && n > #{i} || @a[#{i % 5}] == 1
+    @b = n.odd? ? x#{i} : @b + 1
+  RUBY
+end
+extra = {
+  "plain" => "", "return" => "return [:early, n, x3] if @a.even?\n", "raise" => "raise ArgumentError, \"at \#{x3}\" if @a.odd?\n",
+  "yield" => "n += yield(x3, @b)\n", "block" => "[1, 2].each { |v| n += v; x3 += n; next if v == 1; @a += v }\n",
+  "loop" => "k = 0\nwhile true\n k += 1\n next if k == 2\n break n += k if k > 4\nend\n",
+  "rescue" => "begin\n Integer(\"x\")\nrescue ArgumentError => e\n n += e.message.size\nensure\n @b += 1\nend\n",
+  "binding" => "binding.local_variable_set(:x3, 77)\n", "match" => "\"ab\#{n}\" =~ /(\\d+)/\nn += $1.to_i\n",
+}
+class Medium
+  attr_reader :a, :b
+  def initialize = (@a, @b = 11, 5)
+end
+extra.each do |name, code|
+  text = "class Medium\ndef m_#{name}(n, *rest, k: 2)\n#{body[0, 15].join}#{code}#{body[15..].join}[n, k, rest, x0, x3, x29]\nend\nend"
+  eval text, nil, "medium.rb", 1
+  o = Medium.new
+  3.times do |i|
+    p [name, o.send("m_#{name}", 1000 + i, :r, k: i) { |a, b| a + b }, o.a, o.b]
+  rescue => e
+    p [name, e.class, e.message, e.backtrace.first, o.a, o.b]
+  end
+  p Fiber.new { Medium.new.send("m_#{name}", 7) { |a, b| Fiber.yield(a); b } }.then { [_1.resume, (_1.resume if _1.alive?)] } rescue p $!.class
+end

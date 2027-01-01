@@ -561,14 +561,17 @@ Other than in CRuby: `io_wait` gets the `timeout` of the IO, not nil. `read_nonb
 ### Large methods
 
 The JIT does not optimise a method of more than 60,000 bytes of IL, and one with more than 65,535 locals is an `InvalidProgramException`. Before that comes the memory: 20,000 statements
-in one method took 2.8 GB. So a body that is larger is divided into several methods, `Pieces`. The method of a piece is named like the body, with `(part 3)` at the end, or `(fiber 3)` for the async body.
+in one method took 2.8 GB. And long before that, from about 50 lines of arithmetic on, it stops inlining, so all operators and instance variables become calls and the method is 2 to 8 times slower.
+So a body of more than 20,000 bytes (`LargeMethod`) is divided into several methods, `Pieces`.
+Each call then makes an array for the variables of all pieces. For a method of which a call runs only a small part, such as a `case` with many branches, that costs far more than it gains.
+So up to 60,000 bytes it is only divided if a call runs many operators and instance variables. `Work` estimates that from the syntax: branches count as their average, a loop as ten rounds. The method of a piece is named like the body, with `(part 3)` at the end, or `(fiber 3)` for the async body.
 
-In a Fiber the limit is far lower. The JIT follows at most 1,024 locals, and in an async method with more it keeps everything at each await. The size of the code, the time and the memory
+In a Fiber there is one more reason. The JIT follows at most 1,024 locals, and in an async method with more it keeps everything at each await. The size of the code, the time and the memory
 for it then grow with the third power: a `case` with 90 branches took 55 seconds and 1.1 GB. So the async body is divided if the ordinary one has more than `LargeMethod` bytes of IL.
 
 - The body is emitted twice, first only to measure how much IL each node takes (a `BodyWriter` without an `ILGenerator`). From that, `Pieces.Divide` decides which nodes get
   a method of their own. Of long lists of statements, of the branches of a `case` and of arguments, elements of an Array or a Hash and parts of a String (`ListNode`) it takes groups.
-  The ordinary body is measured only if it has more than `FewNodes` nodes, so others take no longer to compile.
+  The ordinary body is measured only if it has more than `FewToMeasure` nodes, so others take no longer to compile.
 - All pieces share the variables: those that closures use are in the Env anyway, which is never made late here, and the others are in an array, not in locals of the method.
   Temporary values stay locals. A piece must not use one of the method around it (`Pieces.Holds`).
 - A `return`, `break`, `next`, `redo` or `retry` that leaves a piece writes its number to the first place of that array and returns. The method that called the

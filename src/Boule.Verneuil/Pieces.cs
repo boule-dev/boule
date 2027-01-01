@@ -11,10 +11,11 @@ namespace Boule.Verneuil;
 /// </summary>
 /// <param name="type">Gets the methods.</param>
 /// <param name="label">Of the Ruby method.</param>
+/// <param name="body">What the method does.</param>
 /// <param name="async">Whether it is the body for Fibers.</param>
 /// <param name="ordinary">For that, those of the ordinary body, if it is divided.</param>
 /// <param name="keepsLoops">Typed loops are not divided. See Keeps.</param>
-sealed class Pieces(TypeBuilder type, string label, bool async, Pieces ordinary = null, bool keepsLoops = true)
+sealed class Pieces(TypeBuilder type, string label, Node body, bool async, Pieces ordinary = null, bool keepsLoops = true)
 {
     /// <summary>For tests: with BOULE_PIECES=1, every body is divided, into pieces that are as small as possible.</summary>
     static readonly bool all = Environment.GetEnvironmentVariable("BOULE_PIECES") == "1";
@@ -29,34 +30,42 @@ sealed class Pieces(TypeBuilder type, string label, bool async, Pieces ordinary 
     const int Call = 100;
     static readonly int least = all ? 0 : 4 * Call;
 
-    /// <summary>In bytes of IL: the ordinary body for which the async one is divided.</summary>
+    /// <summary>
+    /// In bytes of IL: with more in the ordinary body, the async one is divided, and the ordinary one if a call runs much of it (Work). The JIT stops
+    /// inlining in such a method, and all operators and instance variables become calls.
+    /// </summary>
     public static readonly int Limit = all ? 0 : Compiler.LargeMethod;
 
-    /// <summary>In bytes of IL: the ordinary body is divided if it is larger. The JIT does not optimise a method of more than 60,000.</summary>
+    /// <summary>In bytes of IL: with more, any ordinary body is divided. The JIT does not optimise a method of more than 60,000.</summary>
     static readonly int syncLimit = all ? 0 : 60_000;
 
-    // The most that one is in IL is about 80 bytes. So a body with fewer cannot be too large, and is not worth measuring.
+    // The most that one is in IL is about 80 bytes. So a body with fewer is not larger than syncLimit.
     public const int FewNodes = 700;
+
+    // the same for Limit
+    const int FewToMeasure = 230;
 
     /// <summary>
     /// Whether a body has so much code that it is measured before it is emitted, which takes as long again. It also has no place in the code of
     /// another one, even if it consists of literals and calls nothing.
     /// </summary>
-    public static bool MayBeLarge(Node body)
+    public static bool MayBeLarge(Node body) => HasMore(body, FewNodes);
+
+    static bool HasMore(Node body, int few)
     {
         int nodes = 0;
         void Count(Node n)
         {
-            if (n == null || ++nodes > FewNodes || n is DefNode or ClassNode or ModuleNode or SingletonClassNode or BlockNode or LambdaNode)
+            if (n == null || ++nodes > few || n is DefNode or ClassNode or ModuleNode or SingletonClassNode or BlockNode or LambdaNode)
                 return;
             n.Kids(Count);
         }
         Count(body);
-        return nodes > FewNodes;
+        return nodes > few;
     }
 
     /// <summary>Whether to measure the ordinary body.</summary>
-    public static bool Measures(Node body) => all || MayBeLarge(body);
+    public static bool Measures(Node body) => all || HasMore(body, FewToMeasure) && (MayBeLarge(body) || Work.IsMuch(body));
 
     /// <summary>With so few calls, an async method can be larger than Compiler.LargeMethod.</summary>
     const int FewCalls = 40;
@@ -145,7 +154,7 @@ sealed class Pieces(TypeBuilder type, string label, bool async, Pieces ordinary 
     public bool Divide()
     {
         // a table of literals has nothing to wait for, and need not be there twice
-        if (async ? whole.Calls == 0 && !all : whole.Size <= syncLimit)
+        if (async ? whole.Calls == 0 && !all : whole.Size <= Limit || whole.Size <= syncLimit && !Work.IsMuch(body))
             return false;
         // CallPiece can come to the same node more than once, and what is around the pieces grows with their number
         const int most = FrameInfo.MaxPieces / 4;
