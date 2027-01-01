@@ -295,6 +295,17 @@ public static partial class RT
         return Send(CObject.K["Complex"], "__make", real, imaginary);
     }
 
+    static Value Power(Value a, Value b) =>
+        !IsN(b) ? Num("**", a, b)
+        : IsI(a) && IsI(b) ? IntPow(a, b)
+        : FloPow(a, DD(a), DD(b));
+
+    /// <param name="c">a as a Float</param>
+    static Value FloPow(Value a, double c, double d) =>
+        c < 0 && d != Math.Floor(d) ? PolarPi(Math.Pow(-c, d), d)
+        : a is { O: null, N: 0 } && double.IsNaN(d) ? 0.0
+        : Math.Pow(c, d);
+
     static Value Num(string op, Value a, Value b)
     {
         if (!IsN(b))
@@ -369,9 +380,7 @@ public static partial class RT
             "*" => c * d,
             "/" => c / d,
             "%" => FMod(c, d),
-            "**" when c < 0 && d != Math.Floor(d) => PolarPi(Math.Pow(-c, d), d),
-            "**" when a is { O: null, N: 0 } && double.IsNaN(d) => 0.0,
-            "**" => Math.Pow(c, d),
+            "**" => FloPow(a, c, d),
             _ => throw new Exception(op),
         };
     }
@@ -1273,7 +1282,7 @@ public static partial class RT
         D1(CInteger, "*", (s, a) => Num("*", s, a));
         D1(CInteger, "/", (s, a) => Num("/", s, a));
         D1(CInteger, "%", (s, a) => Num("%", s, a));
-        D1(CInteger, "**", (s, a) => Num("**", s, a));
+        D1(CInteger, "**", (s, a) => Power(s, a));
         D1(CInteger, "<", (s, a) => Num("<", s, a));
         D1(CInteger, ">", (s, a) => Num(">", s, a));
         D1(CInteger, "<=", (s, a) => Num("<=", s, a));
@@ -1287,7 +1296,7 @@ public static partial class RT
         D1(CFloat, "*", (s, a) => Num("*", s, a));
         D1(CFloat, "/", (s, a) => Num("/", s, a));
         D1(CFloat, "%", (s, a) => Num("%", s, a));
-        D1(CFloat, "**", (s, a) => Num("**", s, a));
+        D1(CFloat, "**", (s, a) => Power(s, a));
         D1(CFloat, "<", (s, a) => Num("<", s, a));
         D1(CFloat, ">", (s, a) => Num(">", s, a));
         D1(CFloat, "<=", (s, a) => Num("<=", s, a));

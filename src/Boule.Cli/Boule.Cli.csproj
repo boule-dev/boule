@@ -200,7 +200,7 @@
     </ItemGroup>
     <Error Condition="'@(Numerics->Count())' != '1'" Text="System.Runtime.Numerics.dll is not in the runtime pack." />
     <Exec
-      Command="&quot;$(Cg)&quot; &quot;@(Numerics)&quot; $(Bubble) -o &quot;$(P)System.Runtime.Numerics.dll&quot;"
+      Command="&quot;$(Cg)&quot; &quot;@(Numerics)&quot; $(Bubble) $(Profile) -o &quot;$(P)System.Runtime.Numerics.dll&quot;"
       StandardOutputImportance="low"
     />
     <!-- not native: that would be 200 MB instead of 16, and save the commands gem and bundle 0.3 to 0.6 seconds -->

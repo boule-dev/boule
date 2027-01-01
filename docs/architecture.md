@@ -1521,13 +1521,16 @@ The command `boule` is a small C program, `eng/launcher.c`, and not the launcher
 .NET has native code for the DLLs that come with Boule, but it is not the best. When a method has run 30 times, .NET first compiles a version of it that counts which branches are taken and which classes calls meet, and
 then the final one with these counts. In a large program that was more than half of all that .NET compiled, in a single thread, and the counting versions are slow, even more so if several threads count in the same place.
 
-- So the counts come with the DLLs. `eng/profile/collect.py` runs 15 programs of ruby-bench, `bench/` and a small Rails application, and .NET writes what it has counted (`DOTNET_WritePGOData`). `Counts` in
+- So the counts come with the DLLs. `eng/profile/collect.py` runs 26 programs, from ruby-bench and `bench/` and a small Rails application, and .NET writes what it has counted (`DOTNET_WritePGOData`). `Counts` in
   `eng/StartProfile` makes `eng/profile/boule.mibc` of it, and publishing gives that to crossgen2 (`--mibc --embed-pgo-data`). In a list of what .NET compiles (`DOTNET_JitStdOutFile=<file> DOTNET_JitDisasmSummary=1`)
   such a method has `Tier1 with Static PGO`.
 - .NET would still count. `DOTNET_TieredPGO_InstrumentOnlyHotCode=0` makes it go to the final version at once where there is native code. Code that Boule makes when a program runs has none, so .NET counts in it as
   before. That setting is not documented; if a version of .NET drops it, programs only warm up as slowly as before. `System.Runtime.TieredPGO=false` is, but then the user's code would have no counts at all.
 - .NET's own DLLs stay as they are. The core library compiled again with its counts was no faster that could be measured.
-- On x64 ten programs do about 1.4 times as much in their first 3 seconds, and `mail` twice as much in 8. Those that are not in the profile end up to about 15% slower than with counts of their own, which is the cost.
+- A method without counts ends up slower than if .NET had counted in it, and so does one whose counts say that nobody takes a branch that this program takes. So the snippets of `test/differential` run for the counts,
+  too, with little weight, which gives counts to 7,500 methods instead of 2,800, and each program has the same say in a method, however often it ran it.
+- On x64 most programs do 1.1 to 1.6 times as much in their first 3 seconds, `liquid-render` and `protoboeuf` three times, and `mail` twice as much in 8. The cost is that some are slower once they are warm than with
+  counts of their own: addressable, which is not in the profile, 9 to 13%, others up to about 10%, and many not at all. .NET trusts counts from a DLL less than its own, and inlines less.
 - The counts belong to methods by name and arguments. .NET ignores those that do not fit a method any more, and a new method has none until `collect.py` runs again: do that before a release.
 - No classes of Boule's Ruby files are in the profile. .NET would look for their DLLs when it reads it, before Boule has loaded them, and Boule would not start. Generic methods are missing, because .NET does not write for
   which types it counted.

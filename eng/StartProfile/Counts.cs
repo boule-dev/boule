@@ -12,7 +12,9 @@ static class Counts
 {
     const int AllFields = 15,
         Unknown = 1; // in place of a class or method
-    static readonly string[] Dlls = ["Boule.Verneuil", "Boule.Runtime", "Boule.Loupe", "Boule.StandardLibrary", "boule.prelude"]; // as in Boule.Cli.csproj
+    const double Scale = 1e6, // what the largest count of a method becomes in each program
+        Others = 0.01; // how much those after "--" count, which use methods in odd ways
+    static readonly string[] Dlls = ["Boule.Verneuil", "Boule.Runtime", "Boule.Loupe", "Boule.StandardLibrary", "boule.prelude", "System.Runtime.Numerics"]; // as in Boule.Cli.csproj
     const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
 
     class Record
@@ -27,21 +29,23 @@ static class Counts
         public List<Record> Records = [];
 
         /// <summary>How much the program ran it, about</summary>
-        public long Weight => Records.Where(r => r is { Count: 1, Values: [not ['T' or 'M', ..]] }).Sum(r => Number(r.Values[0]));
+        public long Weight => Records.Where(IsNumber).Sum(r => Number(r.Values[0]));
     }
 
     public static int Convert(string target, string directory, string[] files)
     {
         directory = Path.GetFullPath(directory);
         AssemblyLoadContext.Default.Resolving += (context, name) => Path.Combine(directory, name.Name + ".dll") is var file && File.Exists(file) ? context.LoadFromAssemblyPath(file) : null;
-        // of several programs the one that ran the method most
-        var methods = files.SelectMany(Read).GroupBy(m => (m.Name, m.Signature)).Select(g => g.MaxBy(m => m.Weight)).ToLookup(m => m.Name);
+        int end = Array.IndexOf(files, "--");
+        var methods = files.Take(end).SelectMany(Read).Select(m => (Method: m, Share: 1.0))
+            .Concat(files.Skip(end + 1).SelectMany(Read).Select(m => (Method: m, Share: Others)))
+            .GroupBy(m => (m.Method.Name, m.Method.Signature), (_, all) => Merge([.. all])).ToLookup(m => m.Name);
         var profile = new Profile();
         foreach (var dll in Dlls)
         {
             var il = profile.Group(dll);
             int count = 0;
-            var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(directory, dll + ".dll"));
+            var assembly = AssemblyLoadContext.Default.LoadFromAssemblyName(new(dll));
             foreach (var type in assembly.GetTypes().Where(t => !t.ContainsGenericParameters))
                 foreach (var method in type.GetMethods(All).Cast<MethodBase>().Concat(type.GetConstructors(All)).Where(m => !m.IsGenericMethodDefinition))
                 {
@@ -60,6 +64,34 @@ static class Counts
         profile.Save(target);
         return 0;
     }
+
+    /// <summary>
+    /// Counts for all programs: each has the same say in a method, however often it ran it, or the branches that only some take would look as if nobody took them.
+    /// .NET makes no effort for code like that.
+    /// </summary>
+    static Method Merge((Method Method, double Share)[] all)
+    {
+        // where .NET counts can depend on what it had inlined
+        var same = all.GroupBy(m => string.Join(";", m.Method.Records.Select(r => $"{r.Offset} {r.Kind} {r.Count} {r.Other}"))).MaxBy(g => g.Sum(m => m.Share * m.Method.Weight)).ToArray();
+        var merged = new Method { Name = same[0].Method.Name, Signature = same[0].Method.Signature };
+        var scales = same.Select(m => m.Share * Scale / Math.Max(1, m.Method.Records.Where(IsNumber).Max(r => (double?)Number(r.Values[0])) ?? 1)).ToArray();
+        for (int i = 0; i < same[0].Method.Records.Count; i++)
+        {
+            var first = same[0].Method.Records[i];
+            var values = same.Select(m => m.Method.Records[i].Values);
+            merged.Records.Add(new()
+            {
+                Offset = first.Offset, Kind = first.Kind, Count = first.Count, Other = first.Other,
+                Values = IsNumber(first)
+                    ? [Math.Ceiling(values.Zip(scales, (v, scale) => Number(v[0]) * scale).Sum()).ToString("F0")]
+                    // the classes and methods that calls met, some of each program
+                    : [.. Enumerable.Range(0, first.Count).SelectMany(n => values.Select(v => v[n])).OrderBy(v => v.EndsWith("Handle: NULL")).Take(first.Count)],
+            });
+        }
+        return merged;
+    }
+
+    static bool IsNumber(Record record) => record is { Count: 1, Values: [not ['T' or 'M', ..]] };
 
     static IEnumerable<Method> Read(string file)
     {

@@ -248,6 +248,9 @@ def profile(folder):
     if name.encode() not in pathlib.Path(boule[0]).read_bytes():
         return None
     (folder / "warm.rb").write_text(f"""p ENV['{name}'], `"{'set' if os.name == 'nt' else 'env'}"`[/^{name}=(.*)/, 1]
+require "fiddle"
+getenv = Fiddle::Handle.new({'"ucrtbase.dll"' if os.name == 'nt' else ''})["getenv"]
+p Fiddle::Function.new(getenv, [Fiddle::TYPE_VOIDP], Fiddle::TYPE_VOIDP).call("{name}").then {{ |value| value.null? ? nil : value.to_s }}
 till = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2
 [3, 1, 2].map {{ |x| "#{{x}}a".sub("a", "b") }}.sort.join(",") while Process.clock_gettime(Process::CLOCK_MONOTONIC) < till
 """)
@@ -258,7 +261,7 @@ till = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2
         own = [line for line in compiled.read_text().splitlines() if "Boule.Runtime." in line]
         counted = sum("[Instrumented Tier1" in line for line in own)
         used = sum("Tier1 with Static PGO" in line for line in own)
-        if got != [f'"{given}"' if given else "nil"] * 2 or (not counted if given else counted or not used):
+        if got != [f'"{given}"' if given else "nil"] * 3 or (not counted if given else counted or not used):
             return given, got, f"{counted} methods counted, {used} with the profile"
 
 def large_objects(folder):
