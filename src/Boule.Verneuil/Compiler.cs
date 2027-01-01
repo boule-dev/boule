@@ -146,7 +146,7 @@ public sealed class Compiler
     internal bool Probes;
 
     /// <summary>For a method that is compiled again because a TracePoint asks for its lines or blocks.</summary>
-    internal Compiler WithProbes() => new() { NotesFrames = NotesFrames || RT.HasDebugger, File = File, enc = enc, mod = mod, use = use, ScopedBlocks = ScopedBlocks, KeepsAll = true, variablesAt = variablesAt, Evaluated = Evaluated, Counts = Counts, Probes = true };
+    internal Compiler WithProbes() => new() { NotesFrames = NotesFrames || RT.HasDebugger, File = File, enc = enc, mod = mod, use = use, ScopedBlocks = ScopedBlocks, KeepsAll = true, variablesAt = variablesAt, Evaluated = Evaluated, Counts = Counts, literals = literals, Probes = true };
 
     /// <summary>The code of files, classes and evals says when it begins and ends, for a debugger.</summary>
     internal bool NotesFrames { get; private set; }
@@ -188,6 +188,9 @@ public sealed class Compiler
     internal Func<int, string[]> VariablesAtNode => variablesAt;
 
     Dictionary<Node, object> literals; // for code that runs step by step at first
+
+    /// <summary>The same file in the compile cache, or null. Only for code that runs step by step at first.</summary>
+    internal CachedFile Cached { get; private init; }
 
     /// <summary>What is the same object each time the code runs, step by step or compiled.</summary>
     internal T Literal<T>(Node n, Func<T> make)
@@ -275,10 +278,11 @@ public sealed class Compiler
         if (file == Backtrace.MainFile)
             main = (src, wrap, encoding);
         var p = WantsSymbols || RT.WantsProbesIn(file) || CoveredFile.IsSetUp ? null : CompileCache.PlaceFor(src, file, wrap, encoding);
-        if (p != null && CompileCache.Load(ref p, src) is { } saved)
+        var cached = p == null ? null : CompileCache.Find(ref p, src, file, wrap, encoding);
+        if (cached != null && !cached.CanStep && cached.Load(ref p) is { } saved)
         {
             Hit = true;
-            return SavedUnit.WithSource(saved, () => (src, 1));
+            return saved;
         }
         var w = System.Diagnostics.Stopwatch.StartNew();
         var root = Loader.Parse(src, file, encoding: encoding, types: ChecksTypes(file), wrap: wrap);
@@ -299,23 +303,39 @@ public sealed class Compiler
         Code c = null;
         if (counts == null && wrap == 0 && !keepsTop)
         {
-            var compiler = new Compiler { File = file, enc = root.Encoding, KeepsAll = root.AsksBlocks, Steps = true, literals = [] };
+            var compiler = new Compiler { File = file, enc = root.Encoding, KeepsAll = root.AsksBlocks, Steps = true, literals = [], Cached = cached ??= p == null ? null : new(p, src, file, wrap, encoding) };
             c = StepUnit.ForFile(root, compiler);
             if (c != null)
                 compiler.NoteMethods(root);
+            if (c == null && RT.MayStep)
+                cached?.CannotStep();
+            if (cached is { IsThere: true })
+            {
+                if (c != null)
+                    cached.Steps();
+                if ((c ??= cached.Load(ref p)) != null)
+                {
+                    EmitMs += w.Elapsed.TotalMilliseconds;
+                    Hit = true;
+                    return c;
+                }
+            }
         }
         lock (typeof(Compiler))
             c ??= Compile(root, file, counts: counts);
         EmitMs += w.Elapsed.TotalMilliseconds;
         if (p != null && !root.HasWarned && root.Data < 0) // those have to be parsed every time
-            CompileCache.Save(new(p, src, file, wrap, encoding));
+            CompileCache.Save(cached is { IsThere: false } ? cached : new(p, src, file, wrap, encoding));
         return c;
     }
 
     // Lazy units: a def is registered as (AST, module) and only turned into IL when a call site first resolves to it.
     sealed class Mod
     {
-        public ModuleBuilder M;
+        public ModuleBuilder M { get => field ??= Make(); init; }
+
+        /// <summary>For a file that runs step by step, and perhaps never needs a class. An assembly takes 25 KB, which .NET does not free.</summary>
+        public Func<ModuleBuilder> Make { private get; init; }
         public int N;
         public System.Diagnostics.SymbolStore.ISymbolDocumentWriter Doc; // only when a PDB is wanted
 
@@ -334,6 +354,9 @@ public sealed class Compiler
 
         /// <summary>For a DLL, the classes of methods, some before they are compiled.</summary>
         public Dictionary<DefNode, TypeBuilder> Methods = new();
+
+        /// <summary>For the compile cache: where the methods are. See CachedFile.</summary>
+        public List<(int Def, string Names)> Places;
     }
 
     /// <summary>The methods that can become part of this code, null for those that all files share.</summary>
@@ -472,6 +495,7 @@ public sealed class Compiler
             KeepsAll = KeepsAll,
             Probes = Probes,
             Counts = Counts,
+            literals = literals,
             save = save,
             pdb = pdb,
             library = library,
@@ -570,6 +594,7 @@ public sealed class Compiler
                 NotesFrames = NotesFrames,
             };
             subUnits[d] = name = (string)((Holder)c.Run(d)).O2;
+            mod.Places?.Add((d.Id, string.Join(' ', c.keptRegexps.Select(x => $"{x.Key.Id}:{x.Value.Name}").Prepend(c.K.Name).Prepend(name))));
         }
         return name;
     }
@@ -941,6 +966,20 @@ public sealed class Compiler
             Refined = refined,
         }.Run(root);
 
+    /// <summary>The same for the compile cache.</summary>
+    /// <param name="places">gets the places of the methods, see <see cref="CachedFile"/></param>
+    internal static void CompileTo(Node root, string file, Stream output, string name, List<(int Def, string Names)> places) =>
+        new Compiler
+        {
+            File = file,
+            sourcePath = file,
+            save = output,
+            sname = name,
+            placesOfMethods = places,
+        }.Run(root);
+
+    List<(int Def, string Names)> placesOfMethods;
+
     /// <summary>
     /// Compiles the files of the standard library into one assembly. The class of each has the name of the file. A file that needs its
     /// source at run time is left out, so that it is compiled when a program requires it.
@@ -1218,7 +1257,7 @@ public sealed class Compiler
     {
         lock (typeof(Compiler))
         {
-            mod ??= NewModule("rb" + uid++, new()).Item2;
+            mod ??= new() { Make = () => NewModule("rb" + uid++, new()).Item2.M, Late = new() };
             Note(root);
         }
     }
@@ -1261,7 +1300,10 @@ public sealed class Compiler
             EventLines = CoveragePlan.LinesOf(late ?? root);
         AssemblyBuilder ab = null;
         if (mod == null)
+        {
             (ab, mod) = NewModule(save != null ? sname : "rb" + uid++, new());
+            mod.Places = placesOfMethods;
+        }
         M = mod.M;
         if (late == null)
         {
@@ -4763,6 +4805,9 @@ sealed partial class Fn
         x.Flags = 0; // a body can be compiled twice
         E(x.write);
     }
+
+    /// <summary>One between two integers.</summary>
+    internal static RRange RangeOf(RangeNode x) => new(Fixnum(x.left).Value, Fixnum(x.right).Value, (x.Flags & RangeFlags.EXCLUDE_END) != 0);
 
     /// <summary>The value of an Integer literal of up to 64 bits, or of nil. Otherwise null.</summary>
     internal static Value? Fixnum(Node n) =>
@@ -8741,6 +8786,8 @@ public sealed class AstUnit(Compiler compiler, DefNode def, string label, string
     /// <summary>Threads that call the method for the first time at once get the same code: what it keeps, such as a Regexp, is there once.</summary>
     protected override Code Load()
     {
+        if (made == null && !probes && !refined && compiler.Cached?.Find(def, place, compiler) is { } saved)
+            Interlocked.CompareExchange(ref made, saved, null);
         lock (typeof(Compiler)) // not one of its own: whoever compiles can ask for other methods
             return made ??= Compiler.CompileUnit(compiler, def, label, place, refined, probes);
     }

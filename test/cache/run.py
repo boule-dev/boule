@@ -61,6 +61,92 @@ with tempfile.TemporaryDirectory() as t:
     runs = twice("marked", source, "[[:rest, :a], [:keyrest, :**], [:block, :b]]\n")
     check("marked: from the cache", [hit for _, hit in runs] == [False, True], runs)
 
+    # the third call of a method takes it from the DLL, with the same literals and the same name in backtraces
+    source = """# frozen_string_literal: true
+K = Class.new { def literals(n) = [/a/, /a/, /#{n}/o, 1..3, (1..3), 2**0 + 0x10000000000000000, "x", 1r, n > 0 ? literals(n - 1) : nil] }
+k = K.new
+all = Array.new(3) { k.literals(0) } + [k.literals(3)]
+p all.transpose.map { |x| x.uniq(&:__id__).size }, all.map { |x| x[0].equal?(x[1]) }
+p all[3].last.first(8).zip(all[0]).map { |a, b| a.equal?(b) }
+class K; def fails = raise("x"); end
+p Array.new(4) { k.fails rescue $!.backtrace_locations[0].label }
+def defines = self.class.class_eval { def made = caller_locations(0, 1)[0].label }
+4.times { defines; puts made }
+"""
+    want = "[1, 1, 1, 1, 1, 4, 1, 1, 2]\n[false, false, false, false]\n[true, true, true, true, true, false, true, true]\n"
+    want += '["K#fails", "K#fails", "K#fails", "K#fails"]\n' + "Object#made\n" * 4
+    runs = twice("literals", source, want)
+    check("literals: from the cache", [hit for _, hit in runs] == [False, True], runs)
+
+    # the same file again: its literals do not change after some calls, and a Regexp with the option o has the new value
+    (t / "again.part.rb").write_text("def once(x) = /#{x}/o\ndef same = [/ab/, 1..3]\ndef plain = __method__\ndef late = [/c/, 2..4]\n")
+    source = """4.times do |i|
+  before = method(:late) if i > 0
+  load "#{__dir__}/again.part.rb"
+  all = Array.new(6) { same }
+  p Array.new(6) { once("v#{i}").source }.uniq, all.transpose.map { |x| x.uniq(&:__id__).size }, Array.new(4) { plain }.uniq
+  late
+  p Array.new(5) { before.call }.transpose.map { |x| x.uniq(&:__id__).size } if before
+end
+"""
+    want = "".join(f'["v{i}"]\n[1, 1]\n[:plain]\n' + "[1, 1]\n" * (i > 0) for i in range(4))
+    twice("again", source, want)
+    twice("again busy", source.replace("4.times do |i|", "(0..3).each do |i|\n  200.times { i.hash }"), want)
+    hot = (t / "again.part.rb").read_text() + "200.times { |i| i.hash }\n"
+    (t / "again.part.rb").write_text(hot)
+    twice("again hot", source, want)
+
+    # the literals of a def in a method, which the DLL has elsewhere
+    source = """def a = Class.new { def l = [/k/, 2..5]; def once(x) = /#{x}/o }
+def b = (def c = /k/; c)
+def o = Object.new.tap { |o| def o.l = 1..4 }
+p Array.new(5) { a.new.l }.transpose.map { |x| x.uniq(&:__id__).size }, Array.new(5) { a.new.once(it).source }.uniq.size
+p Array.new(5) { b }.uniq(&:__id__).size, Array.new(5) { o.l }.uniq(&:__id__).size
+"""
+    twice("inner", source, "[1, 1]\n1\n1\n1\n")
+
+    # threads that load a file at the same time, each with its own value of a Regexp
+    (t / "threads.part.rb").write_text("class << $mine[Thread.current]\n  def once(x) = /#{x}/o\n  def same = [/l/, 1..4]\nend\n")
+    source = """$mine = {}.compare_by_identity
+bad = 40.times.count do |k|
+  go = false
+  threads = Array.new(4) { |i| Thread.new { Thread.pass until go; load "#{__dir__}/threads.part.rb"; m = $mine[Thread.current]; Array.new(4) { [m.once("t#{k}_#{i}").source, *m.same.map(&:__id__)] }.uniq } }
+  threads.each { |x| $mine[x] = Object.new }
+  go = true
+  threads.map(&:value).each_with_index.any? { |x, i| x.size != 1 || x[0][0] != "t#{k}_#{i}" }
+end
+p bad
+"""
+    twice("threads", source, "0\n")
+
+    # a list of methods that is damaged is not used, and the file is written again
+    source = "def one = /a/\np Array.new(5) { one }.uniq(&:__id__).size\n"
+    twice("places", source, "1\n")
+    part = next((t / "places").rglob("*.src"))
+    whole = part.read_bytes()
+    part.write_bytes(whole[:-1] + b"~")
+    r = subprocess.run([*BOULE, str(t / "places.rb")], env={**os.environ, "BOULE_CACHE": str(t / "places")}, capture_output=True, text=True)
+    check("places: damaged", (r.stdout, part.read_bytes() == whole) == ("1\n", True), r.stdout + r.stderr)
+
+    # a file with a block that was compiled comes from the DLL as a whole. A run can find that out in a file that it has from the cache
+    def mark(name):
+        return [(t / name / f).read_bytes().split(source.encode(), 1)[1][:1] for f in files(t / name) if f.endswith(".src")]
+
+    source = "def add(n) = (s = 0; n.times { |i| s += i.hash & 0 }; s)\nputs add(1000)\n"
+    twice("busy", source, "0\n")
+    check("busy: noted", mark("busy") == [b"\2"], mark("busy"))
+    source = "puts [1, 2].sum { |i| i * 2 }\n"
+    twice("calm", source, "6\n")
+    check("calm: noted", mark("calm") == [b"\1"], mark("calm"))
+    source = "(ENV['TIMES'] || 1).to_i.times { |i| i.hash }\n(ENV['TIMES'] || 1).to_i.times.each { |i| i.hash }\n"
+    (t / "later.rb").write_text(source)
+    (t / "later").mkdir()
+    marks = []
+    for more in ({}, {}, {"TIMES": "1000"}, {}):
+        subprocess.run([*BOULE, str(t / "later.rb")], env={**os.environ, "BOULE_CACHE": str(t / "later"), **more})
+        marks += mark("later")
+    check("later: noted", marks == [b"\1", b"\1", b"\2", b"\2"], marks)
+
     # a variable whose name takes two UTF-16 units
     runs = twice("name", "\U0001d4ea = 1\nputs binding.local_variables.size\n", "1\n")
     check("name: from the cache", [hit for _, hit in runs] == [False, True], runs)
@@ -119,11 +205,12 @@ with tempfile.TemporaryDirectory() as t:
         return {f: at for f, at in files(cache).items() if f.startswith("start_")}
 
     check("list: nothing to prepare", [large(), len(lists()), large()] == [0, 0, 0])
+    large()  # in the run before this one, files ran step by step without their DLLs, so the list has only their names
     before = lists()
     # the constructor and the code of 61 files, 60 classes and 60 methods, and their literals
     check("list: used in the next run", len(before) == 1 and large() > 360, before)
     check("list: not written again", lists() == before, lists())
-    check("list: another command", [large("server"), len(lists())] == [0, 2] and large("server", "-p", "80") > 360, lists())
+    check("list: another command", [large("server"), len(lists()), large("server") > 0] == [0, 2, True] and large("server", "-p", "80") > 360, lists())
     check("list: no command", large("a.txt") > 360 and large("--server") > 360 and len(lists()) == 2, lists())
     check("list: after bundle exec", [large("exec", "a", "b", "c"), large("exec", "a", "c"), len(lists())] == [0, 0, 4], lists())
     (parts / "p7.rb").write_text((parts / "p7.rb").read_text() + "# changed\n")
@@ -177,7 +264,7 @@ with tempfile.TemporaryDirectory() as t:
     usual = home / ("Library/Caches" if sys.platform == "darwin" else ".cache") / "boule"
     other = t / "library.rb"
     slow = t / "slow.rb"  # programs save nothing in their first half second, and then beside the program
-    slow.write_text("require_relative 'library'\nputs answer\nsleep 1.5\n")
+    slow.write_text("require_relative 'library'\n4.times { answer }\nputs answer\nsleep 1.5\n")
 
     def start(program=slow, **env):
         env = {k: str(v) for k, v in {**base, "HOME": home, **env}.items() if v is not None}
@@ -218,7 +305,9 @@ with tempfile.TemporaryDirectory() as t:
         for p in dlls:
             p.write_bytes(damage(p.read_bytes()))
         hits = [end(f"DLLs {name}", start(), "2\n") for _ in range(2)]
-        check(f"DLLs {name}: written again", hits == [False, True] and all(p.stat().st_size == size for p, size in dlls.items()), hits)
+        # only a method that is called for the third time needs the DLL
+        library = [p for p in dlls if p.with_name(p.name + ".src").read_bytes().startswith(b"def answer")]
+        check(f"DLLs {name}: written again", hits == [True, True] and [p.stat().st_size for p in library] == [dlls[p] for p in library] != [], hits)
 
     # another build, or options that change the code
     end("another build", start(BOULE_LOOPS="0"), "2\n")
@@ -306,8 +395,14 @@ with tempfile.TemporaryDirectory() as t:
     def sources(home):
         """The DLLs by what they are made of."""
         place = home / ("cache" if os.name == "nt" else "Library/Caches" if sys.platform == "darwin" else ".cache")
-        known = {f.read_bytes(): f.name for f in gem.rglob("*.rb")}
-        return {known[f.read_bytes()]: f.with_suffix("").stat().st_mtime_ns for f in place.rglob("*.src") if f.read_bytes() in known}
+        known = {f.name: f.read_bytes() for f in gem.rglob("*.rb")}
+        # after the source, each has a byte 1 or 2 and the names of the methods
+        return {
+            name: f.with_suffix("").stat().st_mtime_ns
+            for f in place.rglob("*.src")
+            for name, source in known.items()
+            if f.read_bytes().startswith((source + b"\1", source + b"\2"))
+        }
 
     def used(home, *arguments, **more):
         """Runs a program with the gem for the first time. Whether it had nothing left to compile."""

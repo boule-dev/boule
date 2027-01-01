@@ -23,6 +23,17 @@ public static class MethodPlaces
             names[place] = name;
     }
 
+    /// <summary>The keys of methods in a DLL that had another one before, while they ran step by step.</summary>
+    static readonly ConcurrentDictionary<(Assembly, string), string> before = new();
+
+    /// <summary>A method goes on with the code from a DLL.</summary>
+    /// <param name="place">Its key until now.</param>
+    internal static void GoesOnAs(Type compiled, string place)
+    {
+        if (place != null && ((RubyFrameAttribute)Attribute.GetCustomAttribute(compiled, typeof(RubyFrameAttribute)))?.Info.Place is { } other)
+            before[(compiled.Assembly, other)] = place;
+    }
+
     /// <param name="label">Such as "block in foo".</param>
     /// <param name="place">Null if the label is right as it is.</param>
     public static string Join(string label, string place) => place == null ? label : label + Mark + place;
@@ -58,11 +69,13 @@ public static class MethodPlaces
     {
         if (place == null)
             return label;
+        if (!before.IsEmpty && a != null && before.TryGetValue((a, place), out var known))
+            place = known;
         int name = label.StartsWith("block ") ? label.IndexOf(" in ") + 4 : 0,
             method = Math.Max(name - 1, label.LastIndexOfAny(['#', '.'])) + 1;
         if (names.TryGetValue(place, out var now))
             label = label[..method] + now;
-        if (!classes.TryGetValue(Key(a, place), out var known) || known?.TryGetTarget(out var owner) != true)
+        if (!classes.TryGetValue(Key(a, place), out var at) || at?.TryGetTarget(out var owner) != true)
             return label;
         return label[..name] + Backtrace.LabelOf(owner, label[method..]);
     }

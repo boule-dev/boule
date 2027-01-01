@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Boule.Runtime;
@@ -22,7 +23,33 @@ public static partial class RT
     /// <summary>A Range literal between two numbers, or without a begin or an end.</summary>
     [CompiledCode(2)]
     public static RRange ConstRange(long from, bool hasFrom, long to, bool hasTo, bool excludeEnd) =>
-        new(hasFrom ? from : Nil, hasTo ? to : Nil, excludeEnd);
+        Known(hasFrom ? from : Nil, hasTo ? to : Nil, excludeEnd) ?? new(hasFrom ? from : Nil, hasTo ? to : Nil, excludeEnd);
+
+    [ThreadStatic]
+    static List<RRange> knownRanges;
+
+    static RRange Known(Value from, Value to, bool open)
+    {
+        if (knownRanges is not { } all || all.Find(r => r.A.O == from.O && r.A.N == from.N && r.B.O == to.O && r.B.N == to.N && r.Ex == open) is not { } range)
+            return null;
+        all.Remove(range);
+        return range;
+    }
+
+    /// <summary>Makes the literals of compiled code, before it runs for the first time.</summary>
+    /// <param name="ranges">Those that the code already had while it ran step by step.</param>
+    internal static void MakeLiterals(Type holder, List<RRange> ranges)
+    {
+        knownRanges = ranges;
+        try
+        {
+            RuntimeHelpers.RunClassConstructor(holder.TypeHandle);
+        }
+        finally
+        {
+            knownRanges = null;
+        }
+    }
 
     // The compiler makes these numbers too, also while it saves a file on another thread. So nothing here calls a method, which the program may have
     // replaced, and the classes are those from the start, whatever the constants are now.
@@ -68,12 +95,12 @@ public static partial class RT
 
     /// <summary>The value of a Regexp literal with interpolation and the option o, or nil if it has not been evaluated yet.</summary>
     [CompiledCode(2)]
-    public static Value RxKept(RxLitSite site) => Volatile.Read(ref site.R) is { } r ? r : Nil;
+    public static Value RxKept(RxLitSite site) => (Volatile.Read(ref site.R) ?? (site.Same is { } same ? Volatile.Read(ref same.R) : null)) is { } r ? r : Nil;
 
     /// <summary>Keeps the first value for such a literal, and returns it.</summary>
     [CompiledCode(2)]
     public static Value RxKeep(RxLitSite site, Value regexp) =>
-        Interlocked.CompareExchange(ref site.R, (RRegexp)regexp.O, null) ?? regexp.O;
+        site.Same is { } same && RxKeep(same, regexp) is var known && known.O != regexp.O ? RxKeep(site, known) : Interlocked.CompareExchange(ref site.R, (RRegexp)regexp.O, null) ?? regexp.O;
 
     /// <summary>For a constant under # shareable_constant_value.</summary>
     /// <param name="name">The constant, for the error if the value is not shareable.</param>

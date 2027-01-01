@@ -232,7 +232,7 @@ Set `BOULE="artifacts/dist/boule run"` to test the published build instead.
 
 ## Compile cache
 
-Programs that run for more than half a second keep their compiled files, so that the next start is faster. They are in `~/.cache/boule`, on macOS in
+Programs that run for more than half a second, or have a loop that runs often, keep their compiled files, so that the next start is faster. They are in `~/.cache/boule`, on macOS in
 `~/Library/Caches/boule`, or on both in `$XDG_CACHE_HOME/boule` if that is set, and on Windows in `%LOCALAPPDATA%\boule\cache`. You can delete the directory at any time. Saving happens beside the
 program and ends with it, so a large program can need a few runs until all is saved. With `BOULE_CACHE=<dir>` the first run saves everything, which suits an image for a container.
 
