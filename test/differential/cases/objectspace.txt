@@ -298,3 +298,14 @@ before = GC.count
 $new = ObjectSpace.trace_object_allocations { ["qqq"] }
 p ObjectSpace.dump_all(output: :string, since: before).lines.map { |l| JSON.parse(l) }.find { |o| o["value"] == "qqq" }.values_at("type", "line")
 begin; ObjectSpace.dump_all(output: 3); rescue ArgumentError => e; p e.message; end
+### objectspace_trace_literals
+# Literals are there since the file was read, so nobody allocates them
+require "objspace"
+def line(v) = ObjectSpace.allocation_sourceline(v)
+def literals = [:in_method_1, 2r, 33333333333333333333, /in method/, 1..8, "in method".freeze]
+literals
+ObjectSpace.trace_object_allocations_start
+p line(:symbol_1), line(:"symbol 2"), line({symbol_3: 1}.keys[0]), line(%i[symbol_4][0]), line([1].map { |x| :symbol_5 }[0])
+p line(12345678901234567890123), line(7r), line(8i), line(1.5), line(nil), line(6), line(/literal/), line(1..77), line(-1..), line("frozen literal".freeze), line({"a key" => 1}.keys[0])
+3.times { p literals.map { |x| line(x) } }
+p line("plain"), line([1]), line({}), line("a" + "b"), line(:"with#{1}"), line("made_by_to_sym".to_sym), line(/with#{1}/), line(Object.new)

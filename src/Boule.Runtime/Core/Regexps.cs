@@ -339,6 +339,12 @@ public static partial class RT
         return NewRegexp(source, options & 255);
     }
 
+    static RRegexp PlainLiteral(RString source, int options)
+    {
+        using var _ = Allocations.ForLiteral();
+        return RegexpLiteral(source, options);
+    }
+
     /// <summary>Warns of what looks wrong in the pattern.</summary>
     static RRegexp Warned(RRegexp r)
     {
@@ -373,7 +379,7 @@ public static partial class RT
 
     [CompiledCode(1)]
     public static Value RxOnce(RxLitSite s, string x, int f) =>
-        Volatile.Read(ref s.R) ?? RxKeep(s, s.Same is { } same ? RxOnce(same, x, f) : RegexpLiteral(new RString(x), f));
+        Volatile.Read(ref s.R) ?? RxKeep(s, s.Same is { } same ? RxOnce(same, x, f) : PlainLiteral(new RString(x), f));
 
     /// <summary>A literal in a file that is not in UTF-8.</summary>
     /// <param name="bytes">One character for each byte.</param>
@@ -382,7 +388,7 @@ public static partial class RT
         Volatile.Read(ref s.R)
         ?? RxKeep(
             s,
-            s.Same is { } same ? RxOnceIn(same, bytes, encoding, f) : RegexpLiteral(new RString(Encoding.Latin1.GetBytes(bytes)) { Enc = REnc.Find(encoding) ?? REnc.Utf8 }, f)
+            s.Same is { } same ? RxOnceIn(same, bytes, encoding, f) : PlainLiteral(new RString(Encoding.Latin1.GetBytes(bytes)) { Enc = REnc.Find(encoding) ?? REnc.Utf8 }, f)
         );
 
     /// <summary>A literal with interpolation.</summary>

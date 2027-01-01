@@ -28,7 +28,11 @@ sealed class StepUnit
     internal BindObj Binding => binding;
 
     /// <summary>For what is the same object each time.</summary>
-    internal T Literal<T>(Node n, Func<T> make) => compiler.Literal(n, make);
+    internal T Literal<T>(Node n, Func<T> make)
+    {
+        using var _ = Allocations.ForLiteral();
+        return compiler.Literal(n, make);
+    }
 
     static bool MayStep(ProgramNode root, Compiler compiler) =>
         !(root.Refines || root.AsksBlocks || root.MentionsTracePoint || root.CallsDebugger || root.LoadsDebugger || !RT.MayStep || Compiler.NoLazy || compiler.File == FrameInfo.Prelude);
@@ -829,7 +833,7 @@ sealed class Stepper(StepPlan plan, Env around) : StepFrame(plan.Info)
         foreach (var x in all)
             if (x is AssocNode a)
             {
-                var key = E(a.key);
+                var key = a.key is StringNode name ? Frozen(name) : E(a.key);
                 RT.HashPut(h, key, E(a.value));
             }
             else
@@ -1171,7 +1175,17 @@ sealed class Stepper(StepPlan plan, Env around) : StepFrame(plan.Info)
         : (x.Flags & StringFlags.FORCED_BINARY_ENCODING) != 0 ? "BINARY"
         : unit.Encoding;
 
-    Value Frozen(StringNode x) => RT.FrozenLit(System.Text.Encoding.Latin1.GetString(x.unescaped), EncodingOf(x));
+    Value Frozen(StringNode x)
+    {
+        using var _ = Allocations.ForLiteral();
+        return RT.FrozenLit(System.Text.Encoding.Latin1.GetString(x.unescaped), EncodingOf(x));
+    }
+
+    Value Symbol(SymbolNode x)
+    {
+        using var _ = Allocations.ForLiteral();
+        return RSymbol.Get(Name(x));
+    }
 
     Value String(StringNode x) =>
         (x.Flags & StringFlags.FROZEN) != 0 ? Frozen(x)
@@ -1417,7 +1431,7 @@ sealed class Stepper(StepPlan plan, Env around) : StepFrame(plan.Info)
             case StringNode x:
                 return String(x);
             case SymbolNode x:
-                return RSymbol.Get(Name(x));
+                return Symbol(x);
             case InterpolatedStringNode { parts: [StringNode first, ..] } x when x.parts.All(q => q is StringNode && q.Flags == first.Flags):
                 return String(
                     new()
