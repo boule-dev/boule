@@ -348,7 +348,8 @@ sealed partial class Fn
             LocalBuilder all = null, // the result of map and the like
                 count = null,
                 index = null,
-                sum = null; // what inject has so far
+                sum = null, // what inject has so far
+                summing = null;
             Label top = g.DefineLabel(),
                 done = g.DefineLabel(),
                 over = from == null ? c.Brk : g.DefineLabel();
@@ -391,10 +392,23 @@ sealed partial class Fn
                     f.R("LoopResult");
                     f.St(all);
                     break;
-                case LoopKind.Map or LoopKind.Select or LoopKind.Reject or LoopKind.Sum or LoopKind.FilterMap:
+                case LoopKind.Map or LoopKind.Select or LoopKind.Reject or LoopKind.FilterMap:
                     all = f.Shared(block, "all", typeof(RArray));
                     f.R("LoopArray");
                     f.St(all);
+                    break;
+                case LoopKind.Sum:
+                    summing = f.Shared(block, "summing", typeof(Summing));
+                    f.L(a);
+                    if (arguments.Length > 0)
+                        f.L(arguments[0]);
+                    else
+                    {
+                        f.LoadLong(0);
+                        g.Emit(Newobj, VL);
+                    }
+                    f.R("LoopSumming");
+                    f.St(summing);
                     break;
                 case LoopKind.EachWithIndex or LoopKind.Count:
                     count = f.Shared(block, "count", typeof(long));
@@ -466,9 +480,21 @@ sealed partial class Fn
             }
             switch (kind)
             {
-                case LoopKind.Map or LoopKind.Sum:
+                case LoopKind.Map:
                     Keep();
                     break;
+                case LoopKind.Sum:
+                {
+                    // for backtraces + is a part of the loop, like a block that has no frame of its own
+                    int around = f.inBlock;
+                    f.InlineBlocks.Add(new(around, line, "", site.DeclaringType.Name, site.Name, f.FileHere, g.Node));
+                    f.StartBlock(f.InlineBlocks.Count - 1);
+                    f.L(summing);
+                    f.L(c.Val);
+                    f.R("LoopAdd");
+                    f.StartBlock(around);
+                    break;
+                }
                 case LoopKind.TransformValues:
                     f.L(h);
                     f.L(i);
@@ -519,23 +545,9 @@ sealed partial class Fn
                     g.Emit(Newobj, VO);
                     break;
                 case LoopKind.Sum:
-                {
-                    // for backtraces it is a part of the loop, like a block that has no frame of its own
-                    int around = f.inBlock;
-                    f.InlineBlocks.Add(new(around, line, "", site.DeclaringType.Name, site.Name, f.FileHere, g.Node));
-                    f.StartBlock(f.InlineBlocks.Count - 1);
-                    f.L(all);
-                    if (arguments.Length > 0)
-                        f.L(arguments[0]);
-                    else
-                    {
-                        f.LoadLong(0);
-                        g.Emit(Newobj, VL);
-                    }
-                    f.R("LoopSum");
-                    f.StartBlock(around);
+                    f.L(summing);
+                    f.R("LoopSummed");
                     break;
-                }
                 case LoopKind.Inject:
                     f.L(sum);
                     break;

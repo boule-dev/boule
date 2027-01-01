@@ -32,6 +32,8 @@ public static partial class RT
     /// <summary>After the prelude, before the program.</summary>
     public static void BootNumberLiterals() => (rational, complex) = ((RClass)CObject.K["Rational"].O, (RClass)CObject.K["Complex"].O);
 
+    internal static bool IsRational(Value v) => v.O is RObject x && x.Class == rational;
+
     /// <summary>A literal like 3r or 2.5r.</summary>
     /// <param name="d">Greater than 0</param>
     [CompiledCode(1)]

@@ -627,6 +627,8 @@ public static class Backtrace
         static bool Iterates(string label) => label.StartsWith("Array#") || label.StartsWith("Hash#") || label.StartsWith("Enumerable#") || label.StartsWith("Enumerator#");
         if (called == "Array#+")
             return caller is not ("Array#sum" or "Enumerable#sum" or "Enumerable#inject" or "Enumerable#reduce"); // they add what the program gives them
+        if (called == "String#upto")
+            return caller == "Range#each";
         if (called == "Enumerable#sort_by")
             return caller is "Enumerable#min_by" or "Enumerable#max_by"; // with a number
         return Iterates(caller)

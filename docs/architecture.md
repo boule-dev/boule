@@ -281,7 +281,7 @@ Integer.
   because the prelude is always compiled ahead of time.
 - `BOULE_LOOPS=0` compiles without loops, except for the prelude, which is compiled during the build. A program has to do the same with and
   without them, except that a backtrace can name the methods that
-  `prelude.rb` uses inside (`map` for `sum`, `Hash#map` for `Enumerable#map`). The snippets `loops*` in
+  `prelude.rb` uses inside (`Hash#map` for `Enumerable#map`). The snippets `loops*` in
   `test/differential` are for this.
 - Not in code that uses refinements, in an `eval`, or under `boule run --debug`.
 

@@ -687,7 +687,14 @@ public static partial class RT
                 return m;
             });
         });
-        D1(c, "__sum", (s, a) => Whole(Ar(s), a, Sum));
+        D1(c, "__sum", (s, a) => Whole(Ar(s), a, static (all, start) => Sum(all, start, false)));
+        D1(c, "__sum_of_each", (s, a) => Whole(Ar(s), a, static (all, start) => Sum(all, start, true)));
+        D1(CPrimitive, "__add", (s, a) =>
+        {
+            ((Summing)s.O).Add(a);
+            return Nil;
+        });
+        D0(CPrimitive, "__result", s => ((Summing)s.O).Result());
         D1(c, "__comb", (s, a) =>
         {
             var x = Copy(Ar(s));
@@ -962,43 +969,12 @@ public static partial class RT
             a[i] = r >= hi || l < m && order.Compare(t[l], t[r]) <= 0 ? t[l++] : t[r++];
     }
 
-    /// <summary>Array#sum: exact for integers, compensated (Kahan-Babuska) once a float turns up.</summary>
-    static Value Sum(RArray a, Value init)
+    /// <summary>The sum of the elements themselves.</summary>
+    static Value Sum(RArray a, Value init, bool ofEach)
     {
-        var v = init;
-        int i = 0;
-        for (; IsI(v) && a.TryGet(i, out var x) && IsI(x); i++)
-            v = v.O == null && x.O == null ? AddFix(v, x) : Big(BI(v) + BI(x));
-        if ((IsI(v) || v.IsFlo) && a.Get(i).IsFlo || v.IsFlo)
-        {
-            double f = DD(v),
-                c = 0;
-            for (; a.TryGet(i, out var y); i++)
-            {
-                if (!IsN(y))
-                    break;
-                double x = DD(y);
-                if (double.IsNaN(f))
-                    continue;
-                if (!double.IsFinite(x))
-                {
-                    f =
-                        double.IsFinite(f) || f.Equals(x) ? x
-                        : double.IsNaN(x) || double.IsInfinity(f) && f != x ? double.NaN
-                        : f;
-                    c = 0;
-                    continue;
-                }
-                if (!double.IsFinite(f))
-                    continue;
-                double t = f + x;
-                c += Math.Abs(f) >= Math.Abs(x) ? f - t + x : x - t + f;
-                f = t;
-            }
-            v = f + c;
-        }
-        for (; a.TryGet(i, out var x); i++)
-            v = Send(v, "+", x);
-        return v;
+        var sum = new Summing(init, ofEach);
+        for (int i = 0; a.TryGet(i, out var x); i++)
+            sum.Add(x);
+        return sum.Result();
     }
 }

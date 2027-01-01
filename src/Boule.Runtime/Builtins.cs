@@ -107,9 +107,9 @@ public static partial class RT
         }
     }
 
-    static bool IsN(Value v) => IsI(v) || v.IsFlo;
+    internal static bool IsN(Value v) => IsI(v) || v.IsFlo;
 
-    static double DD(Value v) =>
+    internal static double DD(Value v) =>
         v.O == null ? v.N
         : v.IsFlo ? v.D
         : v.O is RBig b ? (double)b.V
@@ -1561,6 +1561,7 @@ public static partial class RT
         D1(prim, "name", (s, a) => RSymbol.Get(Str(a)));
         DN(prim, "packed", (s, b, a) => new PackedBlock((Proc)a[0].O, Truthy(a[1])));
         DA(prim, "gathering", 2, 2, (s, b, a) => new GatheringBlock((Proc)a[0].O, (RArray)a[1].O));
+        DA(prim, "summing", 2, 2, (s, b, a) => new Summing(a[0], Truthy(a[1])));
         D1(prim, "check_frozen", (s, a) =>
         {
             Fz(a.O);
