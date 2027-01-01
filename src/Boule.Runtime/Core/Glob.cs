@@ -7,7 +7,8 @@ sealed class Glob
 {
     /// <summary>A part of a pattern between two slashes.</summary>
     /// <param name="Name">Of the only file that matches if it is not magic.</param>
-    readonly record struct Part(uint[] Text, string Name, bool Magic, bool Recursive);
+    /// <param name="Choices">What the braces in it stand for, or null. They can have slashes.</param>
+    readonly record struct Part(uint[] Text, string Name, bool Magic, bool Recursive, uint[][] Choices);
 
     /// <summary>A byte that is no character of the encoding is this and its value.</summary>
     const uint NoCharacter = 0xFFFFFF00;
@@ -23,6 +24,7 @@ sealed class Glob
     bool wantsDirectory; // the pattern ends in a slash
     uint[] room = new uint[256]; // for the characters of a name
 
+    /// <summary>For one pattern.</summary>
     Glob(string from, int flags, bool sort, REnc encoding, List<string> found) =>
         (this.from, this.flags, this.sort, this.encoding, this.found) = (from, flags, sort, encoding, found);
 
@@ -36,8 +38,7 @@ sealed class Glob
         // CRuby ignores FNM_CASEFOLD here
         flags = OperatingSystem.IsWindows() ? flags | 8 : flags & ~8;
         var found = new List<string>();
-        foreach (var p in Braces(Characters(RawText.Bytes(pattern), encoding), (flags & 1) == 0))
-            new Glob(from, flags, sort, encoding, found).Run(p);
+        new Glob(from, flags, sort, encoding, found).Run(Characters(RawText.Bytes(pattern), encoding));
         return found;
     }
 
@@ -45,30 +46,97 @@ sealed class Glob
     {
         if (pattern.Length == 0)
         {
-            if (from != null && IsDirectory(from))
+            if (from != null && IsThere(from))
                 found.Add("");
             return;
         }
-        bool absolute = pattern[0] == '/';
-        var list = new List<Part>();
-        ReadOnlySpan<uint> all = pattern.AsSpan(absolute ? 1 : 0);
-        wantsDirectory = all.Length > 0 && all[^1] == '/';
-        if (wantsDirectory)
-            all = all[..^1];
-        foreach (var range in all.Split('/'))
+        if (pattern[0] == '{')
         {
-            var text = all[range];
-            bool recursive = text is ['*', '*'] && (range.End.Value < all.Length || wantsDirectory);
-            if (recursive && list.Count > 0 && list[^1].Recursive)
+            foreach (var p in Braces(pattern, Escapes))
+                Run(p);
+            return;
+        }
+        bool absolute = pattern[0] == '/';
+        Divide(pattern.AsSpan(absolute ? 1 : 0));
+        Search(absolute ? "/" : "", false, [0], absolute || from == null || IsDirectory(from), false);
+    }
+
+    /// <summary>Sets the parts of a pattern.</summary>
+    void Divide(ReadOnlySpan<uint> pattern)
+    {
+        var list = new List<Part>();
+        wantsDirectory = false;
+        while (!pattern.IsEmpty)
+        {
+            if (pattern.StartsWith(AnyDepth))
+            {
+                while (pattern.StartsWith(AnyDepth))
+                    pattern = pattern[3..].TrimStart('/');
+                list.Add(new([], null, true, true, null));
+                wantsDirectory = true;
                 continue;
-            bool magic = IsMagic(text);
-            list.Add(new(text.ToArray(), magic ? null : NameOf(text), magic, recursive));
+            }
+            int end = EndOfPart(pattern);
+            var text = pattern[..end];
+            bool braces = Has(text, '{'),
+                magic = braces || Has(text, '*', '?', '[');
+            list.Add(new(text.ToArray(), magic ? null : NameOf(text), magic, false, braces ? [.. Braces(text.ToArray(), Escapes)] : null));
+            wantsDirectory = end < pattern.Length;
+            pattern = pattern[Math.Min(end + 1, pattern.Length)..];
         }
         parts = [.. list];
-        if (absolute && parts is [{ Text: [] }]) // "/"
-            found.Add("/");
-        else
-            Search(absolute ? "/" : "", false, [0], absolute || from == null || IsDirectory(from), false);
+    }
+
+    /// <summary>Where the next slash is that is not in braces or brackets. As in CRuby, the first closing one ends them.</summary>
+    int EndOfPart(ReadOnlySpan<uint> pattern)
+    {
+        bool open = false;
+        for (int i = 0; i < pattern.Length; i++)
+            if (pattern[i] is '[' or '{')
+                open = true;
+            else if (pattern[i] is ']' or '}')
+                open = false;
+            else if (pattern[i] == '/' && !open)
+                return i;
+            else if (pattern[i] == '\\' && Escapes)
+                i++;
+        return pattern.Length;
+    }
+
+    /// <summary>
+    /// Whether the braces of a part have to be replaced before the search goes on, as in CRuby: always, but below ** only if they have a slash in them.
+    /// So the files of one directory are found together.
+    /// </summary>
+    bool NeedsChoices(List<int> at)
+    {
+        bool recursive = false;
+        foreach (var start in at)
+        {
+            int i = start;
+            if (i < parts.Length && parts[i].Recursive)
+            {
+                recursive = true;
+                i++;
+            }
+            if (i < parts.Length && parts[i].Choices != null && (!recursive || parts[i].Text.Contains('/')))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>What is left of the pattern from a part on.</summary>
+    uint[] Rest(int part)
+    {
+        var all = new List<uint>();
+        for (int i = part; i < parts.Length; i++)
+        {
+            if (i > part)
+                all.Add('/');
+            all.AddRange(parts[i].Recursive ? AnyDepth[..2] : parts[i].Text);
+        }
+        if (wantsDirectory)
+            all.Add('/');
+        return [.. all];
     }
 
     /// <summary>Goes on in a directory, or with a file that may be the end of the search.</summary>
@@ -76,8 +144,19 @@ sealed class Glob
     /// <param name="deeper">Whether it was found by reading a directory. Then . in it would be the same file again.</param>
     void Search(string path, bool slash, List<int> at, bool isDirectory, bool deeper)
     {
+        if (NeedsChoices(at))
+        {
+            foreach (var choice in Braces(Rest(at[0]), Escapes))
+            {
+                var next = new Glob(from, flags, sort, encoding, found);
+                next.Divide(choice);
+                next.Search(path, slash, [0], isDirectory, deeper);
+            }
+            return;
+        }
         bool magic = false,
-            recursive = false;
+            recursive = false,
+            ends = false;
         var literal = new List<int>();
         foreach (var start in at)
         {
@@ -88,20 +167,17 @@ sealed class Glob
                 i++;
             }
             if (i == parts.Length)
-            {
-                if (wantsDirectory)
-                {
-                    if ((path != "" || from != null) && isDirectory)
-                        found.Add(path + "/");
-                }
-                else
-                    found.Add(path);
-            }
+                ends = true;
             else if (parts[i].Magic)
                 magic = true;
             else
                 literal.Add(i);
         }
+        // once, whatever number of ways there is to this file
+        if (ends && !wantsDirectory)
+            found.Add(path);
+        else if (ends && isDirectory && (path != "" || from != null))
+            found.Add(path + "/");
         if (!isDirectory)
             return;
         var before = path + (slash ? "/" : "");
@@ -126,7 +202,7 @@ sealed class Glob
                             next.Add(i);
                         i++;
                     }
-                    if (i < parts.Length && Matches(parts[i].Text, name, flags & ~2 | fold))
+                    if (i < parts.Length && Matches(parts[i], name, flags & ~2 | fold))
                         if (!next.Contains(i + 1))
                             next.Add(i + 1);
                 }
@@ -141,7 +217,8 @@ sealed class Glob
             var next = group.Select(i => i + 1).ToList();
             bool directory = IsDirectory(On(to));
             // nothing between two slashes stays as it is
-            if (directory || next.Contains(parts.Length) && !wantsDirectory && IsThere(On(to)))
+            bool mayEnd = next.Exists(i => i == parts.Length ? !wantsDirectory : parts[i].Choices != null); // {,a} stands for nothing, too
+            if (directory || mayEnd && IsThere(On(to)))
                 Search(AsksForName(parts[group.First()].Text) ? WithNameOnDisk(to, before.Length) : to, true, next, directory, deeper);
         }
     }
@@ -244,13 +321,24 @@ sealed class Glob
         return [.. entries, .. packed.Where(known.Add).Select(name => new Entry(name, IsDirectory($"{(path == "" ? "." : path)}/{name}"), false))];
     }
 
-    bool IsMagic(ReadOnlySpan<uint> text)
+    /// <summary>Whether one of these is in a part, without a backslash.</summary>
+    bool Has(ReadOnlySpan<uint> text, params ReadOnlySpan<uint> characters)
     {
         for (int i = 0; i < text.Length; i++)
-            if (text[i] is '*' or '?' or '[')
+            if (characters.Contains(text[i]))
                 return true;
             else if (text[i] == '\\' && Escapes)
                 i++;
+        return false;
+    }
+
+    static bool Matches(in Part part, ReadOnlySpan<uint> name, int flags)
+    {
+        if (part.Choices == null)
+            return Matches(part.Text, name, flags);
+        foreach (var choice in part.Choices)
+            if (Matches(choice, name, flags))
+                return true;
         return false;
     }
 
@@ -269,7 +357,7 @@ sealed class Glob
         return RawText.Of(bytes.ToArray());
     }
 
-    /// <summary>The patterns that {a,b} stands for.</summary>
+    /// <summary>The patterns that {a,b} stands for. As in CRuby, there is none if the closing one is missing.</summary>
     public static IEnumerable<uint[]> Braces(uint[] pattern, bool escapes)
     {
         int open = -1,
@@ -283,7 +371,7 @@ sealed class Glob
             else if (pattern[i] == '}' && depth > 0 && --depth == 0)
                 close = i;
         if (close < 0)
-            return [pattern];
+            return open < 0 ? [pattern] : [];
         var results = new List<uint[]>();
         int start = open + 1;
         depth = 0;
