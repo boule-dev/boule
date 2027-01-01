@@ -172,3 +172,36 @@ def methb(q) = -> { other { q }.eval("q") }
 f = methb(4); tally("block in method") { f.() }
 f = -> { it = 2; other { w }.local_variable_defined?(:w) }; tally("defined") { f.() }
 130.times { other { w }.eval("[w, unused]") }
+### proc_binding_hidden_names
+# A variable that is not in the Binding of a compiled block may not show one of the same name further out
+eval 'def other(&b) = b.binding'
+def tally(name, n = 130) = (r = Array.new(n) { |i| yield(i) rescue $!.class }; puts "#{name}: #{r.chunk_while { |a, b| a == b }.map { |c| [c[0], c.size] }.inspect}")
+beta = :outer
+f = -> { [7].each { |v; beta| beta = v; return other { 1 }.eval("beta") } }; tally("own variable") { f.() }
+f = ->(beta) { other { 1 }.eval("beta") }; tally("parameter") { f.(1) }
+f = ->(beta) { -> { other { 1 }.eval("beta") }.() }; tally("two blocks") { f.(1) }
+f = ->(beta) { ->(beta) { other { 1 }.eval("beta") }.(beta + 1) }; tally("twice") { f.(1) }
+f = ->(beta) { other { 1 }.local_variable_set(:beta, 5); beta }; tally("set") { f.(1) }
+f = ->((a, beta), k: 1, **r) { other { 1 }.eval("beta") }; tally("in parentheses") { f.([1, 2]) }
+130.times { |i; beta| beta = 7; r = other { 1 }.eval("beta"); puts "loop #{i} #{r}" if r != 7 }
+p beta
+### proc_binding_keeps_all
+# A block that was asked while it ran step by step: the code around it keeps all variables when it is compiled. With BOULE_STEPS=0 nothing runs so
+eval <<~'RUBY' unless ENV["BOULE_STEPS"] == "0"
+  def other(&b) = b.binding
+  def tally(name, n = 130) = (r = Array.new(n) { |i| yield(i) rescue $!.class }; puts "#{name}: #{r.chunk_while { |a, b| a == b }.map { |c| [c[0], c.size] }.inspect}")
+  def m1(q) = (x = 1; [3].map { |y| z = 4; other { 1 }.eval("[q, x, y, z]") }); tally("method") { m1(1) }
+  def m2(q) = (x = 1; b = other { 1 }; b.local_variable_set(:x, 5); b.local_variable_set(:q, 6); [x, q]); tally("set") { m2(1) }
+  def m3(q) = (x = 1; other { 1 }.local_variables.first(2).sort); tally("names") { m3(1) }
+  def m4 = ("ab" =~ /b/; other { 1 }.eval("$~[0]")); tally("match") { m4 }
+  class Q; define_method(:dm) { |a| c = 2; other { 1 }.eval("[a, c]") }; end; tally("define_method") { Q.new.dm(1) }
+  f = -> { own = 1; other { 2 }.eval("own") }; tally("lambda") { f.() }
+  def r1 = (other { 1 }.eval("return 5"); 6)
+  def r2(q) = (x = 3; other { 1 }.eval("return x + q"); 6)
+  def r3 = ([1].each { other { 1 }.eval("return 5") }; 6)
+  def r4 = (l = -> { other { 1 }.eval("return 5"); 7 }; [l.(), 6])
+  def r5 = (other { 1 }.eval("[1].each { return 5 }"); 6)
+  def r6 = other { 1 }
+  %i[r1 r3 r4 r5].each { |m| tally(m) { send(m) } }
+  tally("r2") { r2(1) }; tally("r6") { r6.eval("return 1") }
+RUBY

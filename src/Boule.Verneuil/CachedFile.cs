@@ -12,13 +12,14 @@ namespace Boule.Verneuil;
 /// <summary>
 /// A Ruby file in the compile cache, or on its way there. Running it step by step is faster than loading its DLL if it does little, and a method that is called often
 /// comes from there. So next to the DLL is the source with two things after it: whether the program was busy in this file, then it has to be compiled from the start,
-/// and which class has which method.
+/// or asked one of its blocks for the Binding, then never, and which class has which method.
 /// </summary>
 /// <param name="encoding">As for Loader.Parse, like wrap.</param>
 sealed partial class CachedFile(string place, byte[] source, string file, byte wrap, string encoding)
 {
     const byte Calm = 1,
-        Busy = 2;
+        Busy = 2,
+        Asked = 3;
 
     /// <summary>Parsing a longer file takes as long as its DLL.</summary>
     const int MostBytes = 1_000_000;
@@ -58,7 +59,8 @@ sealed partial class CachedFile(string place, byte[] source, string file, byte w
     Dictionary<int, string> found;
     Assembly dll;
     bool failed;
-    volatile bool busy;
+    volatile bool busy,
+        asked;
 
     public bool IsThere { get; private set; }
 
@@ -68,7 +70,7 @@ sealed partial class CachedFile(string place, byte[] source, string file, byte w
         var all = File.ReadAllBytes(place + ".src").AsSpan();
         if (all.Length <= source.Length || !all.StartsWith(source))
             return null;
-        var found = new CachedFile(place, source, file, wrap, encoding) { IsThere = true, busy = all[source.Length] == Busy };
+        var found = new CachedFile(place, source, file, wrap, encoding) { IsThere = true, busy = all[source.Length] == Busy, asked = all[source.Length] == Asked };
         if (found.MayStep)
         {
             using (File.OpenRead(place)) { } // or the first method would find out that it cannot be read
@@ -81,7 +83,7 @@ sealed partial class CachedFile(string place, byte[] source, string file, byte w
     {
         using var to = File.Create(file);
         to.Write(source);
-        to.WriteByte(busy ? Busy : Calm);
+        to.WriteByte(State);
         var list = string.Join('\n', places.Select(x => $"{x.Def} {x.Names}"));
         to.Write(Encoding.ASCII.GetBytes($"{Sum(list):x8}{list}"));
     }
@@ -147,7 +149,7 @@ sealed partial class CachedFile(string place, byte[] source, string file, byte w
         lock (changing)
         {
             IsThere = true;
-            if (busy)
+            if (State != Calm)
                 Mark();
         }
     }
@@ -174,10 +176,12 @@ sealed partial class CachedFile(string place, byte[] source, string file, byte w
     /// <summary>The program runs a part of this file so often that it was worth compiling. The next run can have all of it from the DLL.</summary>
     public void IsBusy()
     {
-        if (busy)
+        if (busy || asked)
             return;
         lock (changing)
         {
+            if (asked)
+                return;
             busy = true;
             if (IsThere)
                 Mark();
@@ -185,6 +189,25 @@ sealed partial class CachedFile(string place, byte[] source, string file, byte w
         if (!IsThere)
             CompileCache.Hurry(this);
     }
+
+    /// <summary>See StepPlan.Ask. The code in the DLL does not keep all variables, so all runs have to go step by step, or only the first would get them.</summary>
+    public void IsAsked()
+    {
+        if (asked)
+            return;
+        lock (changing)
+        {
+            asked = true;
+            busy = false;
+            if (IsThere)
+                Mark();
+        }
+    }
+
+    byte State =>
+        asked ? Asked
+        : busy ? Busy
+        : Calm;
 
     void Mark()
     {
@@ -194,7 +217,7 @@ sealed partial class CachedFile(string place, byte[] source, string file, byte w
             if (to.Length <= source.Length)
                 return;
             to.Position = source.Length;
-            to.WriteByte(Busy);
+            to.WriteByte(State);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // then the next run finds out, too
     }
@@ -239,7 +262,7 @@ sealed partial class CachedFile(string place, byte[] source, string file, byte w
     /// <param name="known">See MethodPlaces.</param>
     public Code Find(DefNode def, string known, Compiler compiler)
     {
-        if (!IsThere || methods == null || failed)
+        if (!IsThere || methods == null || failed || def.IsAsked) // the one in the DLL does not keep all variables
             return null;
         try
         {

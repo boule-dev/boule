@@ -97,10 +97,13 @@ sealed class StepUnit
         return RT.Placed(new LazyCode(unit, Compiler.ArityOf(d.parameters), Compiler.MaxArgsOf(d.parameters)), place);
     }
 
-    internal Proc Compile(Node block, Scope around, bool forIsolation)
+    internal void IsAsked() => compiler.Cached?.IsAsked();
+
+    /// <param name="asked">See StepPlan.Ask.</param>
+    internal Proc Compile(Node block, Scope around, bool forIsolation, bool asked)
     {
         compiler.Cached?.IsBusy();
-        return Compiler.CompileBlock(compiler, block, around, binding, forIsolation);
+        return Compiler.CompileBlock(compiler, block, around, binding, forIsolation, asked);
     }
 }
 
@@ -199,11 +202,27 @@ sealed class StepPlan
     int calls;
     bool? known;
     volatile Proc compiled; // never runs, but makes others
+    volatile bool asked;
+
+    /// <summary>
+    /// The program has asked this block for its Binding, and will probably do so again. So the code around it has to keep all variables when it is compiled,
+    /// not only those that blocks use.
+    /// </summary>
+    internal void Ask()
+    {
+        for (var p = this; p is { asked: false }; p = p.Outer)
+        {
+            p.asked = true;
+            if (p.Node is DefNode d)
+                d.IsAsked = true;
+        }
+        Unit.IsAsked();
+    }
 
     /// <summary>Whether this call can do without compiling the block.</summary>
     internal bool StepsNext() => compiled == null && calls < MostCalls && RT.MayStep && (known ??= !HasTooMany(Node) && StepCheck.AllowsBlock(this)) && ++calls > 0;
 
-    internal Proc CompiledIn(Env around) => (compiled ??= Unit.Compile(Node, Scope.P, false)).AnotherIn(around);
+    internal Proc CompiledIn(Env around) => (compiled ??= Unit.Compile(Node, Scope.P, false, asked)).AnotherIn(around);
 
     Dictionary<Node, Proc> loops;
 
@@ -226,7 +245,7 @@ sealed class StepPlan
                 arguments.arguments = [Read(argument, Held[1])];
                 call.arguments = arguments;
             }
-            return (loops[c] = Unit.Compile(new PostExecutionNode { Line = c.Line, statements = call }, Scope, false)).AnotherIn(around);
+            return (loops[c] = Unit.Compile(new PostExecutionNode { Line = c.Line, statements = call }, Scope, false, asked)).AnotherIn(around);
         }
 
         static Node Read(Node n, string name) => n is IntegerNode ? n : new LocalVariableReadNode { Id = n.Id, Line = n.Line, Col = n.Col, EndCol = n.EndCol, name = name };
@@ -251,7 +270,7 @@ sealed class StepPlan
         return has;
     }
 
-    internal Proc ForIsolation(Env around) => Unit.Compile(Node, Scope.P, true).AnotherIn(around);
+    internal Proc ForIsolation(Env around) => Unit.Compile(Node, Scope.P, true, false).AnotherIn(around);
 
     /// <summary>Whether a break in the block can end the call that it is given to.</summary>
     internal bool Breaks => breaks ??= Body != null && Fn.HasBreak(Body);
@@ -289,6 +308,9 @@ sealed class StepBlock(StepPlan plan, StepEnv around) : Proc, ISteps
     public Signature Signature => plan.Signature;
     internal StepPlan Plan => plan;
     internal override object Kind => plan;
+
+    internal override void Asked() => plan.Ask();
+
     internal override (Env, Scope)? Around => (around, plan.Scope.P);
 
     Proc real;
