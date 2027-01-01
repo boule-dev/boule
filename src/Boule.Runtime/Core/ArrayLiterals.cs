@@ -41,7 +41,7 @@ public static partial class RT
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int OrderOfOthers(Value a, Value b)
     {
-        if (!(HoldsNumber(a) && HoldsNumber(b) || a.O is RString && b.O is RString || a.O is RSymbol && b.O is RSymbol))
+        if (ownOrder || !(HoldsNumber(a) && HoldsNumber(b) || a.O is RString s && b.O is RString t && s.Class == CString && t.Class == CString || a.O is RSymbol && b.O is RSymbol))
             return NotSimple;
         var order = Cmp(a, b);
         return order.O == null ? (int)order.N : NotSimple; // with NaN

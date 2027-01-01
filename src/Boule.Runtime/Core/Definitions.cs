@@ -239,6 +239,8 @@ public static partial class RT
             LookForOwnCaseEq();
         else if (Array.IndexOf(onLiterals, name) >= 0)
             LookForOwnOnLiterals();
+        if (name == "<=>")
+            LookForOwnOrder();
         Tell(c, name, "removed");
     }
 
@@ -397,6 +399,7 @@ public static partial class RT
                 {
                     LookForOwnToS();
                     LookForOwnOnLiterals();
+                    LookForOwnOrder();
                 }
                 if (MayGiveCaseEq(c))
                     LookForOwnCaseEq();
@@ -416,6 +419,7 @@ public static partial class RT
             LookForOwnToS();
             LookForOwnCaseEq();
             LookForOwnOnLiterals();
+            LookForOwnOrder();
             Interlocked.Increment(ref ConstEpoch);
             return s;
         });

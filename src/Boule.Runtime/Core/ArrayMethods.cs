@@ -622,7 +622,7 @@ public static partial class RT
         D0(c, "__uniq!", s => Shrink(MutA(s), static all => all.Distinct(VCmp.I)));
         static Value[] Sorted(Value[] x)
         {
-            if (x.All(v => v.O == null) && !BopRedef)
+            if (!ownOrder && x.All(v => v.O == null))
                 Array.Sort(x, (p, q) => p.N.CompareTo(q.N));
             else
                 SortByOrder(x, x, null);
@@ -647,7 +647,7 @@ public static partial class RT
             var x = Ar(s).Now;
             var keys = Ar(a).Now;
             var result = new Value[x.Length];
-            if (!BopRedef && AreIntegers(keys))
+            if (!ownOrder && AreIntegers(keys))
             {
                 var pairs = new (long Key, int I)[x.Length];
                 for (int i = 0; i < x.Length; i++)
@@ -678,14 +678,20 @@ public static partial class RT
         DA(c, "__minmax", 1, 1, (s, b, a) =>
         {
             return Whole(Ar(s), (int)a[0].N, static (arr, want) =>
+                !arr.TryGet(0, out var first) ? Nil
+                : first.O is RString ? Find<SortsStrings>(arr, first, want)
+                : first.O is RObject ? Find<SortsObjects>(arr, first, want)
+                : first.O is RSymbol ? Find<SortsSymbols>(arr, first, want)
+                : Find<SortsOthers>(arr, first, want));
+
+            static Value Find<K>(RArray arr, Value m, int want)
             {
-                if (!arr.TryGet(0, out var m))
-                    return Nil;
+                var order = new ByOrder<K>();
                 for (int i = 1; arr.TryGet(i, out var v); i++)
-                    if (want is 1 or -1 ? Math.Sign(CmpI(v, m)) == want : Math.Sign(CmpI(m, v)) == want / -2)
+                    if (want is 1 or -1 ? Math.Sign(order.Compare(v, m)) == want : Math.Sign(order.Compare(m, v)) == want / -2)
                         m = v;
                 return m;
-            });
+            }
         });
         D1(c, "__sum", (s, a) => Whole(Ar(s), a, Sum));
         D1(c, "__comb", (s, a) =>
@@ -851,20 +857,39 @@ public static partial class RT
     {
         RClass of;
         Code found; // null if CmpI has to do it
+        bool ofString; // the first <=> of String
         int epoch;
 
         public int Compare(Value a, Value b)
         {
             if (a.O is RString s)
             {
-                if (s.Class == CString && plainStringOrder == MethodEpoch)
+                bool plain = s.Class == CString && !ownOrder;
+                if (!plain)
+                {
+                    Look(s.Class);
+                    plain = ofString;
+                }
+                if (plain)
                     return b.O is RString t && s.Enc == t.Enc && !Threads ? s.Sp.SequenceCompareTo(t.Sp) : CmpI(a, b);
-                Look(s.Class);
             }
+            else if (a.O is RSymbol p && b.O is RSymbol q && !ownOrder)
+                return CmpSymbols(p, q);
             else if (a.O is RObject o)
                 Look(o.Class);
             else
-                return a.O is RSymbol p && b.O is RSymbol q ? CmpSymbols(p, q) : CmpI(a, b);
+            {
+                if (ownOrder)
+                    return CmpI(a, b);
+                if (a.O == null && b.O == null)
+                    return a.N.CompareTo(b.N);
+                if (a.IsFlo && b.IsFlo)
+                    return a.D < b.D ? -1
+                        : a.D > b.D ? 1
+                        : a.D == b.D ? 0
+                        : CmpI(a, b); // NaN
+                return CmpI(a, b);
+            }
             if (found == null)
                 return CmpI(a, b);
             var r = found.Call1(a, null, b);
@@ -878,14 +903,10 @@ public static partial class RT
             epoch = Volatile.Read(ref MethodEpoch); // before looking: a change from now on makes it stale
             of = c;
             var m = c.Find("<=>");
-            found = m != null && !IsFirst(m, CKernel) && !IsFirst(m, CString) ? m.Traced() : null;
-            if (c == CString && found == null)
-                plainStringOrder = epoch;
+            ofString = m != null && IsFirst(m, CString);
+            found = m != null && !IsFirst(m, CKernel) && !ofString ? m.Traced() : null;
         }
     }
-
-    /// <summary>What MethodEpoch was when String was last seen to have its first &lt;=&gt;.</summary>
-    static int plainStringOrder;
 
     readonly struct ByBlock(Proc b) : ISortOrder
     {
@@ -904,6 +925,8 @@ public static partial class RT
 
     struct SortsObjects;
 
+    struct SortsSymbols;
+
     struct SortsOthers;
 
     /// <param name="values">What is compared.</param>
@@ -917,6 +940,8 @@ public static partial class RT
             Sort<SortsStrings>();
         else if (values[0].O is RObject)
             Sort<SortsObjects>();
+        else if (values[0].O is RSymbol)
+            Sort<SortsSymbols>();
         else
             Sort<SortsOthers>();
 
