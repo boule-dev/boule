@@ -442,3 +442,34 @@ extra.each do |name, code|
   end
   p Fiber.new { Medium.new.send("m_#{name}", 7) { |a, b| Fiber.yield(a); b } }.then { [_1.resume, (_1.resume if _1.alive?)] } rescue p $!.class
 end
+
+### large_methods_piece_locals
+# A piece has locals for the variables. Whatever leaves it early, or uses a variable elsewhere, finds the last values.
+def times(n) = (0...n).map { |i| yield i }.join("\n")
+calculation = ->(i) { "x = n + #{i}\ny = x * 3 - n\nif y > x && x != 7\n n = (n + y) & 1023\nelse\n n = n - x & 1023\nend\nseen = y if n == #{i}" }
+define = ->(name, rest = "", first: "", last: "[n, x, y, seen]") { eval "def #{name}(n, a = 0)\n#{first}\n#{times(40) { |i| "#{calculation.(i)}\n#{rest.gsub("#i", i.to_s)}" }}\n#{last}\nend" }
+define.("plain")
+define.("returns", "return [:early, n, x, y] if #i == a")
+define.("targets", "(l, r), *t = [x, y], n, #i\nn = l + t.size if r.odd?\nw ||= n\nw += 1\nq = w if w &&= w + r\nn = (n + q.to_i) & 1023", last: "[n, x, y, l, r, t, w, q]")
+define.("captures", "if /(?<d>\\d)(?<e>\\d)?/ =~ n.to_s\n n = (n + d.to_i) & 1023\nend", last: "[n, d, e]")
+define.("closures", "b = ->(v) { n += v; x += 1; [v, n] }\nz = b.(#i)\nn = z[1] & 1023\n[1, 2].each { |x| y += x; break if x == a }", last: "[n, x, y, z]")
+define.("same_names", "z = [n, x].map { |n| y = n + 1; x = y; n * 2 }.sum\n[3].each { |x; y| y = x; n = (n + y) & 1023 }", last: "[n, x, y, z]")
+define.("cases", "case n % 4\nwhen 0 then x = :zero\nwhen 1 then y = [x, n]\nin_it = y\nwhen 2 then n += 1\nelse in_it = nil\nend", last: "[n, x, y, in_it]")
+define.("loops", "k = 0\nwhile k < 3\n k += 1\n next if k == 2\n n = (n + k) & 1023\nend\nfor j in 1..2 do n ^= j end", last: "[n, x, y, k, j]")
+define.("rescues", "n / (a - #i)", first: "begin", last: "rescue ZeroDivisionError => e\n [n, x, y, e.message]\nensure\n $last = [n, x, y]\nend")
+define.("retries", "n / (a - #i)", first: "tries = 0\nbegin\ntries += 1", last: "rescue ZeroDivisionError\n a = 99\n retry\nend\n[n, x, y, tries]")
+define.("modifiers", "z = (x = n / (a - #i)) rescue x = -1\nn += x", last: "[n, x, y, z]")
+define.("throws", "throw :out, [n, x, y] if #i == a")
+define.("changes", "s ||= +\"\"\ns << \"\#{n}\#{s = s + \"-\"; x}\"\nn += s.size & 1", last: "[n, x, y, s]")
+define.("assigns_in_arguments", "z = [n, n = (n + 1) & 1023, n, (x = n; x + y)]\ny += z[3]", last: "[n, x, y, z]")
+%i[plain targets captures closures same_names cases loops changes assigns_in_arguments].each { |m| p [m, send(m, 5), send(m, 900)] }
+(0..50).step(10) { |a| p [a, returns(3, a), catch(:out) { throws(3, a) }, rescues(4, a), $last, retries(4, a), modifiers(4, a)] }
+
+### large_methods_lifetimes
+# an object lives as long as the method, also if only one piece uses the variable
+require "weakref"
+body = (0...60).map { |i| "x = n + #{i}\ny = x * 3 - n\nn = y > x ? (n + y) & 1023 : n - x & 1023" }
+eval "def lives(n)\nkept = Object.new\nref = WeakRef.new(kept)\nkept = [kept]\n#{body.join("\n")}\nif n >= 0\n GC.start if $collect\n ref.weakref_alive?\nend\nend"
+300.times { lives(1) }
+$collect = true
+p 5.times.map { lives(1) ? true : false }.uniq

@@ -126,6 +126,61 @@ sealed class Pieces(TypeBuilder type, string label, Node body, bool async, Piece
     /// <summary>Whether a node has a method of its own.</summary>
     public bool IsCut(Node n) => cut.Contains(n) || SharedMethod(n) != null;
 
+    bool? handlesErrors;
+    HashSet<Node> listed;
+
+    /// <summary>
+    /// The variables for which a piece has locals, without those only in blocks and those that it has less than four times. Null if all stay in the array:
+    /// the piece calls others, which use them, too, or has a loop, which uses them often but keeps the JIT from having all in registers, or it has many calls,
+    /// or the method could handle an error that a method in the piece throws, and the locals would be lost.
+    /// </summary>
+    public HashSet<(string Name, uint Depth)> VariablesOf(Node piece)
+    {
+        if (async || (handlesErrors ??= HandlesErrors(body)))
+            return null;
+        listed ??= [.. divided.Where(x => x.Key is ListNode).SelectMany(x => ((ListNode)x.Key).Elements)]; // such a list is not in the syntax
+        Dictionary<(string, uint), int> all = []; // how often the code has them
+        // To read and store one takes as long as two uses in the array, and a call may run only a small part of the code.
+        int calls = 0; // without operators. On arm64 more locals made code with many of them slower.
+        return Collect(piece, true) && all.Values.Sum() >= calls * 3 ? [.. all.Where(x => x.Value > 3).Select(x => x.Key)] : null;
+
+        bool Collect(Node n, bool first)
+        {
+            if (n is null or DefNode or ClassNode or ModuleNode)
+                return true;
+            if (n is WhileNode or UntilNode or ForNode || divided.ContainsKey(n) || listed.Contains(n) || !first && IsCut(n))
+                return false;
+            if (n is BlockNode or LambdaNode)
+                return true;
+            (string, uint)? variable = n switch
+            {
+                LocalVariableReadNode x => (x.name, x.depth),
+                LocalVariableWriteNode x => (x.name, x.depth),
+                LocalVariableTargetNode x => (x.name, x.depth),
+                LocalVariableOperatorWriteNode x => (x.name, x.depth),
+                LocalVariableAndWriteNode x => (x.name, x.depth),
+                LocalVariableOrWriteNode x => (x.name, x.depth),
+                _ => null,
+            };
+            if (variable is { } found)
+                all[found] = all.GetValueOrDefault(found) + 1 + (n is LocalVariableOperatorWriteNode or LocalVariableAndWriteNode or LocalVariableOrWriteNode ? 1 : 0);
+            if (n is CallNode c && (char.IsLetter(c.name[0]) || c.name[0] is '_' or '[' or > '\x7f') || n is InterpolatedStringNode or YieldNode or SuperNode or ForwardingSuperNode)
+                calls++;
+            bool may = true;
+            n.Kids(k => may = may && Collect(k, false));
+            return may;
+        }
+    }
+
+    static bool HandlesErrors(Node n)
+    {
+        if (n is null or BlockNode or LambdaNode or DefNode or ClassNode or ModuleNode or SingletonClassNode)
+            return false;
+        bool any = n is RescueNode or RescueModifierNode or EnsureNode;
+        n.Kids(k => any = any || HandlesErrors(k));
+        return any;
+    }
+
     /// <summary>
     /// For statements or the elements of an Array, these or groups of them. For a case, groups of its branches, each in a case that has only
     /// those. Null if it is not divided.
@@ -586,9 +641,11 @@ sealed partial class Fn
         }
         var (method, index) = pieces.Next(root.Env);
         var piece = new Fn(this, method, index);
+        piece.TakeVariables(n);
         piece.Value(n);
         piece.St(piece.ret);
         piece.g.MarkLabel(piece.pieceEnd);
+        piece.GiveVariables();
         piece.L(piece.ret);
         piece.g.Emit(Ret);
         piece.LeaveWithError();
@@ -685,6 +742,51 @@ sealed partial class Fn
         I(place);
         L(v);
         g.Emit(Stelem, V);
+    }
+
+    /// <summary>For a piece that has locals for variables: by their place in the array.</summary>
+    readonly Dictionary<int, LocalBuilder> taken = [];
+    readonly HashSet<int> changed = [];
+
+    /// <summary>Gives a piece locals for its variables. The JIT can have these in registers, and reads and writes the array each time.</summary>
+    void TakeVariables(Node piece)
+    {
+        foreach (var (name, depth) in pieces.VariablesOf(piece) ?? [])
+        {
+            var q = At(depth);
+            if (q.F.ContainsKey(name))
+                continue;
+            int place = pieces.PlaceOf(q, name);
+            LoadPlace(place);
+            St(taken[place] = g.DeclareLocal(V));
+        }
+    }
+
+    /// <summary>Puts those that the piece may have changed back, however it ends. Only an error that is thrown does not come here.</summary>
+    void GiveVariables()
+    {
+        foreach (int place in changed)
+            StorePlace(place, taken[place]);
+    }
+
+    void LoadVariable(int place)
+    {
+        if (taken.TryGetValue(place, out var l))
+            L(l);
+        else
+            LoadPlace(place);
+    }
+
+    void StoreVariable(int place, LocalBuilder v)
+    {
+        if (!taken.TryGetValue(place, out var l))
+        {
+            StorePlace(place, v);
+            return;
+        }
+        changed.Add(place);
+        L(v);
+        St(l);
     }
 
     /// <summary>Leaves a piece for a place in the method that calls it.</summary>
