@@ -52,6 +52,18 @@ static class Allocations
         }
     }
 
+    /// <summary>While a literal is made that CRuby has since it read the file, so that it is not one of the objects that the program makes.</summary>
+    internal static Unseen ForLiteral() => new(Wanted && !inside && (inside = true));
+
+    internal readonly ref struct Unseen(bool first)
+    {
+        public void Dispose()
+        {
+            if (first)
+                inside = false;
+        }
+    }
+
     internal static class Known
     {
         internal static readonly ConditionalWeakTable<RBasic, Origin> Origins = [];
