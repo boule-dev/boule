@@ -6,6 +6,8 @@
     <PlatformTarget>AnyCPU</PlatformTarget>
     <!-- the machine that builds; crossgen2 runs on it, and can make code for the other architecture -->
     <BuildRid>$(NETCoreSdkPortableRuntimeIdentifier)</BuildRid>
+    <!-- what programs do in the DLLs that come with Boule, made by eng/profile/collect.py -->
+    <Profile>--mibc &quot;$(MSBuildThisFileDirectory)../../eng/profile/boule.mibc&quot; --embed-pgo-data</Profile>
     <NativeRids>;linux-x64;linux-arm64;linux-musl-x64;linux-musl-arm64;osx-x64;osx-arm64;win-x64;win-arm64;</NativeRids>
   </PropertyGroup>
   <!--
@@ -46,7 +48,9 @@
       Version="[$(BundledNETCoreAppPackageVersion)]"
     />
     <None Update="prelude.deps.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
-    <BouleAssembly Include="boule.dll;Boule.Verneuil.dll;Boule.Runtime.dll;Boule.Loupe.dll;Boule.StandardLibrary.dll;boule.prelude.dll;boule.rubylib.dll" />
+    <BouleAssembly Include="boule.dll;boule.rubylib.dll" />
+    <!-- with a profile of how programs use them, see "Warming up" in docs/architecture.md. For boule.rubylib.dll it would only add 13 MB -->
+    <BouleAssembly Include="Boule.Verneuil.dll;Boule.Runtime.dll;Boule.Loupe.dll;Boule.StandardLibrary.dll;boule.prelude.dll" Profile="$(Profile)" />
   </ItemGroup>
 
   <!-- in boule.runtimeconfig.json, which programs of `boule build` get, too. See "The size of the youngest generation" and "Large objects" in docs/architecture.md -->
@@ -184,7 +188,7 @@
       <Bubble>--inputbubble --compilebubblegenerics $(Ours) --inputbubbleref "$(P)System*.dll" --inputbubbleref "$(P)Microsoft*.dll" -r "$(P)System*.dll" -r "$(P)Microsoft*.dll" --targetos $(TargetSystem) --targetarch $(TargetProcessor) -O</Bubble>
     </PropertyGroup>
     <Exec
-      Command="&quot;$(Cg)&quot; &quot;$(I)%(BouleAssembly.Identity)&quot; $(Bubble) -o &quot;$(P)%(BouleAssembly.Identity)&quot;"
+      Command="&quot;$(Cg)&quot; &quot;$(I)%(BouleAssembly.Identity)&quot; $(Bubble) %(BouleAssembly.Profile) -o &quot;$(P)%(BouleAssembly.Identity)&quot;"
       StandardOutputImportance="low"
     />
     <!--
@@ -196,7 +200,7 @@
     </ItemGroup>
     <Error Condition="'@(Numerics->Count())' != '1'" Text="System.Runtime.Numerics.dll is not in the runtime pack." />
     <Exec
-      Command="&quot;$(Cg)&quot; &quot;@(Numerics)&quot; $(Bubble) -o &quot;$(P)System.Runtime.Numerics.dll&quot;"
+      Command="&quot;$(Cg)&quot; &quot;@(Numerics)&quot; $(Bubble) $(Profile) -o &quot;$(P)System.Runtime.Numerics.dll&quot;"
       StandardOutputImportance="low"
     />
     <!-- not native: that would be 200 MB instead of 16, and save the commands gem and bundle 0.3 to 0.6 seconds -->
@@ -243,17 +247,18 @@
   </Target>
 
   <!--
-    Boule's own launcher in place of .NET's, which cannot say how much to allocate between two garbage collections. See "The launcher" in docs/architecture.md.
+    Boule's own launcher in place of .NET's, which cannot set what .NET only reads from the environment. See "The launcher" in docs/architecture.md.
     The programs of `boule build` get theirs from it
   -->
   <Target
     Name="FindLauncher"
     BeforeTargets="PrepareForPublish"
-    Condition="'$(SelfContained)' == 'true' and ('$(RuntimeIdentifier)' == 'linux-arm64' or '$(RuntimeIdentifier)' == 'linux-musl-arm64' or '$(RuntimeIdentifier)' == 'osx-arm64')"
+    Condition="'$(SelfContained)' == 'true' and '$(RuntimeIdentifier)' != '' and $(NativeRids.Contains(';$(RuntimeIdentifier);'))"
   >
     <PropertyGroup>
       <OwnLauncher>$(MSBuildThisFileDirectory)../../artifacts/native/boule</OwnLauncher>
       <OwnLauncher Condition="'$(RuntimeIdentifier)' != '$(BuildRid)'">$(MSBuildThisFileDirectory)../../artifacts/native/$(RuntimeIdentifier)/boule</OwnLauncher>
+      <OwnLauncher Condition="$(RuntimeIdentifier.StartsWith('win-'))">$(OwnLauncher).exe</OwnLauncher>
     </PropertyGroup>
     <Error Condition="!Exists('$(OwnLauncher)')" Text="$(OwnLauncher) is missing. Run eng/build-rbs.sh first, for another platform with its name, such as $(RuntimeIdentifier)." />
   </Target>
