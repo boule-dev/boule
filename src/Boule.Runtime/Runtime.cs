@@ -5705,6 +5705,8 @@ public static partial class RT
     {
         if (Texts(p) is var error && Failed(error))
             return error;
+        if (p.Length > 1 && JoinedParts(p) is { } joined)
+            return joined;
         var s = new RString(new byte[32], 0);
         // the first part decides about the encoding, unless it could be in any; a part alone is a literal in the file's encoding
         if (p.Length > 1)
@@ -5729,6 +5731,79 @@ public static partial class RT
                 s.Enc = part.Enc;
             s.With(part);
         }
+    }
+
+    static RString JoinedParts(Value[] p)
+    {
+        long length = 0;
+        foreach (var v in p)
+        {
+            if (NeedsText(v))
+                return null;
+            length += RString.PartLength(v);
+        }
+        if (length > MostJoined)
+            return null;
+        var all = new byte[length];
+        byte number = REnc.Ascii.Number;
+        int at = 0;
+        foreach (var v in p)
+            at = RString.PutPart(all, at, v, ref number);
+        return RString.OfParts(all, at, number);
+    }
+
+    /// <summary>In bytes: a longer String is made step by step, so that no large array is made in vain.</summary>
+    const long MostJoined = 1 << 16;
+
+    /// <summary>StrCatOrFail for two parts, which are mostly Strings and Integers that fit together. It needs no array for them, and none that grows.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value StrCat2OrFail(Value a, Value b)
+    {
+        if (!(NeedsText(a) || NeedsText(b)) && RString.PartLength(a) + RString.PartLength(b) is var length and <= MostJoined)
+        {
+            var all = new byte[length];
+            byte number = REnc.Ascii.Number;
+            int at = RString.PutPart(all, 0, a, ref number);
+            at = RString.PutPart(all, at, b, ref number);
+            if (RString.OfParts(all, at, number) is { } joined)
+                return joined;
+        }
+        return StrCatOrFail([a, b]);
+    }
+
+    /// <summary>The same for three.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value StrCat3OrFail(Value a, Value b, Value c)
+    {
+        if (!(NeedsText(a) || NeedsText(b) || NeedsText(c)) && RString.PartLength(a) + RString.PartLength(b) + RString.PartLength(c) is var length and <= MostJoined)
+        {
+            var all = new byte[length];
+            byte number = REnc.Ascii.Number;
+            int at = RString.PutPart(all, 0, a, ref number);
+            at = RString.PutPart(all, at, b, ref number);
+            at = RString.PutPart(all, at, c, ref number);
+            if (RString.OfParts(all, at, number) is { } joined)
+                return joined;
+        }
+        return StrCatOrFail([a, b, c]);
+    }
+
+    /// <summary>The same for four.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value StrCat4OrFail(Value a, Value b, Value c, Value d)
+    {
+        if (!(NeedsText(a) || NeedsText(b) || NeedsText(c) || NeedsText(d)) && RString.PartLength(a) + RString.PartLength(b) + RString.PartLength(c) + RString.PartLength(d) is var length and <= MostJoined)
+        {
+            var all = new byte[length];
+            byte number = REnc.Ascii.Number;
+            int at = RString.PutPart(all, 0, a, ref number);
+            at = RString.PutPart(all, at, b, ref number);
+            at = RString.PutPart(all, at, c, ref number);
+            at = RString.PutPart(all, at, d, ref number);
+            if (RString.OfParts(all, at, number) is { } joined)
+                return joined;
+        }
+        return StrCatOrFail([a, b, c, d]);
     }
 
     [CompiledCode(1)]

@@ -5626,8 +5626,54 @@ sealed partial class Fn
             Join();
             return;
         }
+        if (ps.Length is >= 2 and <= 4)
+        {
+            FewParts(ps);
+            return;
+        }
         Parts(ps, ListNode.Of.Strings);
         Join();
+    }
+
+    /// <summary>Makes a String of parts without an array for them.</summary>
+    void FewParts(Node[] ps)
+    {
+        // the last ones that stay the same whatever a to_s does
+        int fixedFrom = ps.Length;
+        while (fixedFrom > 0 && StaysTheSame(ps[fixedFrom - 1]))
+            fixedFrom--;
+        var values = new LocalBuilder[ps.Length];
+        for (int i = 0; i < ps.Length; i++)
+        {
+            if (ps[i] is StringNode)
+                continue;
+            int at = i;
+            if (pieces?.IsCut(ps[i]) == true)
+                Mark(ps[i].Line, ps[i]); // for its to_s, which is called here
+            Measure(ps[i], () => Part(ps[at], at + 1 < fixedFrom));
+            St(values[i] = T());
+        }
+        for (int i = 0; i < ps.Length; i++)
+            if (ps[i] is StringNode text)
+                Kept(text);
+            else
+                L(values[i]);
+        R($"StrCat{ps.Length}OrFail");
+        Fr(values.Where(v => v != null).ToArray());
+        if (A || ThrowsErrors)
+        {
+            g.Emit(Dup);
+            R("ThrowFailed");
+        }
+        else
+            CheckFailed();
+    }
+
+    /// <summary>A literal in "#{}", which the program never gets.</summary>
+    void Kept(StringNode n)
+    {
+        K(new RString(n.unescaped));
+        g.Emit(Newobj, VO);
     }
 
     /// <summary>Makes a String of the array of parts, which calls their to_s.</summary>
@@ -5658,10 +5704,7 @@ sealed partial class Fn
             Measure(n, () =>
             {
                 if (IsKept(n))
-                {
-                    K(new RString(((StringNode)n).unescaped));
-                    g.Emit(Newobj, VO);
-                }
+                    Kept((StringNode)n);
                 else
                     Part(n, i + 1 < fixedFrom);
             });
