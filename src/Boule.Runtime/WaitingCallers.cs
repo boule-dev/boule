@@ -5,21 +5,56 @@ using System.Runtime.CompilerServices;
 
 namespace Boule.Runtime;
 
-/// <param name="Running">What is on the stack.</param>
-/// <param name="Waiting">In a resumed Fiber, the methods that wait for these, see WaitingCallers. Else null.</param>
-/// <param name="Scheduled">From the Fiber.</param>
-sealed record CallStack(StackTrace Running, List<Exception> Waiting, ScheduledCall Scheduled)
+/// <summary>Where a thread is. Noting that takes nanoseconds for each method, asking .NET for them a good part of a microsecond, so that comes when somebody wants to see them.</summary>
+/// <param name="running">What is on the stack.</param>
+/// <param name="waiting">In a resumed Fiber, the methods that wait for these, see WaitingCallers. Else null.</param>
+/// <param name="scheduled">From the Fiber.</param>
+sealed class CallStack(StackTrace running, List<WaitingCallers.Places> waiting, ScheduledCall scheduled)
 {
+    nint[] places; // in the methods on the stack, if there is no StackTrace yet
+    List<Exception> traces;
+
+    internal ScheduledCall Scheduled => scheduled;
+
+    internal bool Waits => waiting != null;
+    internal List<Exception> Waiting => traces ??= waiting.ConvertAll(x => WaitingCallers.Trace([.. x.All]));
+
+    /// <param name="few">Most who ask want only the first lines, so the others are looked up when it comes to them.</param>
+    internal IEnumerable<StackFrame> Frames(bool few)
+    {
+        const int first = 16;
+        if (running != null || !few || places.Length <= first)
+            return (running ??= WaitingCallers.Resolved(places)).GetFrames();
+        return Parts();
+
+        IEnumerable<StackFrame> Parts()
+        {
+            for (int at = 0, size = first, next; at < places.Length; at = next, size *= 2)
+            {
+                next = Math.Min(at + size, places.Length);
+                foreach (var f in WaitingCallers.Resolved(places[at..next]).GetFrames())
+                    yield return f;
+            }
+        }
+    }
+
     /// <summary>The bodies in it that run step by step, which .NET knows nothing about. Innermost first.</summary>
     internal (FrameInfo Info, int At)[] Steps { get; init; } = [];
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static CallStack Now() =>
-        new(new StackTrace(false), RT.CurFiber?.Suspended is { } body ? WaitingCallers.Of(body) : null, RT.CurFiber?.Scheduled) { Steps = StepFrame.Now() };
+    internal static CallStack Now() => Made(RT.CurFiber?.Suspended is { } body ? WaitingCallers.Of(body) : null, RT.CurFiber?.Scheduled);
 
     /// <summary>The same with all that wait, for a Fiber further down on the stack.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static CallStack AllFor(FiberObj f) => new(new StackTrace(false), WaitingCallers.Of(null) ?? [], f.Scheduled) { Steps = StepFrame.Now() };
+    internal static CallStack AllFor(FiberObj f) => Made(WaitingCallers.Of(null) ?? [], f.Scheduled);
+
+    /// <summary>StackWalk looks for it by its name.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static CallStack Made(List<WaitingCallers.Places> waiting, ScheduledCall scheduled)
+    {
+        var places = StackWalk.Addresses();
+        return new(places == null ? new StackTrace(false) : null, waiting, scheduled) { places = places, Steps = StepFrame.Now() };
+    }
 }
 
 /// <summary>A method that a Fiber scheduler does the waiting for. Many share the C# code, so the stack does not tell which it is.</summary>
@@ -46,17 +81,42 @@ static class WaitingCallers
         awaiter = typeof(AsyncHelpers).Assembly.GetType("System.Runtime.CompilerServices.RuntimeAsyncTaskContinuation")
             ?.GetField("RuntimeAsyncTask", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
+    /// <summary>Gets what .NET would add to the trace of an exception.</summary>
+    internal sealed class Places : Exception
+    {
+        internal readonly List<nint> All = [];
+    }
+
+    static readonly Func<nint, Exception, bool> addTo;
+
+    public static void Note(nint place, Exception to) => ((Places)to).All.Add(place);
+
+    internal static Exception Trace(nint[] places)
+    {
+        var trace = new Exception();
+        foreach (var x in places)
+            addTo(x, trace);
+        return trace;
+    }
+
+    /// <summary>Whether it is in code that .NET has compiled. That can also be a method of .NET's own that no StackTrace shows.</summary>
+    internal static bool IsCompiled(nint place) => addTo(place, new());
+
+    internal static StackTrace Resolved(nint[] places) => new(Trace(places), false);
+
+    internal static bool CanResolve => addTo != null;
+
     /// <summary>One for each dispatcher on the stack, innermost first, up to the one of this task, or all. Only the traces matter.</summary>
-    internal static List<Exception> Of(Task body)
+    internal static List<Places> Of(Task body)
     {
         if (step == null)
             return null;
-        var all = new List<Exception>();
+        var all = new List<Places>();
         nint dispatcher = 0;
         Task task;
         do
         {
-            var trace = new Exception();
+            var trace = new Places();
             task = step(ref dispatcher, trace);
             // A Task that awaits this one may have returned from its dispatcher long ago, and is run when this one is over
             while (task != body && Outer(task) is { } outer)
@@ -73,10 +133,10 @@ static class WaitingCallers
     /// <param name="next">Runs the innermost method again.</param>
     internal static StackTrace OfSuspended(Task body, Action next)
     {
-        var trace = new Exception();
+        var trace = new Places();
         for (var task = next?.Target as Task ?? body; task != null; task = task == body ? null : Outer(task))
             rest?.Invoke(task, trace);
-        return new(trace, false);
+        return Resolved([.. trace.All]);
     }
 
     /// <summary>
@@ -107,6 +167,33 @@ static class WaitingCallers
         if (innermost == null || outer == null || first == null || task == null || next == null || resume == null || place == null || add == null)
             return;
 
+        {
+            var method = new DynamicMethod("", typeof(bool), [typeof(nint), typeof(Exception)], typeof(WaitingCallers).Module, true);
+            var il = method.GetILGenerator();
+            // if (StackFrame.GetMethodDescFromNativeIP(place).m_handle == 0) return false: code in C has none, and add would end the process
+            // add(place, trace); return true;
+            var find = typeof(StackFrame).GetMethod("GetMethodDescFromNativeIP", any);
+            if (find == null)
+                return;
+            var found = il.DeclareLocal(find.ReturnType);
+            var none = il.DefineLabel();
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Call, find);
+            il.Emit(OpCodes.Stloc, found);
+            il.Emit(OpCodes.Ldloc, found);
+            il.Emit(OpCodes.Ldfld, find.ReturnType.GetField("m_handle", any));
+            il.Emit(OpCodes.Brfalse, none);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Call, add);
+            il.Emit(OpCodes.Ldc_I4_1);
+            il.Emit(OpCodes.Ret);
+            il.MarkLabel(none);
+            il.Emit(OpCodes.Ldc_I4_0);
+            il.Emit(OpCodes.Ret);
+            addTo = method.CreateDelegate<Func<nint, Exception, bool>>();
+        }
+
         // for each entry: if (entry.ResumeInfo is { DiagnosticIP: not 0 } info) add(info.DiagnosticIP, trace)
         void AddAll(ILGenerator il, LocalBuilder entry)
         {
@@ -127,7 +214,7 @@ static class WaitingCallers
             il.Emit(OpCodes.Ldfld, resume);
             il.Emit(OpCodes.Ldfld, place);
             il.Emit(OpCodes.Ldarg_1);
-            il.Emit(OpCodes.Call, add);
+            il.Emit(OpCodes.Call, typeof(WaitingCallers).GetMethod(nameof(Note)));
             il.MarkLabel(skip);
             il.Emit(OpCodes.Ldloc, entry);
             il.Emit(OpCodes.Ldfld, next);

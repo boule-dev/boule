@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Backtraces of code that .NET has optimised: the same as before. usage: run.py [random programs]  (set BOULE as in test/common.py)
 
-hot.rb has the ways to fail that once went wrong. With a number, also so many programs of random_traces.py."""
-import os, pathlib, re, subprocess, sys, tempfile
+hot.rb has the ways to fail that once went wrong. raises.rb raises in many ways, for StackWalk.cs, which has to find what .NET's StackTrace finds. With a number, also so many programs of random_traces.py."""
+import difflib, os, pathlib, re, subprocess, sys, tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import BOULE
 
@@ -12,13 +12,38 @@ SOON = {"DOTNET_TieredPGO_InstrumentOnlyHotCode": "0", "DOTNET_TC_CallCountingDe
 failed = 0
 
 
+def differences(r):
+    """What StackWalk found that StackTrace did not, with BOULE_STACK=check."""
+    lines = [x for x in r.stderr.splitlines() if x.startswith("BOULE_STACK:")]
+    # A raise in the handler of a catch: the same method at another place
+    same = re.compile(r"BOULE_STACK: (\S+)\+\d+ \(IL -?\d+\) instead of \1\+\d+ \(IL -?\d+\) after \S*RT\.BadRegexp")
+    return [x for x in lines if "no frame" in x or " instead of " in x and not same.match(x)]
+
+
 def check(name, command, **env):
     global failed
     r = subprocess.run(command, env={**os.environ, **SOON, **env}, capture_output=True, text=True)
     last = r.stdout.rstrip().rpartition("\n")[2]
-    ok = r.returncode == 0 and last.startswith("0 of ")
+    ok = r.returncode == 0 and last.startswith("0 of ") and not differences(r)
     failed += not ok
     print(("ok   " if ok else "FAIL ") + name + ("" if ok else f"\n{r.stdout}{r.stderr}"), flush=True)
+
+
+def same_stacks(name, program):
+    """StackWalk gives the same as StackTrace, each time (check) and once it trusts what it knows (1)."""
+    global failed
+    runs = {}
+    for option in ("0", "1", "check"):
+        runs[option] = subprocess.run([*BOULE, program], env={**os.environ, **SOON, "BOULE_STACK": option}, capture_output=True, text=True)
+    wrong = differences(runs["check"])
+    usual = runs["0"]
+    ok = usual.returncode == 0 and usual.stdout and not wrong and all(r.returncode == 0 and r.stdout == usual.stdout for r in runs.values())
+    failed += not ok
+    print(("ok   " if ok else "FAIL ") + name, flush=True)
+    if not ok:
+        print("\n".join(wrong))
+        for option, r in runs.items():
+            print(f"BOULE_STACK={option}: {r.returncode}\n{r.stderr}", *difflib.unified_diff(usual.stdout.splitlines(), r.stdout.splitlines(), lineterm="", n=0), sep="\n")
 
 
 def without_eval(source):
@@ -36,6 +61,9 @@ with tempfile.TemporaryDirectory() as t:
     hot = HERE / "hot.rb"
     check("source", [*BOULE, hot])
     check("source, in a Fiber", [*BOULE, hot], HOT_FIBER="1")
+    check("stacks", [*BOULE, hot], BOULE_STACK="check")
+    check("stacks, in a Fiber", [*BOULE, hot], HOT_FIBER="1", BOULE_STACK="check")
+    same_stacks("raises", HERE / "raises.rb")
     # the main program is not saved, because it uses TOPLEVEL_BINDING
     outer, cache = pathlib.Path(t) / "outer.rb", pathlib.Path(t) / "cache"
     outer.write_text(f"load {str(hot)!r}\n")
