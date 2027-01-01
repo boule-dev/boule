@@ -7985,13 +7985,13 @@ sealed partial class Fn
     /// Finds the calls in the block of an assertion, whose values the gem power_assert shows. Only blocks with the usual names have them, because each call costs a
     /// check. All have them, not only when the gem is there, since a test file is often compiled before it requires the gem.
     /// </summary>
-    void FindReported(CallNode c)
+    internal static void FindReported(CallNode c, string file, bool inEval)
     {
         bool isAssertion =
             c is { receiver: null, name: "assert" or "is_asserted_by" }
             // made by the gem, of an assertion that is a String
-            || C.InEval && RT.HasPowerAssert && c is { receiver: ConstantReadNode { name: "Proc" }, name: "new" };
-        if (isAssertion && c.block is BlockNode { parameters: null, body: { } body } block && C.File != FrameInfo.Prelude && block.FirstCall == null)
+            || inEval && RT.HasPowerAssert && c is { receiver: ConstantReadNode { name: "Proc" }, name: "new" };
+        if (isAssertion && c.block is BlockNode { parameters: null, body: { } body } block && file != FrameInfo.Prelude && block.FirstCall == null)
         {
             Note(body);
             block.FirstCall = LineOfCall(body);
@@ -8080,7 +8080,7 @@ sealed partial class Fn
             return;
         }
         if (c.block != null)
-            FindReported(c);
+            FindReported(c, C.File, C.InEval);
         // CRuby makes no new String for "a".freeze, unless the program has its own String#freeze
         if (FrozenByCall(c) is { } literal && ordinaryFreeze.Add(c))
         {

@@ -775,6 +775,7 @@ each assertion. That does not fit Boule: it has no `RubyVM`, operators have no e
 - `RT.LoadPowerAssert` runs the gem's `power_assert.rb` with `load(file, module)`. That module has a `RubyVM` with the few methods that the gem calls, so only the files of the gem see one, and none is changed.
 - The compiler puts a check after each call in the block of a call named `assert` or `is_asserted_by` that has no receiver (`FindReported` in `Compiler.cs`): `if (isRecorded) RT.Record(value, name, line)`. This does not
   depend on the gem, since a test file is often compiled before it requires `test/unit`. Blocks further in and loops have no checks, as the gem shows nothing of them.
+  Code that [runs step by step](#code-that-runs-step-by-step) does the same (`Stepper.Recorded`).
 - `isRecorded` is set once, at the start of the block, by `RT.IsRecorded(block, line)`: only the block that the gem calls gets true, not that of an `assert { }` without the gem in the code under test. `line` is where the block
   calls a method first. The message shows that line if there is no value, such as after an error in the first call.
 - `boule/power_assert.rb` puts a module in front of the gem's `Context`. While the block runs, the current Fiber has a `Recorder`, which keeps the values. The line is only parsed when somebody asks for the message.
