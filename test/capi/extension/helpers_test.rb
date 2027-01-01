@@ -25,7 +25,7 @@ end
 def many = 200.times { Counter.new; Counter.wrap; Counter.empty }
 many
 5.times { GC.start; many }
-t { n = T.count_freed; [n > 100_000, n % 1000 > 100] }
+t { T.count_freed.divmod(10_000).map { |n| n > 100 } } # how many of wrap and of new
 t { c.next }
 
 # classes

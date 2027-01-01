@@ -9,7 +9,7 @@ struct counter { long n; VALUE kept; };
 static long freed;
 static void mark(struct counter *c) { rb_gc_mark(c->kept); }
 static void release(struct counter *c) { freed++; xfree(c); }
-static void release_other(struct counter *c) { freed += 1000; xfree(c); }
+static void release_other(struct counter *c) { freed += 10000; xfree(c); }
 static VALUE counter_new(VALUE class)
 {
   struct counter *c;
