@@ -34,19 +34,22 @@ static class Launcher
 
     /// <summary>
     /// macOS only starts a program that is signed, and on arm64 kills others. The signature of a launcher is one without a certificate ("ad hoc"), which consists of the
-    /// hash of each page of the file, so it only needs to have those of the new bytes.
+    /// hash of each page of the file, so it only needs to have those of the new bytes. C compilers do not sign programs for x64, which start without it.
     /// </summary>
     static void UpdateSignature(byte[] program)
     {
         const int Header = 32,
-            CodeSignature = 0x1d; // LC_CODE_SIGNATURE
+            CodeSignature = 0x1d, // LC_CODE_SIGNATURE
+            X64 = 0x01000007; // CPU_TYPE_X86_64
         const uint Signature = 0xfade0cc0,
             Directory = 0xfade0c02;
         int commands = Little(16);
+        bool signed = false;
         for (int i = 0, command = Header; i < commands; i++, command += Little(command + 4))
         {
             if (Little(command) != CodeSignature)
                 continue;
+            signed = true;
             int start = Little(command + 8);
             if (BinaryPrimitives.ReadUInt32BigEndian(program.AsSpan(start)) != Signature)
                 break;
@@ -69,7 +72,8 @@ static class Launcher
             if (found)
                 return;
         }
-        throw new BuildError(null, 0, 0, "the program that starts Boule is not signed");
+        if (signed || Little(4) != X64)
+            throw new BuildError(null, 0, 0, "the program that starts Boule is not signed");
 
         int Little(int at) => BinaryPrimitives.ReadInt32LittleEndian(program.AsSpan(at));
         int Big(int at) => BinaryPrimitives.ReadInt32BigEndian(program.AsSpan(at));

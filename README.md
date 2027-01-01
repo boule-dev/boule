@@ -102,7 +102,7 @@ artifacts/dist/boule run app.rb
 (cd examples/convert && ../../artifacts/dist/boule build && out/convert 10 km mi)      # makes a program that needs neither Boule nor .NET, see docs/interop.md
 ```
 
-Either machine can also publish for the other, given a C cross compiler such as `gcc-aarch64-linux-gnu` for the two parsers:
+Either machine can also publish for the other, given a C cross compiler such as `gcc-aarch64-linux-gnu` for the two parsers and the program that starts Boule:
 
 ```sh
 eng/build-prism.sh linux-arm64 && eng/build-rbs.sh linux-arm64       # CC names the compiler if it is not aarch64-linux-gnu-gcc

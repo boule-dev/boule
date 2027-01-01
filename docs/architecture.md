@@ -1498,19 +1498,40 @@ Its C library is musl, for which NuGet and .NET have platforms of their own: `li
 
 ### The launcher
 
-On Linux and macOS with arm64 the command `boule` is a small C program, `eng/launcher.c`, and not the launcher that the .NET SDK makes. `eng/build-rbs.sh` builds it, and publishing puts it in.
+The command `boule` is a small C program, `eng/launcher.c`, and not the launcher that the .NET SDK makes. `eng/build-rbs.sh` builds it, and publishing puts it in. It starts .NET in the same way
+(`hostfxr_main_startupinfo`), in the same process, but first sets what .NET reads from the environment only, not from `runtimeconfig.json`, and only when it starts. `RT.RunProgram` removes the variables
+(`LaunchSettings`), so that neither `ENV` nor other programs have them. A value that the user has set stays.
 
-- It starts .NET in the same way (`hostfxr_main_startupinfo`), in the same process, but first sets `DOTNET_GCgen0size` to 16 MB: how much a program allocates until the next collection of
+- `DOTNET_TieredPGO_InstrumentOnlyHotCode=0` makes programs warm up faster, see the next section.
+- On Linux and macOS with arm64 it sets `DOTNET_GCgen0size` to 16 MB: how much a program allocates until the next collection of
   the youngest generation. While .NET collects the oldest generation in the background, which is the default, it takes 6 MB at most, or about half of the largest cache if the system tells
   that size. Apple's processors do not get more than the 6 MB, on macOS and in Linux containers. Programs with more objects than that in use then collect all the time.
-- .NET reads this setting from the environment only, not from `runtimeconfig.json`, and only when it starts. `RT.RunProgram` removes the variable, so that neither `ENV` nor other programs have it.
-  A value that the user has set stays. On Linux nothing is set if the largest cache has 32 MB or more, because .NET takes at least as much then.
+  On Linux it is not set if the largest cache has 32 MB or more, because .NET takes at least as much then.
 - Measured on an M1 Max: trees of 131,071 Arrays take 0.64 times as long, objects with instance variables 0.9, a program that reads a log 1.03, with about the same memory. The cost is that
   single pauses are longer if many old objects are in use and change: 28 ms instead of 18 with 300,000 of them, 80 to 87 instead of 43 with 3 million.
 - Not taken: 64 MB, which needs more memory and makes the log program 10% slower; and turning off the collection in the background (`System.GC.Concurrent`), after which .NET allows 128 MB, but
   pauses with 3 million old objects are 0.6 s and programs that copy large Arrays run at a third of the speed or less.
-- On x64 .NET's launcher stays: .NET knows the size of the cache there, and `boule.runtimeconfig.json` has a limit for very large ones, see the next section.
+- On x64 that is not set: .NET knows the size of the cache there, and `boule.runtimeconfig.json` has a limit for very large ones, see "The size of the youngest generation".
 - `boule build` makes the launchers of its programs from this one, so it has the same place for the path of the DLL as .NET's. Programs that the .NET SDK makes have .NET's own launcher.
+- On Windows the arguments go to .NET as they are: the C library of MinGW would replace `*` by the names of files.
+- The .NET of nix needs the C library of nix, so `eng/build-rbs.sh` links the program with that if `dotnet` is from there.
+
+### Warming up
+
+.NET has native code for the DLLs that come with Boule, but it is not the best. When a method has run 30 times, .NET first compiles a version of it that counts which branches are taken and which classes calls meet, and
+then the final one with these counts. In a large program that was more than half of all that .NET compiled, in a single thread, and the counting versions are slow, even more so if several threads count in the same place.
+
+- So the counts come with the DLLs. `eng/profile/collect.py` runs 15 programs of ruby-bench, `bench/` and a small Rails application, and .NET writes what it has counted (`DOTNET_WritePGOData`). `Counts` in
+  `eng/StartProfile` makes `eng/profile/boule.mibc` of it, and publishing gives that to crossgen2 (`--mibc --embed-pgo-data`). In a list of what .NET compiles (`DOTNET_JitStdOutFile=<file> DOTNET_JitDisasmSummary=1`)
+  such a method has `Tier1 with Static PGO`.
+- .NET would still count. `DOTNET_TieredPGO_InstrumentOnlyHotCode=0` makes it go to the final version at once where there is native code. Code that Boule makes when a program runs has none, so .NET counts in it as
+  before. That setting is not documented; if a version of .NET drops it, programs only warm up as slowly as before. `System.Runtime.TieredPGO=false` is, but then the user's code would have no counts at all.
+- .NET's own DLLs stay as they are. The core library compiled again with its counts was no faster that could be measured.
+- On x64 ten programs do about 1.4 times as much in their first 3 seconds, and `mail` twice as much in 8. Those that are not in the profile end up to about 15% slower than with counts of their own, which is the cost.
+- The counts belong to methods by name and arguments. .NET ignores those that do not fit a method any more, and a new method has none until `collect.py` runs again: do that before a release.
+- No classes of Boule's Ruby files are in the profile. .NET would look for their DLLs when it reads it, before Boule has loaded them, and Boule would not start. Generic methods are missing, because .NET does not write for
+  which types it counted.
+- Programs that the .NET SDK makes, and single files, have .NET's launcher, so they warm up as before. For them the variable can be set by hand.
 
 ### The size of the youngest generation
 
