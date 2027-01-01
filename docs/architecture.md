@@ -576,6 +576,9 @@ for it then grow with the third power: a `case` with 90 branches took 55 seconds
   The ordinary body is measured only if it has more than `FewToMeasure` nodes, so others take no longer to compile.
 - All pieces share the variables: those that closures use are in the Env anyway, which is never made late here, and the others are in an array, not in locals of the method.
   Temporary values stay locals. A piece must not use one of the method around it (`Pieces.Holds`).
+- A piece that calls no other one reads the variables that it has at least four times into locals first, and puts those that it may have changed back at its end (`TakeVariables`, `GiveVariables`). The JIT has locals in registers:
+  arithmetic is up to 2.5 times faster. Not in the async body, not in a piece with a loop, where it was 10 to 15% slower on arm64, not in one with more than a call for three uses of variables, where it was 3 to 7% slower there, and not in a method with `rescue` or `ensure`,
+  which would not see what a piece has changed before an error was thrown.
 - A `return`, `break`, `next`, `redo` or `retry` that leaves a piece writes its number to the first place of that array and returns. The method that called the
   piece then does the jump, or leaves in the same way if it is a piece, too (`Fn.LeavePiece`, `CallPiece`).
 - An error that a call returns ([Errors as results](#errors-as-results)) leaves a piece as its result. The piece has noted the place, so the method that called it only passes it on (`CheckFailedPiece`).

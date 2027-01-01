@@ -36,7 +36,10 @@ def run(name):
         def result(c):
             try: return subprocess.run(c + [str(path)], **streams, input=stdin, encoding="utf8", errors="backslashreplace", timeout=60)
             except subprocess.TimeoutExpired: return subprocess.CompletedProcess(c, None, "", "no end after 60 s")
-        return name, result(ruby), result(boule)
+        want = result(ruby)
+        if want.returncode is None:  # CRuby itself sometimes hangs for ever after a SystemStackError, if the stack ended within malloc
+            want = result(ruby)
+        return name, want, result(boule)
 
 def compare(selected, workers):
     """Prints what differs, and returns the names."""

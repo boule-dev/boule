@@ -2979,7 +2979,7 @@ sealed partial class Fn
             R("GetSlot");
         }
         else if (pieces != null)
-            LoadPlace(pieces.PlaceOf(q, n));
+            LoadVariable(pieces.PlaceOf(q, n));
         else
             L(Loc(n, q));
     }
@@ -3019,7 +3019,7 @@ sealed partial class Fn
             g.MarkLabel(end);
         }
         else if (pieces != null)
-            StorePlace(pieces.PlaceOf(q, n), v);
+            StoreVariable(pieces.PlaceOf(q, n), v);
         else
         {
             L(v);

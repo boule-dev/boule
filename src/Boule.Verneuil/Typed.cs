@@ -91,7 +91,7 @@ sealed partial class Fn
     void LoadZone(TypePlan.Variable v)
     {
         if (pieces != null)
-            LoadPlace(pieces.PlaceOf(v.Scope, v.Name));
+            LoadVariable(pieces.PlaceOf(v.Scope, v.Name));
         else
             L(Decl(v.Name, v.Scope));
     }
@@ -106,7 +106,7 @@ sealed partial class Fn
         }
         var v = T();
         St(v);
-        StorePlace(pieces.PlaceOf(scope, name), v);
+        StoreVariable(pieces.PlaceOf(scope, name), v);
         Fr(v);
     }
 
