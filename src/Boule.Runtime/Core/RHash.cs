@@ -90,6 +90,7 @@ public sealed class RHash : RShared
     protected override void Forget()
     {
         (e, buckets, bits, used, head, DefP) = ([], null, 0, 0, 0, null);
+        Small = 0;
         Count = 0;
         def = default;
     }
@@ -99,6 +100,65 @@ public sealed class RHash : RShared
     {
         e = [];
     }
+
+    /// <summary>Room for exactly so many entries.</summary>
+    internal RHash(int room)
+        : base(RT.CHash)
+    {
+        e = new Entry[room];
+        if (room > Linear)
+            Index();
+    }
+
+    /// <summary>Set while another Hash may have the same entries: see Own.</summary>
+    const byte SharesEntries = 1;
+
+    /// <summary>With the entries of a literal, see Kept.</summary>
+    internal RHash(RHash literal)
+        : base(RT.CHash)
+    {
+        Content = literal.Content;
+        (buckets, bits, used, Count) = (literal.buckets, literal.bits, literal.used, literal.used);
+        Small = SharesEntries;
+    }
+
+    /// <summary>Whoever changes an entry in place calls this before, while holding. To add one needs a larger table anyway, as a shared one is full.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    void Own()
+    {
+        if (Small != 0)
+            OwnNow();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void OwnNow()
+    {
+        Small = 0;
+        e = CopyOf(e);
+        buckets = (int[])buckets?.Clone();
+    }
+
+    static Entry[] CopyOf(Entry[] a)
+    {
+        if (a.Length > Linear)
+            return (Entry[])a.Clone();
+        var to = new Entry[a.Length]; // Clone takes longer for a few
+        for (int i = 0; i < to.Length && i < a.Length; i++)
+            to[i] = a[i];
+        return to;
+    }
+
+    /// <summary>A Hash with the entries of this one, for a literal to copy each time. Null if they do not fill the table, as with a key that is there twice.</summary>
+    internal RHash Kept()
+    {
+        if (used != e.Length || Count != used)
+            return null;
+        Small = SharesEntries;
+        return new(this);
+    }
+
+    /// <summary>A key that is a Symbol or an Integer and not there yet, in a Hash that no other thread knows.</summary>
+    internal void AddPlain(in Value k, in Value v) => Add(k, v, k.O == null ? k.N.GetHashCode() : RuntimeHelpers.GetHashCode(k.O));
 
     public int Count { get; private set; }
 
@@ -291,7 +351,10 @@ public sealed class RHash : RShared
         }
         int hash = HashKey(k);
         if (Find(k, hash) is >= 0 and var i)
+        {
+            Own();
             e[i].V = v;
+        }
         else
             AddNew(k, v, hash);
     }
@@ -331,7 +394,10 @@ public sealed class RHash : RShared
                 if (i < 0)
                     AddNew(k, v, hash);
                 else if (!onlyNew)
+                {
+                    Own();
                     e[i].V = v;
+                }
                 wait.Done(this);
                 return i < 0;
             }
@@ -386,7 +452,11 @@ public sealed class RHash : RShared
         var old = e;
         var n = new Entry[capacity];
         int j = 0;
-        if (Count == used)
+        Small = 0;
+        if (Count == used && used <= Linear) // Array.Copy takes longer, however little there is to copy
+            for (; j < used; j++)
+                n[j] = old[j];
+        else if (Count == used)
             Array.Copy(old, n, j = used);
         else
             for (int i = head; i < used; i++)
@@ -504,6 +574,7 @@ public sealed class RHash : RShared
 
     void DelNow(int i)
     {
+        Own();
         ref var x = ref e[i];
         if (x.Next == Dead)
             return;
@@ -544,6 +615,7 @@ public sealed class RHash : RShared
                     DelNow(i);
                 return;
             }
+            Small = 0;
             e = [];
             buckets = null;
             used = head = Count = 0;
@@ -590,7 +662,8 @@ public sealed class RHash : RShared
 
     void CopyNow(RHash from)
     {
-        e = from.Count == 0 ? [] : (Entry[])from.e.Clone();
+        Small = 0;
+        e = from.Count == 0 ? [] : CopyOf(from.e);
         buckets = from.Count == 0 ? null : (int[])from.buckets?.Clone();
         (bits, Count, ById) = (from.bits, from.Count, from.ById);
         (used, head) = from.Count == 0 ? (0, 0) : (from.used, from.head);
@@ -599,6 +672,7 @@ public sealed class RHash : RShared
 
     void Take(RHash from)
     {
+        Small = from.Small;
         (e, buckets, bits, Count) = (from.e, from.buckets, from.bits, from.Count);
         (used, head, ById) = (from.used, from.head, from.ById);
         keys++;
@@ -755,7 +829,10 @@ public sealed class RHash : RShared
     {
         using (Hold())
             if (e[i].Next != Dead)
+            {
+                Own();
                 e[i].V = v;
+            }
     }
 
     public Value[] Keys()
@@ -786,4 +863,11 @@ public sealed class RHash : RShared
             if (e[i].Next != Dead)
                 yield return (e[i].K, e[i].V);
     }
+}
+
+/// <summary>Keeps what is in a Hash literal with constant contents once it has run.</summary>
+[method: CompiledCode]
+public sealed class HashSite()
+{
+    internal RHash Kept;
 }

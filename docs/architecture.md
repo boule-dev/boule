@@ -399,6 +399,15 @@ instructions for most of these, too.
 - `[:a, :b].include?(x)` with only literals does not even load them into variables, and takes the same frozen String each time.
 - Not with a block, `&.`, a splat or keywords. A refinement of Array with one of these methods counts as another one everywhere, active or not, as in CRuby.
 
+## Hash literals
+
+- The table of a literal has room for exactly its pairs (`HashFor`), unless it has `**`. To add a key later needs a larger one.
+- If all keys are Symbols and small Integers and no two are the same, the pairs go in without looking whether the key is there (`HashAdd`).
+- With two or more pairs of constants, the literal keeps its entries after the first time (`HashSite`). From then on each Hash only refers to them
+  (`RHash.SharesEntries`), and takes a copy before it changes one (`RHash.Own`). So whatever changes an entry in place has to call `Own` first, while it
+  holds the Hash. A new key needs no `Own`, as the shared table is full.
+- A String as a key counts as a constant, because the Hash has a frozen copy of it. As a value it does only under `# frozen_string_literal: true`.
+
 ## Typed loops
 
 A `Value` in a local takes 16 bytes and every operation has to look at its type. In a loop with enough arithmetic, `while` or a call that became a

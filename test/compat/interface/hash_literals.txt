@@ -1,0 +1,6 @@
+Boule.Runtime.HashSite..ctor()
+static Boule.Runtime.RT.HashAdd(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : System.Void
+static Boule.Runtime.RT.HashFor(System.Int32) : Boule.Runtime.Value
+static Boule.Runtime.RT.HashKeep(Boule.Runtime.HashSite, Boule.Runtime.Value) : System.Void
+static Boule.Runtime.RT.HashKept(Boule.Runtime.HashSite) : Boule.Runtime.Value
+static Boule.Runtime.RT.IsHashKept(Boule.Runtime.HashSite) : System.Boolean

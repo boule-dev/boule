@@ -851,7 +851,7 @@ sealed class Stepper(StepPlan plan, Env around) : StepFrame(plan.Info)
     {
         if (ofCall && all is [AssocSplatNode only])
             return RT.KwOnly(E(only.value));
-        var h = RT.HashNew();
+        var h = Array.TrueForAll(all, x => x is AssocNode) ? RT.HashFor(all.Length) : RT.HashNew();
         foreach (var x in all)
             if (x is AssocNode a)
             {
