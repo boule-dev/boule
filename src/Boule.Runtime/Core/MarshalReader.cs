@@ -870,7 +870,7 @@ public static partial class RT
             if (from.O is RObject o)
             {
                 if (IsOrdinary(from) && !o.Class.Is(CException))
-                    all = [.. o.Shape.Names.Select(name => (name, IvAt(from, name)))];
+                    all = o.Variables();
             }
             else
                 all = OtherIv(from, its => its.Select(x => (x.Key, x.Value)).ToArray()) ?? [];

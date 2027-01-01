@@ -44,6 +44,9 @@ plain `Value`s, protected in another way: see below.
   they share no Ruby object.
 - An object gets a new instance variable by changing its shape first and then the slot, which normally reads as nil in between. From
   the moment that `RT.Threads` says there can be a second thread, that change is atomic. Storage for variables never moves.
+  A `Slot` knows an assigned nil from none (`IsNew`). Whatever asks which variables an object has (`instance_variables`, `defined?`, `dup`, `inspect`, Marshal)
+  waits until all have a value, or it would find nil where there never was any: `RObject.Settled` for the names, `RObject.Variables` for names with values.
+  Reading and assigning do not wait.
 - A removed instance variable leaves its slot free, for a variable of the same name. Only when 16 are free does another name get one, the
   one free for longest, so that an object with ever new names does not grow forever. A thread that is still reading or assigning the old
   variable after 15 more removals could therefore hit the new one.

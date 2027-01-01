@@ -74,8 +74,8 @@ public static partial class RT
         Value s = new RString(o) { Enc = REnc.Binary };
         void Set(string name, Value v) => IvSetSlow(new IvSite(name), s, v);
 
-        foreach (var name in t.Shape.Names)
-            Set(name, IvAt(t, name));
+        foreach (var (name, v) in t.Variables())
+            Set(name, v);
         var rest = new Instant(0, nano, at.Rest);
         if (nano != 0 || at.Rest != null)
         {

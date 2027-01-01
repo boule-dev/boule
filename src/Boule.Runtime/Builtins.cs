@@ -839,14 +839,13 @@ public static partial class RT
     }
 
     /// <summary>Those that inspect shows, unless the object has a method for that.</summary>
-    static IEnumerable<string> ShownVariables(Value s)
+    /// <param name="chosen">What instance_variables_to_inspect returned, or null for all.</param>
+    static IEnumerable<(string Name, Value Value)> ShownVariables(Value s, RArray chosen)
     {
         bool hides = hidesVariables.Any(ClassOf(s).Is);
-        return ((RObject)s.O).Shape.Names.Where(n => n.StartsWith('@') && !(hides && n.StartsWith("@__")));
+        return ((RObject)s.O).Variables().Where(x => x.Name.StartsWith('@') && !(hides && x.Name.StartsWith("@__"))
+            && (chosen == null || chosen.ToArray().Any(y => y.O == RSymbol.Get(x.Name))));
     }
-
-    static IEnumerable<string> Chosen(IEnumerable<string> names, RArray list) =>
-        names.Where(n => list.ToArray().Any(x => x.O == RSymbol.Get(n)));
 
     /// <summary>What inspect returns, as rb_inspect. The result can have parts that are not UTF-8, see NameText.</summary>
     public static string Inspect(Value v) => Inspect(v, out _);
@@ -1222,8 +1221,14 @@ public static partial class RT
             ? n
             : throw NameErr($"'{Str(v)}' is not allowed as an instance variable name", s, v);
 
+    static bool Has(RObject o, string name)
+    {
+        int i = o.Shape.Find(name);
+        return i >= 0 && (!o.Slot(i).IsNew || o.Settled.Find(name) >= 0);
+    }
+
     [CompiledCode(1)]
-    public static bool IvDef(Value s, string n) => s.O is RObject o ? o.Shape.Find(n) >= 0 : OtherIv(s, all => all.ContainsKey(n));
+    public static bool IvDef(Value s, string n) => s.O is RObject o ? Has(o, n) : OtherIv(s, all => all.ContainsKey(n));
 
     /// <summary>Asks for the instance variables of what is not an RObject, such as a String.</summary>
     static T OtherIv<T>(Value s, Func<Dictionary<string, Value>, T> ask)
@@ -1420,7 +1425,7 @@ public static partial class RT
     /// <summary>The names, as Symbols.</summary>
     internal static RArray InstanceVariables(Value v)
     {
-        var names = v.O is RObject o ? o.Shape.Names : OtherIv(v, all => all.Keys.ToArray()) ?? [];
+        var names = v.O is RObject o ? o.Settled.Names : OtherIv(v, all => all.Keys.ToArray()) ?? [];
         bool? own = null;
         return new RArray([.. names.Where(n => n.StartsWith('@') && !n.StartsWith(MemberPrefix) && !(IsOwnVariable(n) && (own ??= IsOfOwnClass(v)))).Select(n => (Value)RSymbol.Get(n))]);
     }
@@ -1803,13 +1808,12 @@ public static partial class RT
         {
             if (s.O is not RObject o || o.Shape.Names.Length == 0)
                 return V(AnyS(s));
-            var names = ShownVariables(s);
+            RArray list = null;
             if (ClassOf(s).Find("instance_variables_to_inspect") is { } choice && !IsFirst(choice, CKernel))
             {
                 var chosen = AskNow(s, "instance_variables_to_inspect", choice);
-                if (chosen.O is RArray list)
-                    names = Chosen(names, list);
-                else if (!chosen.IsNil)
+                list = chosen.O as RArray;
+                if (list == null && !chosen.IsNil)
                     throw Err(
                         CTypeError,
                         "Expected #instance_variables_to_inspect to return an Array or nil, but it returned " + ClassOf(chosen).Real().Label
@@ -1818,7 +1822,7 @@ public static partial class RT
             using var inspecting = new Inspecting(o);
             if (inspecting.Already)
                 return V(AnyS(s)[..^1] + " ...>");
-            var shown = string.Join(", ", names.Select(n => n + "=" + Inspect(IvAt(s, n))));
+            var shown = string.Join(", ", ShownVariables(s, list).Select(x => x.Name + "=" + Inspect(x.Value)));
             return V(AnyS(s)[..^1] + (shown == "" ? "" : " ") + shown + ">");
         });
         D0(K, "instance_variables_to_inspect", s => Nil);
@@ -2514,15 +2518,20 @@ public static partial class RT
                 if (s.O is not RObject o)
                     return OtherIv(s, all => all.Remove(name, out var old) ? old : (Value?)null) ?? throw Missing();
                 Value v = Nil;
+                bool taken = false;
+                var wait = new SpinWait();
                 while (true)
                 {
                     var from = o.Shape;
                     if (from.Find(name) is not (>= 0 and var i))
                         throw Missing();
-                    ref var slot = ref o.Slot(i);
-                    if (slot.Get() is { IsNil: false } now)
-                        v = now; // the last time around may have set it to nil already
-                    slot.Set(Nil); // first, because the variable can be back at once
+                    // first, because the variable can be back at once. Only the thread that gets the value changes the shape
+                    if (!taken && !o.Slot(i).Take(out v) && wait.Count < RObject.MostWaits)
+                    {
+                        wait.SpinOnce(); // another one is removing it, or has added it and not assigned yet
+                        continue;
+                    }
+                    taken = true;
                     if (o.Reshape(from, from.Without(name)))
                         return v;
                 }

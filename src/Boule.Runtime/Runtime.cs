@@ -230,6 +230,9 @@ public sealed class Shape
 
     public int Slots => slots.Length;
 
+    /// <summary>Whether a variable is in this slot, so not if it was removed.</summary>
+    internal bool Uses(int slot) => slot < numbers.Length && numbers[slot] != 0;
+
     // Sites get the same object each time, because one that sees several classes asks again and again.
     public IvSite.Reading Reading(int i) => readings[i] ??= new(this, i);
 

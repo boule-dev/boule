@@ -168,6 +168,64 @@ public partial class RObject
         return ref Outside(i);
     }
 
+    /// <summary>
+    /// The shape, once each of its variables has a value. A thread that adds one changes the shape just before it assigns, and a thread that removes one
+    /// takes the value first. Whoever asks which variables there are must not see that, or finds nil where there never was any. To read a variable
+    /// needs no such care: nil is right as long as it is not assigned.
+    /// </summary>
+    internal Shape Settled
+    {
+        get
+        {
+            var shape = Shape;
+            if (!RT.Threads)
+                return shape;
+            int first = this is RStruct s ? s.Count : 0; // the members of a Struct may have no value
+            var wait = new SpinWait();
+            for (int i = first; i < shape.Slots; i++)
+                // not for ever, in case the other thread died just there
+                while (shape.Uses(i) && Slot(i).IsNew && wait.Count < MostWaits)
+                {
+                    wait.SpinOnce();
+                    if (shape != Shape)
+                    {
+                        shape = Shape;
+                        i = first;
+                        if (i >= shape.Slots)
+                            return shape;
+                    }
+                }
+            return shape;
+        }
+    }
+
+    internal const int MostWaits = 200;
+
+    /// <summary>
+    /// All variables with their values, also the members of a Struct. To ask for the names first and then for each value is not enough: another
+    /// thread can remove a variable in the meantime.
+    /// </summary>
+    internal (string Name, Value Value)[] Variables()
+    {
+        int first = this is RStruct s ? s.Count : 0;
+        var wait = new SpinWait();
+        while (true)
+        {
+            var shape = Shape;
+            var all = new (string, Value)[shape.Names.Length];
+            bool complete = true;
+            for (int k = 0; k < all.Length && complete; k++)
+            {
+                int i = shape.Find(shape.Names[k]);
+                complete = Slot(i).TryGet(out var v) || i < first || !RT.Threads || wait.Count >= MostWaits;
+                all[k] = (shape.Names[k], v);
+            }
+            if (complete)
+                return all;
+            wait.SpinOnce();
+        }
+    }
+
     /// <summary>For an object that was moved: another one has all its variables now, and also MoreSlots itself.</summary>
     internal void ForgetSlots()
     {
