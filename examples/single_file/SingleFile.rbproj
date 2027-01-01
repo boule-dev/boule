@@ -1,4 +1,4 @@
-<!-- outside this repository: <Project Sdk="Boule.Sdk/0.1.0-preview.3"> and no imports -->
+<!-- outside this repository: <Project Sdk="Boule.Sdk/0.1.0-preview.4"> and no imports -->
 <!--
   dotnet publish -r linux-x64 -o out      makes one file, out/invoice, which needs neither Ruby nor .NET
   out/invoice
