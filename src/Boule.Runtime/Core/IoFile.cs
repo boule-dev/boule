@@ -1080,19 +1080,22 @@ public sealed class IoFile : Stream, IWrites
                 return raw.Take((int)Math.Min(count, raw.Count));
             if (inner is not UnixStream unix)
                 throw RT.NotHere("read_nonblock");
-            var bytes = new byte[Math.Min(count, 1 << 20)];
-            int n;
+            // programs ask for far more than there is, such as 256 KB for each request that io-stream reads
+            int most = (int)Math.Min(count, 1 << 20);
+            var room = System.Buffers.ArrayPool<byte>.Shared.Rent(most);
             try
             {
-                n = unix.ReadNow(bytes);
+                int n = unix.ReadNow(room.AsSpan(0, most));
+                return n < 0 ? null : room.AsSpan(0, n).ToArray();
             }
             catch (IOException e)
             {
                 throw Failed(e, "io_read_nonblock");
             }
-            return n < 0 ? null
-                : n == bytes.Length ? bytes
-                : bytes[..n];
+            finally
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(room);
+            }
         }
     }
 

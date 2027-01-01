@@ -917,8 +917,23 @@ public static partial class RT
         foreach (var name in new[] { "wait", "wait_readable", "wait_writable", "wait_priority" })
         {
             var method = OwnMethod(CIO, name);
+            int events = name switch { "wait_readable" => IoWait.Readable, "wait_writable" => IoWait.Writable, _ => 0 };
             Scheduled(CIO, name, async (scheduler, s, a) =>
             {
+                if (events != 0 && a.Length <= 1)
+                {
+                    // asks the scheduler at once, since a server waits for each request and the throw of a WouldWait takes longer than the rest
+                    var file = FileOf(s);
+                    if (events == IoWait.Writable)
+                        file.CheckWritable();
+                    else if (Truthy(await WithFile(scheduler, s, () =>
+                    {
+                        file.CheckReadable(); // writes what is in the buffer
+                        return file.HasUnread;
+                    })))
+                        return true;
+                    return Truthy(await WaitFor(scheduler, s, events, a.Length > 0 ? a[0] : Nil)) ? s : Nil;
+                }
                 var wait = WouldWait.Run(new(OpenFileOf(s)), () => method.CallN(s, null, a), out var result);
                 if (wait == null)
                     return result;

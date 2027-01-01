@@ -660,3 +660,74 @@ Thread.new do
   Fiber.schedule { $got = b.read(file), b.read(file, 3), b.read(file, 3, 2), b.write(file, 4), b.write(file, 0, 5), b.pread(file, 9), b.pread(file, 9, 3, 1), b.pwrite(file, 2, 4) }
   p $got, s.log
 end.join
+### scheduler_waits_for_one_file
+# wait_readable and wait_writable ask the scheduler themselves, with the checks of the usual methods
+def t; p yield; rescue IOError, SystemCallError, TypeError, ArgumentError; p $!.class, $!.message; end
+scheduled do
+  r, w = IO.pipe
+  Fiber.schedule do
+    t { r.wait_readable(0) }
+    t { r.read_nonblock(300_000, exception: false) }
+    t { r.read_nonblock(300_000) }
+    Fiber.schedule { w << "one" }
+    t { r.wait_readable.equal?(r) }
+    t { r.read_nonblock(300_000) }
+    Fiber.schedule { w << "two" }
+    t { r.wait_readable(nil).equal?(r) }
+    t { [r.getc, r.wait_readable, r.wait_readable("x"), r.read_nonblock(300_000)] }
+    t { w.wait_writable.equal?(w) }
+    t { w.wait_writable(1).equal?(w) }
+    t { w.wait_readable }
+    t { r.wait_writable }
+    t { r.wait_readable("a") }
+    t { r.wait_readable(-1) }
+    t { w.wait_writable(Object) }
+    t { r.wait_readable(1, 2) }
+    t { r.read_nonblock(0) }
+    w.close
+    t { w.wait_writable }
+    t { r.wait_readable.equal?(r) }
+    t { r.read_nonblock(300_000, exception: false) }
+    t { r.read_nonblock(300_000) }
+    r.close
+    t { r.wait_readable }
+  end
+end
+scheduled do
+  r, w = IO.pipe
+  Fiber.schedule { text = "x" * 50_000; w.write_nonblock(text); got = r.read_nonblock(300_000); p got.size, got.encoding, got == text, r.read_nonblock(9, +"old", exception: false) }
+  Fiber.schedule { t { r.wait_readable } }
+  Fiber.schedule { r.close }
+end
+
+### scheduler_writes_before_it_waits_for_text
+# wait_readable first writes what is in the buffer. Until there is room for it, the other Fibers run
+require "socket"
+def answer(io, size, last = "")
+  Fiber.schedule do
+    got = +""
+    got << io.readpartial(65536) until got.size >= size && got.end_with?(last)
+    io << "answer"
+    io.flush
+  end
+end
+scheduled do
+  a, b = UNIXSocket.pair
+  a.sync = false
+  Fiber.schedule do
+    begin
+      loop { a.write_nonblock("y" * 50_000) }
+    rescue IO::WaitWritable
+    end
+    a.write("z" * 5000)
+    p a.wait_readable.equal?(a), a.read_nonblock(300_000)
+  end
+  answer(b, 5000, "z" * 5000)
+end
+scheduled do
+  a, b = UNIXSocket.pair
+  a.sync = false
+  Fiber.schedule { a.write("x" * 100_000); a.flush }
+  Fiber.schedule { a.write("k"); p a.wait_readable.equal?(a), a.read_nonblock(300_000) }
+  answer(b, 100_001)
+end
