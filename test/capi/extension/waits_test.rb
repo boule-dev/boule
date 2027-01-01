@@ -251,6 +251,31 @@ t(:threads) do
   end
   strange.flat_map(&:value)
 end
+# Methods that the API calls, and that use C themselves
+class UsesC
+  def to_int = T.single_bit(4) ? 8 : 7
+  def inspect = T.sym_to_s(:uses_c)
+  def hash = T.single_bit(4) ? 8 : 7
+  def eql?(other) = T.single_bit(3)
+end
+t { T.single_bit(UsesC.new) }
+t { T.concat([UsesC.new].freeze, [2]) }
+t { T.to_symbol(UsesC.new) }
+t { T.set_ivar(UsesC.new.freeze) }
+t { c = Class.new { def self.inspect = UsesC.new.inspect }; T.set_cvar(c.freeze) }
+t { T.with_keywords(->(**o) { o.size }, { UsesC.new => 1, UsesC.new => 2 }) }
+# While C waits for the block, other C functions return, and then free functions call Ruby
+t do
+  freed = 0
+  $freed = -> { freed += 1 }
+  x = T.yields do
+    2.times { 300.times { T.telling }; GC.start }
+    T.yields { T.single_bit(4) }
+    T.single_bit(3)
+  end
+  [x, freed > 200]
+end
+$freed = -> {}
 t { s = T.sym_to_s(:abc); [s, s.frozen?, s.encoding] }
 t { [T.big_cmp(2**70, 2**71), T.big_cmp(2**70, 1), T.big_cmp(2**70, 2**70), T.big_cmp(2**70, 1.5), T.big_cmp(2**70, "a")] }
 [0, 1, 2, 3, 4, 6, -1, -2, -3, -4, 2**62, -2**62, 2**63, -2**63, 2**64, 2**64 + 1, -2**100, -2**100 - 1].each { |n| t(n) { T.single_bit(n) } }

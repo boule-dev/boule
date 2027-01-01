@@ -203,7 +203,12 @@ public static unsafe partial class Api
 
     static bool IsConstantName(string name) => name is not "" && char.IsUpper(name[0]) && name.All(c => char.IsLetterOrDigit(c) || c == '_');
 
-    public static void rb_undef_method(long c, long name) => Def(Module(c), Text(name), new Undef());
+    public static void rb_undef_method(long c, long name)
+    {
+        var k = Module(c);
+        using var _ = new Outside(); // it can warn
+        Def(k, Text(name), new Undef());
+    }
 
     /// <summary>Calls method_undefined, unlike rb_undef_method.</summary>
     public static void rb_undef(long c, long id)
@@ -346,7 +351,12 @@ public static unsafe partial class Api
     public static long rb_cvar_defined(long c, long id) => Id.At(id).Symbol.Name is var name
         && name.StartsWith("@@") ? Bool(HoldersOf(Module(c)).Any(k => k.K.ContainsKey(name))) : rb_ivar_defined(c, id); // they are in one table
 
-    public static void rb_cvar_set(long c, long id, long v) => CvWrite(Module(c), Id.At(id).Symbol.Name, ToRuby(v));
+    public static void rb_cvar_set(long c, long id, long v)
+    {
+        var (k, name, value) = (Module(c), Id.At(id).Symbol.Name, ToRuby(v));
+        using var _ = new Outside(); // an error has what inspect says
+        CvWrite(k, name, value);
+    }
 
     // ---- instance variables. Those without @ are for C only, as in CRuby
 
@@ -354,7 +364,12 @@ public static unsafe partial class Api
 
     public static long rb_ivar_set(long o, long id, long v)
     {
-        IvSet(Id.At(id).Variable, ToRuby(o), ToRuby(v));
+        var (self, value, variable) = (ToRuby(o), ToRuby(v), Id.At(id).Variable);
+        if (self.O is RBasic { Frozen: false })
+            IvSet(variable, self, value);
+        else
+            using (new Outside()) // raises an error with what inspect says
+                IvSet(variable, self, value);
         return v;
     }
 
@@ -598,8 +613,13 @@ public static unsafe partial class Api
     public static long rb_big_cmp(long a, long b) => Invoke(a, "<=>", b);
 
     /// <summary>Whether it is a power of 2, or the negative of one.</summary>
-    public static int rb_absint_singlebit_p(long v) =>
-        ToInteger(ToRuby(v)) is var n && (n.O is RBig big ? System.Numerics.BigInteger.Abs(big.V).IsPowerOfTwo : System.Numerics.BitOperations.IsPow2(unchecked((ulong)(n.N < 0 ? -n.N : n.N)))) ? 1 : 0;
+    public static int rb_absint_singlebit_p(long v)
+    {
+        var n = ToRuby(v);
+        using (new Outside())
+            n = ToInteger(n);
+        return (n.O is RBig big ? System.Numerics.BigInteger.Abs(big.V).IsPowerOfTwo : System.Numerics.BitOperations.IsPow2(unchecked((ulong)(n.N < 0 ? -n.N : n.N)))) ? 1 : 0;
+    }
 
     /// <summary>The Symbol if there is one of that name already.</summary>
     public static long boule_known_symbol(long s) => String(s) is { Valid: false } bad ? ToC(SymOf(bad)) : NameText.Name(String(s)) == "" ? ToC(SymOf(String(s))) // is always there
@@ -862,6 +882,7 @@ public static unsafe partial class Api
         if (k.Allocator == null && k != CObject && k.Fields == null && AllocatorOf(k) == null)
         {
             k.Allocator = noAllocator;
+            using var _ = new Outside();
             Warn($"undefining the allocator of T_DATA class {k.Label}");
         }
         return k;

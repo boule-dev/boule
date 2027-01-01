@@ -134,7 +134,9 @@ public static unsafe partial class Api
     static T Writable<T>(T o)
         where T : RBasic
     {
-        Fz(o);
+        if (o.Frozen)
+            using (new Outside()) // the message has what inspect says
+                Fz(o);
         return o;
     }
 

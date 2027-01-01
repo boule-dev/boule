@@ -194,6 +194,8 @@ t { T.splat(5) { 1 } }
 t { T.member(T::Pair.new(1, 2)) }
 t { T.includes(Class.new, String) }
 t { T.new_instance_kw(Class.new { def initialize(**) = nil }, 5) }
+# to_hash uses C itself
+t { T.new_instance_kw(Class.new { def initialize(a:) = @a = a; def to_a = [@a] }, Class.new { def to_hash = T.new_instance_kw(Struct.new(:a), { a: 1 }).to_h }.new).to_a }
 ["Outer::", "Outer:Inner", "Outer::Missing::X", "::Outer", "Outer::Inner::"].each { |s| t(s) { T.from_path(s) } }
 class OnlyMissing
   def method_missing(name, *) = name == :to_str ? "missing" : super
