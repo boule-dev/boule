@@ -138,3 +138,37 @@ rescue => e
 end
 p [1].each { |x| break eval("x + 1") }, [2].each_with_index { |x, i| next eval("x + i") }
 END { p eval("d.class") }
+### proc_binding_after_many_calls
+# A block that is compiled after many calls still has the variables around it. The string hides `binding` from the compiler, which would keep all of them
+eval 'def other(&b) = b.binding'
+def tally(name, n = 130) = (r = Array.new(n) { |i| yield(i) rescue $!.class }; puts "#{name}: #{r.chunk_while { |a, b| a == b }.map { |c| [c[0], c.size] }.inspect}")
+w = 5
+unused = 6
+f = -> { other { w }.eval("w") }; tally("captured") { f.() }
+f = -> { other { 1 }.eval("w") }; tally("nothing captured") { f.() }
+f = -> { other { w }.eval("unused") }; tally("another") { f.() }
+f = -> { other { w }.local_variables.sort.first(5) }; tally("names") { f.() }
+f = -> { other { w }.local_variable_get(:unused) }; tally("get") { f.() }
+c = 0
+f = -> { b = other { c }; b.local_variable_set(:c, b.local_variable_get(:c) + 1); c }; tally("set") { f.() - c }; p c
+f = -> { b = other { 1 }; b.local_variable_set(:unused, 7) ; unused }; tally("set unused") { f.() }
+f = -> { b = other { 1 }; b.local_variable_set(:brand_new, 7); b.eval("brand_new + w") }; tally("new") { f.() }
+f = -> { b = other { c }; b.eval("c += 1"); c }; tally("eval set") { f.() - c }; p c
+f = -> { other { w }.public_send(:eval, "w") }; tally("send") { f.() }
+f = -> { [1].map { |x| [2].map { |y| other { w + 1 }.eval("w") } } }; tally("nested") { f.() }
+f = -> { [1].map { |x| [2].map { |y| other { w + x + y }.eval("[w, x, y]") } } }; tally("nested captured") { f.() }
+f = -> { loc = 1; other { loc }.eval("loc") }; tally("own local captured") { f.() }
+o = Class.new { define_method(:m) { other { w }.eval("[w, unused]") } }.new; tally("define_method") { o.m }
+f = eval("z = 3; -> { other { z + w }.eval('[z, w]') }"); tally("eval") { f.() }
+class K; k = 8; define_method(:m) { other { k }.eval("k") }; define_method(:n) { other { 1 }.eval("k") }; end
+tally("class") { K.new.m }; tally("class, nothing") { K.new.n }
+f = -> { method(:other).to_proc.call { w }.eval("w") }; tally("Method") { f.() }
+f = -> { other { w }.then { |b| b.method(:eval).call("w") } }; tally("Method eval") { f.() }
+f = -> { other { w }.receiver.inspect + other { w }.eval("self.inspect") }; tally("self") { f.() }
+f = -> { "abc" =~ /b/; other { w }.eval("$~ && $~[0]") }; tally("match") { f.() }
+begin; 130.times { |i| other { 1 }.eval("[w, unused]") }; puts "loop 1"; rescue NameError; puts "loop 1: #{$!.message}"; end
+def meth(q) = other { q }.eval("q"); tally("method") { meth(1) }
+def methb(q) = -> { other { q }.eval("q") }
+f = methb(4); tally("block in method") { f.() }
+f = -> { it = 2; other { w }.local_variable_defined?(:w) }; tally("defined") { f.() }
+130.times { other { w }.eval("[w, unused]") }

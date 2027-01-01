@@ -1389,7 +1389,8 @@ whether anything would show it: a frozen class, a hook such as `method_added`, a
 A Binding outlives the string: if that has variables of its own, its `Env` and scope become those of the Binding (`RT.Extend`), with the
 old ones as parent. Compiling holds the lock of the Binding until then, so that threads can add variables to the same one; the code
 itself runs without it. A main program that mentions `TOPLEVEL_BINDING` begins with a hidden call that gives its variables to it.
-`Proc#binding` reads the classes of the block and of its `Env` when it is called (`RT.BindingOf`), so blocks carry nothing for it. Only
+`Proc#binding` reads the classes of the block and of its `Env` when it is called (`RT.BindingOf`), so blocks carry nothing for it. The variables of code that
+runs step by step are in a `StepEnv`, which knows their names, also for a block in it that goes on compiled. Else only
 captured variables are there; in a file that calls `binding` on some receiver, the compiler puts all variables around blocks in an `Env`, and
 the `MatchCell`, too (`Compiler.KeepsAll`), because the block may well be from the same file. Blocks that become loops do not count, because nobody can ask
 them. In the other methods of such a file this costs speed: a `while` loop over two integers next to a block takes 8.9 ms instead of 0.9

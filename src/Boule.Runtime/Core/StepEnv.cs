@@ -11,6 +11,9 @@ public abstract class StepEnv : EvalEnv
 
     internal abstract ref Slot this[int i] { get; }
 
+    /// <summary>Says which variable each field has. A block that goes on compiled does not know it, and Proc#binding asks.</summary>
+    internal Scope Scope;
+
     /// <summary>The class for so many.</summary>
     internal static Type For(int variables) => variables <= 4 ? typeof(StepEnv4) : variables <= 12 ? typeof(StepEnv12) : typeof(StepEnv40);
 
