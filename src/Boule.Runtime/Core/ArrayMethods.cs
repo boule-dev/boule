@@ -641,6 +641,7 @@ public static partial class RT
             return new RArray(x);
         });
         D0(c, "__own_each?", s => OwnEach(s, CArray));
+        Def(c, "__fold", new InjectFold());
         // sorts by an array of keys computed beforehand. sort_by has made both, so nothing changes them
         D1(c, "__sort_keys", (s, a) =>
         {
@@ -1016,6 +1017,84 @@ public static partial class RT
         Array.Copy(a, lo, t, lo, hi - lo);
         for (int i = lo, l = lo, r = m; i < hi; i++)
             a[i] = r >= hi || l < m && order.Compare(t[l], t[r]) <= 0 ? t[l++] : t[r++];
+    }
+
+    /// <summary>inject with a method: nil if Array#each is not Boule's own, false if the method has to be called for each element, or else the result.</summary>
+    sealed class InjectFold : M3
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value Raw3(Value s, Proc b, Value op, Value none, Value init)
+        {
+            if (!OwnEach(s, CArray))
+                return Nil;
+            var a = Ar(s);
+            // most others than numbers are seen here already
+            if (!a.TryGet(0, out var first) || first.O != null && !first.IsFlo || op.O is not RSymbol { Name.Length: 1 })
+                return false;
+            return Fold(a, op, Truthy(none), init) is var v && v.O == RArray.Absent.O ? false : v;
+        }
+    }
+
+    /// <summary>inject with an operator for Integers and Floats, or Absent if it is not so simple. Nothing has happened then.</summary>
+    static Value Fold(RArray a, Value op, bool none, Value v)
+    {
+        if (BopRedef || IsTracing || op.O is not RSymbol { Name: { Length: 1 } name } || CInteger.Find(name) is not { V: Vis.Public } || CFloat.Find(name) is { V: not Vis.Public })
+            return RArray.Absent;
+        int i = 0;
+        if (none && !a.TryGet(i++, out v))
+            return RArray.Absent; // another thread took the last element
+        char c = name[0];
+        if (v.O == null)
+        {
+            long n = v.N;
+            for (; a.TryGet(i, out var x) && x.O == null; i++)
+            {
+                long r;
+                switch (c)
+                {
+                    case '+':
+                        r = n + x.N;
+                        if (((n ^ r) & (x.N ^ r)) < 0)
+                            return RArray.Absent;
+                        break;
+                    case '-':
+                        r = n - x.N;
+                        if (((n ^ x.N) & (n ^ r)) < 0)
+                            return RArray.Absent;
+                        break;
+                    case '*':
+                        if (Math.BigMul(n, x.N, out r) != r >> 63)
+                            return RArray.Absent;
+                        break;
+                    case '|':
+                        r = n | x.N;
+                        break;
+                    case '&':
+                        r = n & x.N;
+                        break;
+                    case '^':
+                        r = n ^ x.N;
+                        break;
+                    default:
+                        return RArray.Absent;
+                }
+                n = r;
+            }
+            if (i >= a.Count)
+                return n;
+            v = n;
+        }
+        if (c is not ('+' or '-' or '*') || v.O != null && !v.IsFlo || v.O == null && !a.Get(i).IsFlo)
+            return RArray.Absent;
+        double f = DD(v);
+        for (; a.TryGet(i, out var x); i++)
+        {
+            if (x.O != null && !x.IsFlo)
+                return RArray.Absent;
+            double d = DD(x);
+            f = c == '+' ? f + d : c == '-' ? f - d : f * d;
+        }
+        return f;
     }
 
     /// <summary>The sum of the elements themselves.</summary>
