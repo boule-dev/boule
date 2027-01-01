@@ -198,6 +198,15 @@ static VALUE copy(VALUE self, VALUE o) { return rb_obj_dup(o); }
 static VALUE method_of(VALUE self, VALUE o, VALUE name) { return rb_ary_new_from_args(2, rb_obj_method(o, name), INT2NUM(rb_obj_method_arity(o, rb_sym2id(name)))); }
 static VALUE sym_to_s(VALUE self, VALUE s) { return rb_sym_to_s(s); }
 static VALUE big_cmp(VALUE self, VALUE a, VALUE b) { return rb_big_cmp(a, b); }
+static VALUE to_symbol(VALUE self, VALUE o) { return rb_to_symbol(o); }
+static VALUE set_ivar(VALUE self, VALUE o) { return rb_ivar_set(o, rb_intern("@a"), INT2FIX(1)); }
+static VALUE set_cvar(VALUE self, VALUE c) { rb_cvar_set(c, rb_intern("@@a"), INT2FIX(1)); return c; }
+static VALUE with_keywords(VALUE self, VALUE o, VALUE h) { return rb_funcallv_kw(o, rb_intern("call"), 1, &h, RB_PASS_KEYWORDS); }
+// Its free function calls Ruby
+static void tells(void *p) { rb_funcall(rb_gv_get("$freed"), rb_intern("call"), 0); xfree(p); }
+static const rb_data_type_t telling_type = {"telling", {0, tells, 0}, 0, 0, 0};
+static VALUE telling(VALUE self) { return TypedData_Wrap_Struct(rb_cObject, &telling_type, xmalloc(8)); }
+static VALUE yields(VALUE self) { VALUE v = rb_yield(Qnil); rb_str_new_cstr("x"); return v; }
 static VALUE single_bit(VALUE self, VALUE n) { return rb_absint_singlebit_p(n) ? Qtrue : Qfalse; }
 static VALUE known_symbol(VALUE self, VALUE s) { return rb_check_symbol_cstr(RSTRING_PTR(s), RSTRING_LEN(s), rb_enc_get(s)); }
 static VALUE locale(VALUE self) { return rb_enc_from_encoding(rb_enc_from_index(rb_locale_encindex())); }
@@ -230,5 +239,6 @@ void Init_waits_test(void)
   F(wait_for, 3) F(wait_for_descriptor, 3) F(wait_for_number, 3)
   F(select_files, 4) F(all_sets, 0) F(select_none, 1) F(wait_seconds, 1) F(sleep_seconds, 1) F(sleep_forever, 0)
   F(attributes, 1) F(eval_string, 1) F(each_of, 1) F(concat, 2) F(ancestors, 1) F(copy, 1) F(method_of, 2) F(sym_to_s, 1) F(big_cmp, 2) F(single_bit, 1)
+  F(to_symbol, 1) F(set_ivar, 1) F(set_cvar, 1) F(with_keywords, 2) F(telling, 0) F(yields, 0)
   F(known_symbol, 1) F(locale, 0) F(fiber, 0) F(memory, 0) F(capacity, 2) F(timespec_of, 1) F(time_of, 3) F(error_of, 1)
 }

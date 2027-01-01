@@ -14,14 +14,16 @@ static class ExtensionLock
     static int taken;
     static readonly List<ThreadObj> line = []; // lock it
 
-    internal static void Take()
+    /// <returns>Whether this thread has it already, so that who asked must not release it.</returns>
+    internal static bool Take()
     {
         // The first thread that is started sets RT.Threads. If one is in C then, it is in Ruby code that C called, where it does not have the lock
         if (!RT.Threads || mine)
-            return;
+            return mine;
         if (Interlocked.CompareExchange(ref taken, 1, 0) != 0)
             Wait();
         mine = true;
+        return false;
     }
 
     static void Wait()

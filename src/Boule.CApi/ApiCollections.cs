@@ -149,7 +149,15 @@ public static unsafe partial class Api
 
     public static long rb_str_freeze(long v) => rb_obj_freeze(v);
 
-    public static long rb_to_symbol(long v) => ToC(ToRuby(v).O as RSymbol ?? RSymbol.Get(Str(ToRuby(v))));
+    public static long rb_to_symbol(long v)
+    {
+        var o = ToRuby(v);
+        if (o.O is RSymbol)
+            return v;
+        using (new Outside()) // an error has what inspect says
+            o = RSymbol.Get(Str(o));
+        return ToC(o);
+    }
 
     public static long rb_to_id(long v) => rb_sym2id(rb_to_symbol(v));
 
@@ -203,8 +211,12 @@ public static unsafe partial class Api
         if ((flags & undefReplace) != 0)
             all.Set(RSymbol.Get("undef"), RSymbol.Get("replace"));
         if (options != Qnil)
-            foreach (var (k, x) in Hash(options).Items())
-                all.Set(k, x);
+        {
+            var given = Hash(options);
+            using (new Outside())
+                foreach (var (k, x) in given.Items())
+                    all.Set(k, x);
+        }
         var (s, e) = (String(v), ToRuby(to));
         Value made;
         using (new Outside())
@@ -242,7 +254,7 @@ public static unsafe partial class Api
         if (s.Locked)
             throw Err(CRuntimeError, "temporal locking already locked string");
         if (s.Frozen)
-            Fz(s);
+            Writable(s);
         s.Lock();
         return v;
     }
@@ -253,7 +265,7 @@ public static unsafe partial class Api
         if (s.Locked)
             s.Unlock();
         else if (s.Frozen)
-            Fz(s);
+            Writable(s);
         else
             throw Err(CRuntimeError, "temporal unlocking already unlocked string");
         return v;
@@ -390,7 +402,7 @@ public static unsafe partial class Api
     {
         var o = ToRuby(v).O;
         if (o is RSymbol or RRegexp { Frozen: true })
-            throw FrozenErr(new(o));
+            rb_error_frozen_object(v);
         if (o is RRegexp regexp)
             regexp.Enc = Encodings.At(i);
         else if (o is not RString)

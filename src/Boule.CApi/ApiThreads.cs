@@ -108,14 +108,19 @@ public static unsafe partial class Api
 
     public static long rb_io_closed_p(long io) => Invoke(io, "closed?");
 
-    public static void boule_check_file(long io, int reads, int writes) => CheckFile(ToRuby(io), reads != 0, writes != 0);
+    public static void boule_check_file(long io, int reads, int writes)
+    {
+        var v = ToRuby(io);
+        using var _ = new Outside(); // an error has what inspect says
+        CheckFile(v, reads != 0, writes != 0);
+    }
 
     /// <summary>For rb_io_bufwrite.</summary>
     public static void boule_write_bytes(long io, long p, c_long n)
     {
         var v = ToRuby(io);
-        CheckFile(v, false, true);
         using var _ = new Outside();
+        CheckFile(v, false, true);
         WriteBytes(v, new ReadOnlySpan<byte>((byte*)p, checked((int)n)));
     }
 

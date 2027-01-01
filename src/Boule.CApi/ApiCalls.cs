@@ -273,8 +273,9 @@ public static unsafe partial class Api
         if (a.Length == 0)
             return;
         var all = new RHash { IsKw = true };
-        foreach (var (k, v) in ToHash(a[^1]).Items())
-            all.Set(k, v);
+        using (new Outside()) // to_hash, and hash and eql? of the keys
+            foreach (var (k, v) in ToHash(a[^1]).Items())
+                all.Set(k, v);
         a[^1] = all;
     }
 

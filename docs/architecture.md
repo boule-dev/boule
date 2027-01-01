@@ -909,12 +909,13 @@ the mark functions of the extensions. Boule can do the second, but not the first
   are more gaps than objects: in the Rails application once in about 3,000 requests, for 0.3 s.
 - **Bytes of a String** are pinned from the first `RSTRING_PTR` until the string dies or gets other bytes, with a zero after them.
   A dead string is unpinned by `Sweep`, which therefore also runs when much is pinned.
-- **`ExtensionLock`** is CRuby's GVL, for C code only: extensions rely on being alone. It is free while C calls Ruby code. A program with one thread
-  never takes it.
+- **`ExtensionLock`** is CRuby's GVL, for C code only: extensions rely on being alone. It is free while C calls Ruby code: each function of the API that can run any
+  (also `inspect` for an error, or `hash` of a key) does so inside an `Outside`, and converts every `VALUE` before or after it. `Frame.Left` says when a call went outside. Free functions do not change
+  it, since the call around them is outside already. A program with one thread never takes the lock.
 - **`NativeMemoryUse`** counts what `xmalloc` hands out. .NET sees only a small object that owns a large struct and would collect far too late.
 - **`ExtensionCode`** goes with every function pointer. Extensions that are compiled to IL each have their own numbers for functions.
 
-`BOULE_CAPI_STRESS=1` collects after every call, which finds objects that are not kept, and ends the process if a VALUE is converted without the lock of C. `test/capi` runs random programs that use objects as C does, with one
+`BOULE_CAPI_STRESS=1` collects after every call, which finds objects that are not kept, and ends the process if a `VALUE` is converted without the lock of C, or if the API calls Ruby code that uses C while it has the lock. `test/capi` runs random programs that use objects as C does, with one
 and several threads.
 
 ## C extensions

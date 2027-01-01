@@ -51,6 +51,9 @@ static unsafe class Handles
         /// <summary>C was called again meanwhile, by the same thread.</summary>
         public bool Nested;
 
+        /// <summary>The thread had the lock before, and keeps it: the API ran Ruby code without an Outside, or this is during Collect.</summary>
+        public bool HadLock;
+
         public long Left = long.MaxValue; // when it called Ruby code; not while C runs
 
         /// <summary>What nothing else keeps alive any more, but C may have in a variable. With the number for `passed`.</summary>
@@ -102,8 +105,10 @@ static unsafe class Handles
     /// <summary>A function of an extension is called. Only the thread that has the lock may use this class.</summary>
     internal static void Enter(ExtensionCode code)
     {
-        ExtensionLock.Take();
+        bool had = ExtensionLock.Take();
         var c = current ?? Begin();
+        if (ChecksLock)
+            CheckLeft(c);
         if (c.Depth == c.Frames.Count)
             c.Frames.Add(new Frame());
         clock++;
@@ -112,7 +117,7 @@ static unsafe class Handles
         else
             c.Frames[c.Depth - 1].Nested = true;
         var f = c.Frames[c.Depth++];
-        (f.Code, f.Start, f.Began, f.Left, f.Nested) = (code, c.Count, clock, long.MaxValue, false);
+        (f.Code, f.Start, f.Began, f.Left, f.Nested, f.HadLock) = (code, c.Count, clock, long.MaxValue, false, had);
     }
 
     /// <summary>How many functions of C this thread is in.</summary>
@@ -138,6 +143,7 @@ static unsafe class Handles
         SeenString.Forget();
         var c = current;
         var f = c.Frames[--c.Depth];
+        bool had = f.HadLock; // Collect can use the frame again
         for (int i = f.Start; i < c.Count; i++)
         {
             var o = c.Held[i].Object;
@@ -173,7 +179,8 @@ static unsafe class Handles
         finally
         {
             SeenString.Forget(); // Collect runs C as well
-            ExtensionLock.Release();
+            if (!had)
+                ExtensionLock.Release();
         }
     }
 
@@ -221,8 +228,8 @@ static unsafe class Handles
     internal static void Leave()
     {
         var c = current;
-        // A free function runs after the last function of C has been left
-        if (c.Depth > 0)
+        // A free function runs in Collect, after a function of C has returned: the one around that is in Ruby code already, or there is none
+        if (c.Depth > 0 && !Frees)
             c.Frames[c.Depth - 1].Left = ++clock;
         SeenString.Forget();
         ExtensionLock.Release();
@@ -232,7 +239,7 @@ static unsafe class Handles
     {
         ExtensionLock.Take();
         var c = current;
-        if (c.Depth > 0)
+        if (c.Depth > 0 && !Frees)
             c.Frames[c.Depth - 1].Left = long.MaxValue;
     }
 
@@ -270,6 +277,13 @@ static unsafe class Handles
     {
         if (!InC && marks == null)
             Environment.FailFast("a VALUE is converted while other threads may be in C");
+    }
+
+    /// <summary>Ruby code runs inside an Outside. Otherwise a thread that it waits for could not use C.</summary>
+    static void CheckLeft(Context c)
+    {
+        if (c.Depth > 0 && !Frees && marks == null && c.Frames[c.Depth - 1].Left == long.MaxValue)
+            Environment.FailFast("the API ran Ruby code without giving the lock away");
     }
 
     static void Gone(ulong value) =>
@@ -471,7 +485,7 @@ static unsafe class Handles
     static int recentLimit = 4096,
         slotLimit = LeastSlots;
 
-    /// <summary>For tests: check that nothing here is used while other threads may be in C. .NET compiles the checks away if it is false.</summary>
+    /// <summary>For tests: check that nothing here is used while other threads may be in C, and that they may be there while Ruby code runs. .NET compiles the checks away if it is false.</summary>
     static readonly bool ChecksLock = Environment.GetEnvironmentVariable("BOULE_CAPI_STRESS") == "1";
 
     /// <summary>For tests: look at everything after every call.</summary>
