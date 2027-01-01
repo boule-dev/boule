@@ -7,7 +7,7 @@ With arguments it only compiles an extension of others for Boule: OUTPUT/NAME.so
 RILICA is the directory of https://github.com/mayuki/Rilica, built in Release and with its musl sysroot. RUBY and BOULE are as in test/common.py; the
 headers are those of RUBY. clang and cc have to be installed. On Windows it is only for machine code, and gcc and g++ of MSYS2 (ucrt64) have to be in PATH.
 """
-import concurrent.futures, difflib, functools, os, pathlib, shutil, struct, subprocess, sys, tempfile
+import concurrent.futures, difflib, functools, os, pathlib, re, shutil, struct, subprocess, sys, tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from common import BOULE, ROOT, RUBY
 
@@ -53,8 +53,9 @@ def compile_for_cruby(name, source, output):
         run(cc, *FOR_CRUBY, *headers(), source, "-o", output / f"{name}{SUFFIX}")
 
 
-# The linker of macOS wants to be told that CRuby has the missing functions. That of Linux lets functions of CRuby replace those of the extension otherwise
-FOR_CRUBY = ["-shared", "-fPIC", "-w", *(["-undefined", "dynamic_lookup"] if sys.platform == "darwin" else ["-Wl,-Bsymbolic"])]
+# The linker of macOS wants to be told that CRuby has the missing functions. That of Linux lets functions of CRuby replace those of the extension otherwise,
+# and in Alpine Linux does not let an extension be loaded before another one that it needs
+FOR_CRUBY = ["-shared", "-fPIC", "-w", *(["-undefined", "dynamic_lookup"] if sys.platform == "darwin" else ["-Wl,-Bsymbolic,-z,lazy"])]
 SUFFIX = ".bundle" if sys.platform == "darwin" else ".so"
 
 SHARED = ("Rilica.Runtime.dll", "Rilica.LinuxSyscalls.dll")  # Boule has them for all extensions, if it was built with clang
@@ -95,11 +96,12 @@ def native_parts(directory):
     return parts
 
 
-def compile_native(name, sources, output):
+def compile_native(name, sources, output, complete=True):
     """To machine code of this system, as for gems that need its libraries or C++."""
     parts = native_parts(output)
     # The linker of Windows knows no weak functions. It takes the first with a name, so that those of the extension have to come first
-    last = [init_only(name, output), "-Wl,--allow-multiple-definition", *WITH_PARTS] if WINDOWS else ["-Wl,-Bsymbolic,-z,defs"] if sys.platform == "linux" else []
+    last = [init_only(name, output), "-Wl,--allow-multiple-definition", *WITH_PARTS] if WINDOWS else ["-Wl,-Bsymbolic" + (",-z,defs" if complete else ",-z,lazy")] if sys.platform == "linux" else \
+        [] if complete else ["-Wl,-undefined,dynamic_lookup"]
     run("c++" if any(str(s).endswith(".cc") for s in sources) else "cc", "-shared", "-O2", "-fPIC", "-w", *FOR_WINDOWS, f"-I{C}/include", *headers(), *sources, *parts, *last,
         "-o", f"{output}/{name}.so.dll")
 
@@ -124,6 +126,51 @@ def output(command, test, directory, timeout=None, **more):
         text = "".join(p if isinstance(p, str) else p.decode(errors="replace") for p in (e.stdout, e.stderr) if p)
         return [*text.splitlines(), f"stopped after {timeout} seconds"]
     return (r.stdout + r.stderr + f"exit code {r.returncode}\n").splitlines()
+
+
+def several(t):
+    """Extensions that call functions of each other."""
+    for name in ("provider", "user", "later"):
+        compile_for_cruby(name, HERE / f"several/{name}.c", t / "ruby")
+        compile_native(name, [HERE / f"several/{name}.c"], t / "native", complete=False)
+    want = output(RUBY, "several/several_test", t / "ruby")
+    failed = want[-1] != "exit code 0"
+    for name, more in (("", {}), (" with a collection after every call", {"BOULE_CAPI_STRESS": "1"})):
+        different = [*difflib.unified_diff(want, output(BOULE, "several/several_test", t / "native", **more), "CRuby", "Boule" + name, lineterm="")]
+        print("\n".join(different) if different else f"ok   several_test, {len(want)} lines, machine code{name}")
+        failed |= bool(different)
+    # An older Boule did not know that an error can wait in several. Its extensions have to be compiled again, and the other one must not call them
+    source = (C / "native.c").read_text().replace("boule_wait_for", "boule_other")
+    for name in ("provider", "user"):
+        (t / "older").mkdir(exist_ok=True)
+        shutil.copy(t / f"native/{name}.so.dll", t / "older")
+    (t / "older/native.c").write_text(source)
+    run("cc", "-O2", "-fPIC", f"-I{C}", f"-I{C}/include", *headers(), *STRICT, "-c", t / "older/native.c", "-o", t / "older/native.o")
+    parts = [t / "older/native.o" if p.endswith("/native.o") else p for p in native_parts(t / "native")]
+    run("cc", "-shared", "-O2", "-fPIC", "-w", f"-I{C}/include", *headers(), HERE / "several/provider.c", *parts, "-o", t / "older/provider.so.dll")
+    r = subprocess.run([*BOULE, "-e", "require ARGV[0] + '/provider'; begin; require ARGV[0] + '/user'; rescue LoadError => e; puts e.message; end; p Provider.same", str(t / "older")],
+        capture_output=True, text=True)
+    right = "it needs the function provider_" in r.stdout and "which an older Boule compiled" in r.stdout and r.stdout.endswith("\n1\n")
+    print("ok   older/provider" if right else f"FAIL older/provider: {r.stdout}{r.stderr}")
+    failed |= not right
+    # Nor can it call one that is IL
+    (t / "il").mkdir(exist_ok=True)
+    compile_for_boule("provider", [HERE / "several/provider.c"], t / "il")
+    (t / "il/user.c").write_text("#include <ruby.h>\nVALUE provider_yield(int n);\nvoid Init_user(void) { provider_yield(0); }\n")
+    compile_native("user", [t / "il/user.c"], t / "il", complete=False)
+    r = subprocess.run([*BOULE, "-e", "require ARGV[0] + '/provider'; begin; require ARGV[0] + '/user'; rescue LoadError => e; puts e.message; end; p Provider.same", str(t / "il")],
+        capture_output=True, text=True)
+    right = "it needs the function provider_" in r.stdout and "which is IL" in r.stdout and r.stdout.endswith("\n1\n")
+    print("ok   il/provider" if right else f"FAIL il/provider: {r.stdout}{r.stderr}")
+    failed |= not right
+    # IL does not even have the name of a variable
+    (t / "il/user.c").write_text("#include <ruby.h>\nextern int provider_number;\nvoid Init_user(void) { provider_number++; }\n")
+    compile_native("user", [t / "il/user.c"], t / "il", complete=False)
+    r = subprocess.run([*BOULE, "-e", "require ARGV[0] + '/provider'; begin; require ARGV[0] + '/user'; rescue LoadError => e; puts e.message; end; p Provider.same", str(t / "il")],
+        capture_output=True, text=True)
+    right = "provider_number" in r.stdout and re.search(r"These are IL: \S*provider\.so\.dll\.", r.stdout) and r.stdout.endswith("\n1\n")
+    print("ok   il/provider, variable" if right else f"FAIL il/provider, variable: {r.stdout}{r.stderr}")
+    return failed or not right
 
 
 def main():
@@ -163,6 +210,9 @@ def main():
                     different = [f"FAIL {test}: CRuby does not run it to its end, or it prints fewer than 10 lines, so there is nothing to compare", *want[-5:]]
                 print("\n".join(different) if different else f"ok   {test}, {len(want)} lines{name}")
                 failed |= bool(different)
+
+        if not WINDOWS:  # where an extension exports only its Init_
+            failed |= several(t)
 
         # CRuby does not survive these errors
         for kind, compile_it in (("native", compile_native),) if WINDOWS else (("boule", compile_for_boule), ("native", compile_native)):

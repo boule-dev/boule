@@ -30,6 +30,13 @@ unsafe class Extension : ExtensionCode
 
     readonly Type exports;
 
+    /// <summary>The file of a loaded extension that is IL and has this function of C. Machine code cannot call it, because it only exists in .NET.</summary>
+    protected static string InIl(string function) =>
+        loaded.FirstOrDefault(x => x.Value.exports?.Assembly.GetTypes().Any(t => t.GetMember(function, MemberTypes.Method, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Length > 0) == true).Key;
+
+    /// <summary>The files of all loaded extensions that are IL.</summary>
+    protected static string[] AllInIl() => [.. loaded.Where(x => x.Value.exports != null).Select(x => x.Key).Order(StringComparer.Ordinal)];
+
     protected virtual nint Symbol(string name) => exports.GetMethod(name) is { } m ? m.MethodHandle.GetFunctionPointer() : 0;
 
     protected Extension() { }

@@ -1,7 +1,14 @@
 # CRuby's C API: what is missing
 
-Boule has 1224 of the 1293 public functions that the headers of Ruby 4.0 declare. This is the list of the other 69. An extension that calls one of them cannot be compiled or loaded; Boule has
+Boule has 1224 of the 1293 public functions that the headers of Ruby 4.0 declare. This is the list of the other 69. Boule has
 no functions that only pretend to work. [Gems](gems.md) says which gems work.
+
+What happens with an extension that calls one of them:
+
+- **IL** cannot be made of it, so `boule gem install` goes on with machine code.
+- **Machine code** is compiled, as in CRuby. `boule gem install` gives a warning with the names, and calling such a function is a `NotImplementedError`, so the rest of the gem can still work.
+  `have_func` in an `extconf.rb` says that it is not there, so gems that can do without one do so.
+- **Functions that CRuby does not have either** may belong to another extension that the program loads: see [Gems](gems.md). If nobody has one, calling it ends the program, as it does in CRuby.
 
 ## What Boule cannot do
 

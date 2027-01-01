@@ -36,13 +36,25 @@ struct place { jmp_buf buffer; };
 #define jump(to) longjmp((to)->buffer, 1)
 #endif
 static __thread struct place *entered;
+static __thread struct place *leave_to; /* in another extension */
 
 void boule_let_wait(void) { boule_error_waits = 1; }
 
+/* An extension can call functions of another one, which has its own variables for all this. C# has entered only the first. So it asks that one where it was entered,
+   and tells all of them that an error waits, because any can be the next to return from the API. Without a place, none waits any more. */
+void *boule_entered(void) { return entered; }
+void boule_wait_for(void *place)
+{
+  leave_to = place;
+  boule_error_waits = place != 0;
+}
+
 void boule_leave_c(void)
 {
+  struct place *to = leave_to ? leave_to : entered;
+  leave_to = 0;
   boule_error_waits = 0;
-  jump(entered);
+  jump(to);
 }
 
 #define ENTER(call) \

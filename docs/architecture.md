@@ -850,7 +850,7 @@ extension. A program with the gem installed gets the same files: for engines it 
 - Changed in the gem's files: `types.rb` and `dynamic_library.rb` do not need `File.open` and `File.binread`; `platform.rb` asks `RUBY_PLATFORM`, not
   `RbConfig`; `library.rb` and `variadic.rb` define methods with blocks, because strings of code are compiled in each run; `ffi.rb` has
   nothing about `fork`. Not included: `ffi/tools`, and `types.conf` of platforms on which Boule does not run.
-- Changed in Fiddle, in `fiddle.patch`: `fiddle.rb` does not need `File.open`; `import.rb` defines methods with blocks, and in Windows `ffi_backend.rb` finds `FillConsoleOutputCharacterA` without its `A`, too, as `handle.c` does.
+- Changed in Fiddle, in `fiddle.patch`: `fiddle.rb` does not need `File.open`, nor ask `RUBY_ENGINE`, which is "ruby" in an `extconf.rb`; `import.rb` defines methods with blocks, and in Windows `ffi_backend.rb` finds `FillConsoleOutputCharacterA` without its `A`, too, as `handle.c` does.
 - `FfiCompiler` emits a method for each signature that converts the arguments and calls the function with `calli`. The same signature in
   another place shares it. A struct by value is a .NET struct with the same fields at the same offsets, from which the JIT works out the
   registers.
@@ -1010,10 +1010,17 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
     now the libraries of the system count. Gems from one git repository share its directory, so they are compiled one after the other, and what was there before stays.
     `BOULE_C_EXTENSIONS` tells the programs that it starts which of the two it is, and `CCompiler.native_config` has the settings. mkmf puts options after CRuby's
     headers, and Boule's have to come first, so they are in `CC`. `mkmf.rb` compiles Boule's part (`boule_api.object`) once for each `extconf.rb`; it is linked into the extension and into what `have_func` tries.
+  - **Functions that are not there** are no error when an extension is linked, as in CRuby. `c/missing.c` has those that CRuby's library exports and Boule lacks: each raises a NotImplementedError. They are
+    an archive with an object file for each (`boule_missing.a`), last in `LINK_SO`, so a library that the gem brings along comes first. What `have_func` tries does not get it. `Ext::Builder` finds their messages
+    in the extension, for its warning. After adding one of them to Boule, the script above takes it out.
+  - **Functions of other extensions**, as `sequel_pg` calls those of `pg`. CRuby loads all extensions with `RTLD_GLOBAL`, so each sees the functions of all others, and those of their libraries. Boule loads each for itself, so that the
+    zlib or OpenSSL in one gets in nobody's way. Only when one cannot be loaded because a function is missing, `LoadWithOthers` gives the others `RTLD_GLOBAL` afterwards, and does so with all that come later.
+    An extension prefers its own functions (`-Bsymbolic`), as in CRuby on macOS; in CRuby on Linux, the first extension that was loaded wins.
+    Each extension has its own copy of `c/native.c`, and C# has entered only the first. So then `Wait` tells all of them that an error waits, and where to jump to. Extensions of an older Boule cannot do that, and have to be compiled again.
   - Some gems, such as grpc, have a script for the linker that hides all but `Init_x`. `CCompiler.with_exports` adds what `NativeExtension` looks for, when mkmf writes the makefile.
   - `rake compile` in the repository of a gem: rake-compiler expects x.so or x.bundle. `RT.RequireFile` runs `boule/rake_compiler.rb` after the gem's `rake/baseextensiontask.rb`, so that it asks for x.so.dll.
   - Extensions in Rust: the gem `rb_sys` writes a makefile that starts `cargo`. `RT.RequireFile` runs `boule/rb_sys.rb` after the gem's `rb_sys/mkmf.rb`. It gives cargo a script as the linker, which
-    adds `boule_api.object` to the extension and its functions to the list of those that `rustc` exports: that has only `Init_x`, and Boule would not find the rest.
+    adds `boule_api.object` and `boule_missing.a` to the extension and its functions to the list of those that `rustc` exports: that has only `Init_x`, and Boule would not find the rest.
     The crate `rb-sys` knows the structs of CRuby by heart. With `RB_SYS_STABLE_API_COMPILED_FORCE` it compiles a C file with the macros of the headers instead, and `bindgen` reads the
     functions and types from the headers as well, so both are Boule's.
   - `NativeEnvironment` passes changes of `ENV` on with `setenv`, since .NET keeps a copy of its own and libraries such as libpq read the environment. It starts with the first extension of this kind.

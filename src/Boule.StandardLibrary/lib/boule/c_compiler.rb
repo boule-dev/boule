@@ -229,8 +229,8 @@ module Boule
 
     def complete? = File.file?("#{directory}/rilica/rilica.dll")
 
-    def output(*command)
-      text = IO.popen(command, err: File::NULL, &:read)
+    def output(*command, **options)
+      text = IO.popen(command, err: File::NULL, **options, &:read)
       text if $?.success?
     rescue SystemCallError
       nil
@@ -312,9 +312,9 @@ module Boule
     def link = "#{RbConfig.ruby} --disable-gems #{File.join(__dir__, "link_extension.rb")}"
 
     # What NativeExtension.cs looks for in an extension, besides Init_x
-    NATIVE_EXPORTS = %w[boule_functions boule_start boule_let_wait boule_enter_method boule_enter_block boule_enter_any boule_enter_data]
+    NATIVE_EXPORTS = %w[boule_functions boule_start boule_let_wait boule_enter_method boule_enter_block boule_enter_any boule_enter_data boule_entered boule_wait_for]
 
-    singleton_class.attr_reader :api # the file of compile_api
+    singleton_class.attr_reader :api, :missing # the files of compile_api
 
     # Boule's part of an extension that is machine code: what it calls instead of a library of CRuby. It is linked into each, and into the programs that
     # have_func and the like try. Makes the file in the current directory, where the makefile will be.
@@ -323,7 +323,33 @@ module Boule
       sources = %w[boule native native_api].map { |x| "#{OWN}/#{x}.c" }
       command = [*cc.split, "-r", "-nostdlib", *("-Wl,-keep_private_externs" if macos?), *("-Wl,--allow-multiple-definition" if windows?), "-fPIC", "-O2", "-w", "-DBOULE_NATIVE", *include_options, *sources, "-o", file]
       system(*command) or raise Error, "#{cc} cannot compile Boule's part of an extension"
+      @missing = compile_missing
       @api = file
+    end
+
+    # Functions of CRuby that Boule lacks raise an error. Only the extension gets them, so that have_func does not find them, and only those that nothing else
+    # has: a gem may come with Oniguruma, for example. So this is an archive, and each function is a file of its own in it.
+    def compile_missing
+      archive = File.join(Dir.pwd, "boule_missing.a")
+      first, *functions = File.read("#{OWN}/missing.c").split(/^(?=MISSING\()/)
+      require "etc"
+      require "tmpdir"
+      Dir.mktmpdir do |t|
+        files = functions.each_with_index.map { |function, i| "#{i}.c".tap { |x| File.write(File.join(t, x), first + function) } }
+        groups = files.each_slice((files.size / Etc.nprocessors.to_f).ceil)
+        started = groups.map { |some| Process.spawn(*cc.split, "-fPIC", "-O2", "-w", "-c", *some, chdir: t) }
+        fine = started.map { |pid| Process.wait2(pid)[1].success? }.all?
+        File.delete(archive) if File.exist?(archive)
+        fine &&= system("ar", "rcs", "missing.a", *files.map { |x| x.sub(/c\z/, "o") }, chdir: t)
+        fine or raise Error, "#{cc} cannot compile Boule's part of an extension"
+        File.binwrite(archive, File.binread(File.join(t, "missing.a")))
+      end
+      archive
+    end
+
+    # Those of missing.c that the extensions in a directory have got. Each has its name in the message of its error
+    def missing_functions(directory)
+      Dir.glob("**/*.so.dll", base: directory).flat_map { |x| File.binread(File.join(directory, x)).scan(/Boule's C API has no (\w+)\0/n).flatten }.uniq.sort
     end
 
     # Some gems, such as grpc, tell the linker to export only their Init_x. Boule needs a few more. Makes a file in the current directory, as compile_api does
@@ -347,12 +373,12 @@ module Boule
     def native_headers = windows? ? "#{OWN}/windows" : File.directory?("#{directory}/ruby/native") ? "#{directory}/ruby/native" : "#{directory}/ruby/arch"
 
     # The settings of rbconfig.rb that mkmf needs
-    def config = common_config.merge(native? ? native_config(compile_api) : il_config)
+    def config = common_config.merge(native? ? native_config(compile_api, missing) : il_config)
 
     # mkmf puts all other options after CRuby's headers, but Boule's have to come first: the macros of CRuby read objects that are not there. So they are in CC.
-    def native_config(api)
+    def native_config(api, missing)
       require "shellwords"
-      api = Shellwords.escape(api)
+      api, missing = [api, missing].map { |x| Shellwords.escape(x) }
       own = "-I#{OWN}/include"
       {
         "CC" => "#{cc} #{own}", "CXX" => "#{cxx} #{own}", "CPP" => "#{cc} #{own} -E",
@@ -360,12 +386,15 @@ module Boule
         # Some systems leave out libraries that nothing before them needs. hiredis-client names those of OpenSSL before its own archive
         "LDSHARED" => "$(CC) -shared -Wl,--no-as-needed #{api}", "LDSHAREDXX" => "$(CXX) -shared -Wl,--no-as-needed #{api}",
         "TRY_LINK" => "$(CC) -o conftest $(INCFLAGS) $(CPPFLAGS) $(CFLAGS) $(src) -x none #{api} $(LIBPATH) $(LDFLAGS) $(ARCH_FLAG) $(LOCAL_LIBS) $(LIBS)",
+        # What mkmf has if this is not set, and then the functions that nothing before has
+        "LINK_SO" => "$(LDSHARED) -o $@ $(OBJS) $(LIBPATH) $(DLDFLAGS) $(LOCAL_LIBS) $(LIBS) #{missing}",
         "CCDLFLAGS" => "-fPIC",
         "CFLAGS" => "$(CCDLFLAGS) $(cflags)",
         "CXXFLAGS" => "$(CCDLFLAGS) $(cxxflags)",
         "cxxflags" => "$(optflags) $(debugflags) $(warnflags)",
         "LIBS" => "-lm -lpthread -ldl", # as CRuby's own, some extensions rely on them
-        "DLDFLAGS" => "-Wl,-Bsymbolic -Wl,-z,defs", # what is missing is found now, and not when a program runs
+        # An extension may call functions of another one, which are only found when both are loaded: see NativeExtension.cs. Its own come first
+        "DLDFLAGS" => "-Wl,-Bsymbolic -Wl,-z,lazy",
         "LIBPATHFLAG" => " -L%1$-s",
         "RPATHFLAG" => " -Wl,-rpath,%1$-s",
         "STRIP" => "strip -S -x", # grpc starts it itself
@@ -389,13 +418,13 @@ module Boule
       }
     end
 
-    # Its linker finds what is missing without being asked, and a library calls its own functions
+    # A library calls its own functions
     def macos_config(api)
       {
         "LDSHARED" => "$(CC) -dynamic -bundle #{api}", "LDSHAREDXX" => "$(CXX) -dynamic -bundle #{api}",
         "CCDLFLAGS" => "-fno-common",
         "LIBS" => "-lpthread",
-        "DLDFLAGS" => "",
+        "DLDFLAGS" => "-Wl,-undefined,dynamic_lookup", # as CRuby
         "STRIP" => "strip -A -n",
         "RMDIRS" => "rmdir -p" # it has no option for directories that are not empty, and the makefile does not mind the error
       }

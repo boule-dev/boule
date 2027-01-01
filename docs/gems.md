@@ -75,14 +75,16 @@ If that fails, because of C++, Rust, assembly, a library of the system, or file 
 - **How many**: of 96 popular gems with an extension in C or Rust, 87 gave the same as in CRuby in a few small programs for each, on Linux x64 (2027-01-01). Four work in part: `stackprof` and `datadog` (see profilers
   above; the profiler of `datadog` does not work), `bindex`, whose bindings lack the variables of the code that failed, and `sequel_pg`, which is installed without its extension. Five do not work, see below.
 - **Does not work**: Boule has 1224 of the 1293 public functions of CRuby's C API. Missing are those for debuggers (`byebug`, `binding_of_caller`, `debug_inspector`) and for what the threads of the interpreter do (`vernier`),
-  among others: [the list](c-api.md) says why. `unicorn` is compiled, but needs `fork`.
+  among others: [the list](c-api.md) says why. Such gems are installed with a warning, and calling a missing function is a `NotImplementedError`. `unicorn` is compiled, but needs `fork`.
+- **Extensions that call functions of another extension**, as `sequel_pg` does with `pg` and `numo-linalg` with `numo-narray`, work on Linux and macOS if both are machine code. If the other one is IL, `require` is a LoadError that says how to compile it again:
+  `BOULE_C_EXTENSIONS=native boule gem pristine NAME`. On Windows this is not possible, as in CRuby.
 - **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
 - **IL** does not use libraries of the system, even if they are installed, and no environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
 - **Machine code** uses all of these. It is slower than IL when C and Ruby call each other often, and only fits
   the system that it was compiled on. If C++ or C crashes, so does the program.
 - **`BOULE_C_EXTENSIONS`** set to `il` or `native` allows only one of the two, for `boule gem install` as well as `boule gem pristine NAME`, which compiles again.
 - **A gem that can do without a library**, such as `puma` without OpenSSL, becomes machine code if the system has the library with its development package, and IL without it otherwise.
-- **When it does not work**: a gem that needs other functions, or a library that is not installed, is installed without its extension, with a warning, and `require` says so if the gem does not work without.
+- **When it does not work**: a gem that needs a library that is not installed, for example, is installed without its extension, with a warning, and `require` says so if the gem does not work without.
   After a temporary problem, such as a missing clang, `boule gem pristine NAME` compiles it.
 
 Differences while C code runs:
