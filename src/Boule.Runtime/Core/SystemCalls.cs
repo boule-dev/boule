@@ -138,9 +138,9 @@ static partial class SystemCalls
     public static int Close(int file) => OperatingSystem.IsWindows() ? WindowsCalls.Close(file) : UnixClose(file);
 
     // error numbers that are not the same everywhere
-    public static readonly int Again = mac ? 35 : 11, // EAGAIN
-        NameTooLong = mac ? 63 : OperatingSystem.IsWindows() ? 38 : 36, // ENAMETOOLONG
-        TooManyLinks = mac ? 62 : OperatingSystem.IsWindows() ? 114 : 40; // ELOOP
+    public static readonly int Again = mac ? 35 : OperatingSystem.IsBrowser() ? 6 : 11, // EAGAIN
+        NameTooLong = mac ? 63 : OperatingSystem.IsBrowser() ? 37 : OperatingSystem.IsWindows() ? 38 : 36, // ENAMETOOLONG
+        TooManyLinks = mac ? 62 : OperatingSystem.IsBrowser() ? 32 : OperatingSystem.IsWindows() ? 114 : 40; // ELOOP
 
     // flags of open
     static readonly int closeOnExec = mac ? 0x1000000 : 0x80000; // O_CLOEXEC
@@ -184,6 +184,15 @@ static partial class SystemCalls
     [DllImport("libc", EntryPoint = "dup3", SetLastError = true)]
     static extern int LinuxDupTo(int from, int to, int flags);
 
+    [DllImport("libc", EntryPoint = "boule_fcntl", SetLastError = true)]
+    static extern int BrowserControl(int file, int command, nint argument);
+
+    [DllImport("libc", EntryPoint = "boule_ioctl", SetLastError = true)]
+    static extern int BrowserDeviceControl(int file, nuint request, nint argument);
+
+    [LibraryImport("libc", EntryPoint = "boule_open", SetLastError = true)]
+    private static partial int BrowserOpen([MarshalUsing(typeof(RawText))] string path, int flags, nint mode);
+
     /// <summary>What an error number means.</summary>
     public static string Message(int error) => OperatingSystem.IsWindows() ? WindowsCalls.Message(error) : Marshal.GetPInvokeErrorMessage(error);
 
@@ -191,6 +200,7 @@ static partial class SystemCalls
     public static int Control(int file, int command, nint argument) =>
         OperatingSystem.IsWindows() ? WindowsCalls.Control(file, command, argument)
         : onStack ? MacControl(file, command, 0, 0, 0, 0, 0, 0, argument)
+        : OperatingSystem.IsBrowser() ? BrowserControl(file, command, argument)
         : UnixControl(file, command, argument);
 
     /// <summary>Child processes do not inherit this descriptor from now on.</summary>
@@ -198,12 +208,13 @@ static partial class SystemCalls
 
     /// <summary>ioctl.</summary>
     public static int DeviceControl(int file, nuint request, nint argument) =>
-        onStack ? MacDeviceControl(file, request, 0, 0, 0, 0, 0, 0, argument) : UnixDeviceControl(file, request, argument);
+        onStack ? MacDeviceControl(file, request, 0, 0, 0, 0, 0, 0, argument) : OperatingSystem.IsBrowser() ? BrowserDeviceControl(file, request, argument) : UnixDeviceControl(file, request, argument);
 
     /// <summary>Opens a file so that child processes do not inherit it.</summary>
     public static int Open(string path, int flags, int mode) =>
         OperatingSystem.IsWindows() ? WindowsCalls.Open(path, flags)
         : onStack ? MacOpen(path, flags | closeOnExec, 0, 0, 0, 0, 0, 0, mode)
+        : OperatingSystem.IsBrowser() ? BrowserOpen(path, flags | closeOnExec, mode)
         : UnixOpen(path, flags | closeOnExec, mode);
 
     static readonly Lock starts = new();

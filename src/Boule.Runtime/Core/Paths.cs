@@ -16,7 +16,7 @@ public static partial class RT
         var s = PathArgument(v, convert: convert);
         given = s.Enc;
         // these systems have names in Unicode. On Linux they are only bytes
-        if (!OperatingSystem.IsLinux() && !s.Ascii && s.Enc != REnc.Utf8 && s.Enc != REnc.Binary)
+        if (!ThisSystem.LikeLinux && !s.Ascii && s.Enc != REnc.Utf8 && s.Enc != REnc.Binary)
             s = Converted(s, REnc.Utf8);
         NoteEncoding(s);
         if (shown && s.Enc != given)
@@ -78,7 +78,7 @@ public static partial class RT
 
     /// <summary>A path as the program gave it, from what ToPath made of it.</summary>
     static RString AsGiven(string path, REnc given) =>
-        !OperatingSystem.IsLinux() && given != REnc.Utf8 && given != REnc.Binary && Converted(RawText.ToRuby(path, REnc.Utf8), given) is var s && s.Enc == given ? s
+        !ThisSystem.LikeLinux && given != REnc.Utf8 && given != REnc.Binary && Converted(RawText.ToRuby(path, REnc.Utf8), given) is var s && s.Enc == given ? s
             : RawText.ToRuby(path, given);
 
     /// <summary>A name or value that the system gave, in default_internal if there is one that can write it.</summary>

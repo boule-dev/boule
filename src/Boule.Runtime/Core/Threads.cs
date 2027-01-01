@@ -492,6 +492,9 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     /// </summary>
     /// <param name="deadly">Only another Ruby thread can end this, so if all of them wait like that, it is a deadlock.</param>
     /// <param name="others">It is no deadlock if all threads wait, because the block of a trap could be what this one waits for.</param>
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "usleep")]
+    static extern int BrowserSleep(uint microseconds);
+
     internal void Park(long until, bool deadly, bool others = false)
     {
         lock (gate)
@@ -504,7 +507,15 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
             }
             if (!permit)
             {
-                if (until == Never)
+                if (OperatingSystem.IsBrowser())
+                {
+                    // there are no other threads that could wake it
+                    if (until == Never)
+                        throw Err(CNotImpl, "Boule has only one thread in a browser, which would wait forever here");
+                    while (until - Stopwatch.GetTimestamp() is > 0 and var rest)
+                        BrowserSleep((uint)Math.Clamp(rest * 1000000.0 / Stopwatch.Frequency, 1, 1e9));
+                }
+                else if (until == Never)
                     Monitor.Wait(gate);
                 else if (until - Stopwatch.GetTimestamp() is > 0 and var left)
                     // rounded up, because sleeping less than asked for is wrong

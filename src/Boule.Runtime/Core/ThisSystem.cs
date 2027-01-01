@@ -12,6 +12,9 @@ public static class ThisSystem
     public static readonly bool Musl =
         OperatingSystem.IsLinux() && !NativeLibrary.TryGetExport(NativeLibrary.GetMainProgramHandle(), "gnu_get_libc_version", out _);
 
+    /// <summary>Linux, or the C library of Emscripten, which is made from musl.</summary>
+    public static readonly bool LikeLinux = OperatingSystem.IsLinux() || OperatingSystem.IsBrowser();
+
     /// <summary>BUFSIZ of the C library: how much CRuby reads or writes at once in some places.</summary>
     internal static readonly int BufferSize = Musl ? 1024 : 8192;
 

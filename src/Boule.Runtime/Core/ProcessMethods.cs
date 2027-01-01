@@ -73,7 +73,7 @@ public static partial class RT
     {
         public static readonly (string Name, int Number)[] Signals = NumberedNames(
             OperatingSystem.IsWindows() ? "EXIT:0 INT:2 ILL:4 ABRT:22 FPE:8 KILL:9 SEGV:11 TERM:15"
-            : OperatingSystem.IsLinux()
+            : ThisSystem.LikeLinux
                 ? "EXIT:0 HUP:1 INT:2 QUIT:3 ILL:4 TRAP:5 ABRT:6 IOT:6 FPE:8 KILL:9 BUS:7 SEGV:11 SYS:31 PIPE:13 ALRM:14 TERM:15 URG:23 "
                     + "STOP:19 TSTP:20 CONT:18 CHLD:17 CLD:17 TTIN:21 TTOU:22 IO:29 XCPU:24 XFSZ:25 VTALRM:26 PROF:27 WINCH:28 USR1:10 "
                     + "USR2:12 PWR:30 POLL:29"
@@ -84,7 +84,7 @@ public static partial class RT
 
         public static readonly (string Name, int Number)[] Resources = NumberedNames(
             OperatingSystem.IsWindows() ? ""
-            : OperatingSystem.IsLinux()
+            : ThisSystem.LikeLinux
                 ? "CPU:0 FSIZE:1 DATA:2 STACK:3 CORE:4 RSS:5 NPROC:6 NOFILE:7 MEMLOCK:8 AS:9 SIGPENDING:11 MSGQUEUE:12 NICE:13 "
                     + "RTPRIO:14 RTTIME:15"
             : "CPU:0 FSIZE:1 DATA:2 STACK:3 CORE:4 AS:5 RSS:5 MEMLOCK:6 NPROC:7 NOFILE:8"
@@ -119,7 +119,7 @@ public static partial class RT
     {
         if ((v.O is RSymbol ? Str(v) : TryStr(v)?.ToString()) is { } name)
             return name is "INFINITY" or "SAVED_MAX" or "SAVED_CUR"
-                ? OperatingSystem.IsLinux() ? ulong.MaxValue : long.MaxValue
+                ? ThisSystem.LikeLinux ? ulong.MaxValue : long.MaxValue
                 : throw Err(CArgumentError, "invalid resource value: " + name);
         var n = BI(ToInteger(v));
         return n >= long.MinValue && n <= ulong.MaxValue
@@ -227,7 +227,7 @@ public static partial class RT
 
         foreach (var (name, number) in Numbered.Resources)
             c.K["RLIMIT_" + name] = (long)number;
-        var infinity = Big(OperatingSystem.IsLinux() ? ulong.MaxValue : long.MaxValue);
+        var infinity = Big(ThisSystem.LikeLinux ? ulong.MaxValue : long.MaxValue);
         foreach (var name in OperatingSystem.IsWindows() ? [] : new[] { "RLIM_INFINITY", "RLIM_SAVED_CUR", "RLIM_SAVED_MAX" })
             c.K[name] = infinity;
         D1(p, "getrlimit", (s, a) =>

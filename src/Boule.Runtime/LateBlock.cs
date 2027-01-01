@@ -45,7 +45,7 @@ public sealed class SavedBlock(string name, RuntimeTypeHandle anchor) : LateBloc
     static Assembly Unpack(Assembly dll)
     {
         var bytes = new MemoryStream();
-        using (var packed = new BrotliStream(dll.GetManifestResourceStream(ResourceName), CompressionMode.Decompress))
+        using (var packed = OperatingSystem.IsBrowser() ? dll.GetManifestResourceStream(ResourceName) : new BrotliStream(dll.GetManifestResourceStream(ResourceName), CompressionMode.Decompress))
             packed.CopyTo(bytes);
         bytes.Position = 0;
         // there it finds the DLL, whose classes it uses

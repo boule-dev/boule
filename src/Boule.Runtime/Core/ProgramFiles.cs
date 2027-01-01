@@ -98,7 +98,7 @@ public static partial class ProgramFiles
     static string InMemory(string name, byte[] bytes)
     {
         const uint closeOnExec = 1; // MFD_CLOEXEC
-        if (!OperatingSystem.IsLinux() || MakeInMemory(name, closeOnExec) is not (>= 0 and var number))
+        if (!ThisSystem.LikeLinux || MakeInMemory(name, closeOnExec) is not (>= 0 and var number))
             return null;
         // It stays open: the system compares names, and would take a library with the same number for this one
         var path = $"/proc/self/fd/{number}";

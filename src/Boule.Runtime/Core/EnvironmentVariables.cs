@@ -122,6 +122,7 @@ static unsafe class EnvironmentVariables
         Environment.GetEnvironmentVariables(); // .NET makes its own copy now
         byte** variables =
             OperatingSystem.IsMacOS() ? *_NSGetEnviron()
+            : OperatingSystem.IsBrowser() ? null
             : NativeLibrary.TryGetExport(NativeLibrary.GetMainProgramHandle(), "environ", out var environ) ? *(byte***)environ
             : null;
         if (variables == null)

@@ -114,7 +114,7 @@ public static partial class RT
         {
             var path = Files("@ rb_dir_getwd", CurrentDirectory);
             var e = FileNameEncoding == REnc.Ascii ? REnc.Binary : FileNameEncoding;
-            return OperatingSystem.IsLinux() ? RawText.ToRuby(path, e) : PathIn(path, REnc.Utf8, e);
+            return ThisSystem.LikeLinux ? RawText.ToRuby(path, e) : PathIn(path, REnc.Utf8, e);
         });
         DA(d, "home", 0, 1, (s, b, a) =>
             RawText.ToRuby(
@@ -170,8 +170,8 @@ public static partial class RT
                 var e = pattern.Enc == REnc.Ascii ? FileNameEncoding : pattern.Enc;
                 if (e == REnc.Ascii)
                     e = REnc.Binary;
-                foreach (var path in Glob.Find(ToPath(pattern, out _, convert: false), OperatingSystem.IsLinux() ? e : REnc.Utf8, flags, from, Truthy(a[3])))
-                    found.Add(OperatingSystem.IsLinux() ? FromSystem(path, e) : PathIn(path, REnc.Utf8, DefaultInternal ?? e));
+                foreach (var path in Glob.Find(ToPath(pattern, out _, convert: false), ThisSystem.LikeLinux ? e : REnc.Utf8, flags, from, Truthy(a[3])))
+                    found.Add(ThisSystem.LikeLinux ? FromSystem(path, e) : PathIn(path, REnc.Utf8, DefaultInternal ?? e));
             }
             return new RArray([.. found]);
         });

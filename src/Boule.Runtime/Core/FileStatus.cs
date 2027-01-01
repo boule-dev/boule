@@ -241,7 +241,7 @@ public sealed unsafe partial class FileStatus
 
     /// <summary>The same, but only for what really is a file of the system.</summary>
     internal static FileStatus OnDisk(string path, bool follow) =>
-        OperatingSystem.IsLinux()
+        ThisSystem.LikeLinux
             ? OfLinux(path, follow)
             : OperatingSystem.IsMacOS() ? OfMac(path, follow)
             : OfWindows(path, follow);

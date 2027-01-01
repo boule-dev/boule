@@ -3820,6 +3820,13 @@ public static partial class RT
     [CompiledCode(1)]
     public static unsafe void Chk()
     {
+        if (OperatingSystem.IsBrowser())
+        {
+            if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                throw Err(CSystemStackError, "stack level too deep");
+            Poll();
+            return;
+        }
         byte b;
         // The first test is for the main thread, which then need not read a [ThreadStatic]
         if ((nuint)(mainTop - (nint)(&b)) >= mainSize && (nint)(&b) < lim)
@@ -3833,6 +3840,14 @@ public static partial class RT
     [CompiledCode]
     public static unsafe bool StackIsFull()
     {
+        if (OperatingSystem.IsBrowser())
+        {
+            Poll();
+            if (RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                return false;
+            Fail(Err(CSystemStackError, "stack level too deep"));
+            return true;
+        }
         byte b;
         if ((nuint)(mainTop - (nint)(&b)) >= mainSize && (nint)(&b) < lim && !MayGoOn())
             return true;
@@ -3870,6 +3885,8 @@ public static partial class RT
     internal static unsafe bool HasRoom()
     {
         const int needed = 128 << 10;
+        if (OperatingSystem.IsBrowser())
+            return RuntimeHelpers.TryEnsureSufficientExecutionStack();
         byte b;
         var at = (nint)(&b);
         return (nuint)(mainTop - at) < mainMost ? (nuint)(mainTop - at) + needed < (fullAt != 0 ? fullAt : mainMost)

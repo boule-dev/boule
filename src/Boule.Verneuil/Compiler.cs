@@ -531,6 +531,11 @@ public sealed class Compiler
         var bytes = new MemoryStream();
         // for a program, the smallest size would take longer than everything else together
         var level = library ? System.IO.Compression.CompressionLevel.SmallestSize : System.IO.Compression.CompressionLevel.Fastest;
+        if (Environment.GetEnvironmentVariable("BOULE_FOR_BROWSER") != null)
+        {
+            AssemblyWriter.Write((PersistedAssemblyBuilder)assembly, bytes, name, pdb, publicReferences: true);
+            return bytes.ToArray();
+        }
         using (var packed = new System.IO.Compression.BrotliStream(bytes, level))
             AssemblyWriter.Write((PersistedAssemblyBuilder)assembly, packed, name, pdb, publicReferences: true);
         return bytes.ToArray();

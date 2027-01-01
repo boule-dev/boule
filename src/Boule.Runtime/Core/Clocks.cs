@@ -35,7 +35,7 @@ public static partial class RT
             ("UPTIME_RAW", 8),
             ("UPTIME_RAW_APPROX", 9),
         ]
-        : OperatingSystem.IsLinux()
+        : ThisSystem.LikeLinux
         ?
         [
             ("REALTIME", RealTime),

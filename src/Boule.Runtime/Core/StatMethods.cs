@@ -315,7 +315,7 @@ public static partial class RT
     /// <summary>A C mode_t, which is a short on macOS and an int on Windows, where a long is not longer.</summary>
     static uint ToMode(Value v)
     {
-        if (OperatingSystem.IsLinux())
+        if (ThisSystem.LikeLinux)
             return ToUInt(v);
         long n = ToLong(v);
         if (OperatingSystem.IsWindows())

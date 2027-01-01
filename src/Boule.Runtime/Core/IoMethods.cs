@@ -222,7 +222,7 @@ public static partial class RT
         var (enc, outside) = EncodingsFor(mode.External, mode.Internal, mode.Marked);
         CheckNewlines(reads, mode.Binary, enc, outside);
         const int temporary = 0x400000; // the bit of TMPFILE that DIRECTORY does not have: a file without a name
-        var name = OperatingSystem.IsLinux() && (flags & temporary) != 0 ? null : path;
+        var name = ThisSystem.LikeLinux && (flags & temporary) != 0 ? null : path;
         return Prepare(new IoFile(OpenFile(path, flags, permissions), name) { AppendsLast = (flags & Append) != 0, Flags = flags }, mode, enc, outside);
     }
 

@@ -167,7 +167,7 @@ public static partial class RT
         Set("setegid", 1, true, a => NativeIds.setegid(a[0]));
         Set("setreuid", 2, false, a => NativeIds.setreuid(a[0], a[1]));
         Set("setregid", 2, true, a => NativeIds.setregid(a[0], a[1]));
-        bool saves = OperatingSystem.IsLinux(); // macOS does not let programs see or set the saved ones
+        bool saves = ThisSystem.LikeLinux; // macOS does not let programs see or set the saved ones
         string[] others = ["setruid", "setrgid", "issetugid"];
         foreach (var name in saves ? others : ["setresuid", "setresgid"])
         {

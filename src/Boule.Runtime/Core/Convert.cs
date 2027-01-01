@@ -151,7 +151,7 @@ public static partial class RT
     /// <summary>A place in a file. That is a long long in C on macOS and Windows, for which CRuby has other errors.</summary>
     static long ToOffset(Value v)
     {
-        if (OperatingSystem.IsLinux() || v.O == null || v.IsFlo)
+        if (ThisSystem.LikeLinux || v.O == null || v.IsFlo)
             return ToLong(v);
         if (v.IsNil || v.O is RString || v.O == TrueO || v.O == FalseO)
             throw Err(CTypeError, "no implicit conversion from " + (v.IsNil ? "nil" : v.O is RString ? "string" : "boolean"));

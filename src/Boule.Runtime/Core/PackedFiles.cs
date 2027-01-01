@@ -165,7 +165,7 @@ public static partial class PackedFiles
     static Descriptor OpenEmpty(string detail)
     {
         const uint closeOnExec = 1; // MFD_CLOEXEC
-        if (OperatingSystem.IsLinux() && MakeInMemory([.. "ruby\0"u8], closeOnExec) is >= 0 and var number)
+        if (ThisSystem.LikeLinux && MakeInMemory([.. "ruby\0"u8], closeOnExec) is >= 0 and var number)
             return new(number, true);
         // TMPDIR may say something that is not there
         string[] places = OperatingSystem.IsWindows() ? [Path.GetTempPath()] : [Path.GetTempPath(), "/tmp"];

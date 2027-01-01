@@ -24,6 +24,9 @@ static unsafe class WindowsConsole
     {
         public short X,
             Y;
+
+        /// <summary>As one number: how the system takes it by value.</summary>
+        public readonly int Packed => (ushort)X | Y << 16;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -137,13 +140,13 @@ static unsafe class WindowsConsole
     static extern int GetConsoleScreenBufferInfo(nint console, out Screen screen);
 
     [DllImport("kernel32", SetLastError = true)]
-    static extern int SetConsoleScreenBufferSize(nint console, Place size);
+    static extern int SetConsoleScreenBufferSize(nint console, int size);
 
     [DllImport("kernel32", SetLastError = true)]
     static extern int SetConsoleWindowInfo(nint console, int absolute, in Area window);
 
     [DllImport("kernel32", SetLastError = true)]
-    static extern int SetConsoleCursorPosition(nint console, Place cursor);
+    static extern int SetConsoleCursorPosition(nint console, int cursor);
 
     [DllImport("kernel32", SetLastError = true)]
     static extern int GetConsoleCursorInfo(nint console, out CursorLook look);
@@ -152,13 +155,13 @@ static unsafe class WindowsConsole
     static extern int SetConsoleCursorInfo(nint console, in CursorLook look);
 
     [DllImport("kernel32", SetLastError = true)]
-    static extern int FillConsoleOutputAttribute(nint console, ushort colors, uint count, Place from, out uint written);
+    static extern int FillConsoleOutputAttribute(nint console, ushort colors, uint count, int from, out uint written);
 
     [DllImport("kernel32", SetLastError = true)]
-    static extern int FillConsoleOutputCharacterW(nint console, char character, uint count, Place from, out uint written);
+    static extern int FillConsoleOutputCharacterW(nint console, char character, uint count, int from, out uint written);
 
     [DllImport("kernel32", SetLastError = true)]
-    static extern int ScrollConsoleScreenBufferW(nint console, in Area moved, nint clip, Place to, in Cell fill);
+    static extern int ScrollConsoleScreenBufferW(nint console, in Area moved, nint clip, int to, in Cell fill);
 
     [DllImport("kernel32")]
     static extern nint GetStdHandle(int which);
@@ -378,7 +381,7 @@ static unsafe class WindowsConsole
 
     public static int GetScreen(nint console, out Screen screen) => Result(GetConsoleScreenBufferInfo(console, out screen));
 
-    public static int MoveTo(nint console, Place cursor) => Result(SetConsoleCursorPosition(console, cursor));
+    public static int MoveTo(nint console, Place cursor) => Result(SetConsoleCursorPosition(console, cursor.Packed));
 
     public static int ShowCursor(nint console, bool on)
     {
@@ -390,8 +393,8 @@ static unsafe class WindowsConsole
 
     public static void Clear(nint console, in Screen screen, Place from, int count)
     {
-        FillConsoleOutputAttribute(console, screen.Colors, (uint)count, from, out _);
-        FillConsoleOutputCharacterW(console, ' ', (uint)count, from, out _);
+        FillConsoleOutputAttribute(console, screen.Colors, (uint)count, from.Packed, out _);
+        FillConsoleOutputCharacterW(console, ' ', (uint)count, from.Packed, out _);
     }
 
     /// <summary>Moves the lines up, or down if the number is negative.</summary>
@@ -407,7 +410,7 @@ static unsafe class WindowsConsole
             Bottom = (short)(screen.Rows - 1 + Math.Min(lines, 0)),
         };
         var fill = new Cell { Character = ' ', Colors = screen.Colors };
-        ScrollConsoleScreenBufferW(console, moved, 0, new() { Y = (short)Math.Max(-lines, 0) }, fill);
+        ScrollConsoleScreenBufferW(console, moved, 0, new Place { Y = (short)Math.Max(-lines, 0) }.Packed, fill);
         return 0;
     }
 
@@ -426,7 +429,7 @@ static unsafe class WindowsConsole
         if (now.Size.Y < rows)
             now.Size.Y = (short)rows;
         failed = "SetConsoleScreenBufferInfo"; // as CRuby calls it
-        if (SetConsoleScreenBufferSize(console, now.Size) == 0)
+        if (SetConsoleScreenBufferSize(console, now.Size.Packed) == 0)
             return Error();
         failed = nameof(GetConsoleScreenBufferInfo);
         error = GetScreen(console, out now);
@@ -434,7 +437,7 @@ static unsafe class WindowsConsole
             return error;
         if (rows <= 0 || columns <= 0 || rows > now.Largest.Y || columns > now.Largest.X)
         {
-            SetConsoleScreenBufferSize(console, oldSize);
+            SetConsoleScreenBufferSize(console, oldSize.Packed);
             SetConsoleWindowInfo(console, 1, oldWindow);
             failed = null;
             return 22; // EINVAL
@@ -462,11 +465,11 @@ static unsafe class WindowsConsole
         if (SetConsoleWindowInfo(console, 1, window) == 0)
         {
             error = Error();
-            SetConsoleScreenBufferSize(console, oldSize);
+            SetConsoleScreenBufferSize(console, oldSize.Packed);
             return error;
         }
         failed = "SetConsoleScreenBufferInfo";
-        if ((now.Size.Y < oldSize.Y || now.Size.X < oldSize.X) && SetConsoleScreenBufferSize(console, now.Size) == 0)
+        if ((now.Size.Y < oldSize.Y || now.Size.X < oldSize.X) && SetConsoleScreenBufferSize(console, now.Size.Packed) == 0)
             return Error();
         failed = nameof(SetConsoleWindowInfo);
         return Result(SetConsoleWindowInfo(console, 1, window));

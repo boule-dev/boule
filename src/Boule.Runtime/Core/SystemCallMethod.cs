@@ -11,7 +11,7 @@ public static partial class RT
     static void DefineSystemCall()
     {
         const int most = 6; // what Linux takes
-        if (!OperatingSystem.IsLinux())
+        if (!ThisSystem.LikeLinux)
         {
             DN(CKernel, "syscall", (s, b, a) => throw Err(CNotImpl, "syscall() function is unimplemented on this machine"));
             CKernel.M["syscall"].Unimplemented = true;

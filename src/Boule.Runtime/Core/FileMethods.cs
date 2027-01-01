@@ -43,7 +43,7 @@ public static partial class RT
         io.K["SEEK_SET"] = 0L;
         io.K["SEEK_CUR"] = 1L;
         io.K["SEEK_END"] = 2L;
-        if (OperatingSystem.IsLinux())
+        if (ThisSystem.LikeLinux)
             (io.K["SEEK_DATA"], io.K["SEEK_HOLE"]) = (3L, 4L);
         else if (OperatingSystem.IsMacOS())
             (io.K["SEEK_DATA"], io.K["SEEK_HOLE"]) = (4L, 3L);
@@ -75,7 +75,7 @@ public static partial class RT
             }
         )
             constants.K[n] = (long)v;
-        if (OperatingSystem.IsLinux())
+        if (ThisSystem.LikeLinux)
         {
             // these go to open(2) as they are; three depend on the processor
             bool arm = RuntimeInformation.ProcessArchitecture is Architecture.Arm64 or Architecture.Arm;

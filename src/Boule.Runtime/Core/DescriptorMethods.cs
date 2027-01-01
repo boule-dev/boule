@@ -278,7 +278,7 @@ public static partial class RT
             var f = OpenFileOf(s);
             long offset = a.Length > 1 && !a[1].IsNil ? ToLong(a[1]) : 0,
                 length = a.Length > 2 && !a[2].IsNil ? ToLong(a[2]) : 0;
-            if (OperatingSystem.IsLinux() && WithHandle(f, handle => UnixAdvise(handle, offset, length, number)) is not (0 or 38) and var error) // ENOSYS
+            if (ThisSystem.LikeLinux && WithHandle(f, handle => UnixAdvise(handle, offset, length, number)) is not (0 or 38) and var error) // ENOSYS
                 throw SystemError(error, $"- {f.Path} ({offset}, {length}, {advice.Name})");
             return Nil;
         });

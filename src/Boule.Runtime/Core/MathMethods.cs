@@ -116,7 +116,7 @@ public static partial class RT
     {
         double r = Math.Cbrt(x);
         // glibc's is not exact enough
-        return OperatingSystem.IsLinux() && double.IsFinite(r) && r != 0 ? (2 * r + x / r / r) / 3 : r;
+        return ThisSystem.LikeLinux && double.IsFinite(r) && r != 0 ? (2 * r + x / r / r) / 3 : r;
     }
 
     static Value SquareRoot(Value v)

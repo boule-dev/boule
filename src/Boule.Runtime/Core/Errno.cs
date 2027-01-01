@@ -26,6 +26,10 @@ public static partial class RT
         """;
 
     /// <summary>The same for macOS.</summary>
+    const string BrowserErrnoNames = """
+        0:NOERROR 63:EPERM 44:ENOENT 71:ESRCH 27:EINTR 29:EIO 60:ENXIO 1:E2BIG 45:ENOEXEC 8:EBADF 12:ECHILD 6:EAGAIN/EWOULDBLOCK 48:ENOMEM 2:EACCES 21:EFAULT 105:ENOTBLK 10:EBUSY 20:EEXIST 75:EXDEV 43:ENODEV 54:ENOTDIR 31:EISDIR 28:EINVAL 41:ENFILE 33:EMFILE 59:ENOTTY 74:ETXTBSY 22:EFBIG 51:ENOSPC 70:ESPIPE 69:EROFS 34:EMLINK 64:EPIPE 18:EDOM 68:ERANGE 16:EDEADLK/EDEADLOCK 37:ENAMETOOLONG 46:ENOLCK 52:ENOSYS 55:ENOTEMPTY 32:ELOOP 49:ENOMSG 24:EIDRM 106:ECHRNG 156:EL2NSYNC 107:EL3HLT 108:EL3RST 109:ELNRNG 110:EUNATCH 111:ENOCSI 112:EL2HLT 113:EBADE 114:EBADR 115:EXFULL 104:ENOANO 103:EBADRQC 102:EBADSLT 101:EBFONT 100:ENOSTR 116:ENODATA 117:ETIME 118:ENOSR 119:ENONET 120:ENOPKG 121:EREMOTE 47:ENOLINK 122:EADV 123:ESRMNT 124:ECOMM 65:EPROTO 36:EMULTIHOP 125:EDOTDOT 9:EBADMSG 61:EOVERFLOW 126:ENOTUNIQ 127:EBADFD 128:EREMCHG 129:ELIBACC 130:ELIBBAD 131:ELIBSCN 132:ELIBMAX 133:ELIBEXEC 25:EILSEQ 134:ERESTART 135:ESTRPIPE 136:EUSERS 57:ENOTSOCK 17:EDESTADDRREQ 35:EMSGSIZE 67:EPROTOTYPE 50:ENOPROTOOPT 66:EPROTONOSUPPORT 137:ESOCKTNOSUPPORT 138:ENOTSUP/EOPNOTSUPP 139:EPFNOSUPPORT 5:EAFNOSUPPORT 3:EADDRINUSE 4:EADDRNOTAVAIL 38:ENETDOWN 40:ENETUNREACH 39:ENETRESET 13:ECONNABORTED 15:ECONNRESET 42:ENOBUFS 30:EISCONN 53:ENOTCONN 140:ESHUTDOWN 141:ETOOMANYREFS 73:ETIMEDOUT 14:ECONNREFUSED 142:EHOSTDOWN 23:EHOSTUNREACH 7:EALREADY 26:EINPROGRESS 72:ESTALE 143:EUCLEAN 144:ENOTNAM 145:ENAVAIL 146:EISNAM 147:EREMOTEIO 19:EDQUOT 148:ENOMEDIUM 149:EMEDIUMTYPE 11:ECANCELED 150:ENOKEY 151:EKEYEXPIRED 152:EKEYREVOKED 153:EKEYREJECTED 62:EOWNERDEAD 56:ENOTRECOVERABLE 154:ERFKILL 155:EHWPOISON
+        """;
+
     const string MacErrnoNames = """
         0:NOERROR 1:EPERM 2:ENOENT 3:ESRCH 4:EINTR 5:EIO 6:ENXIO 7:E2BIG 8:ENOEXEC 9:EBADF 10:ECHILD 11:EDEADLK
         12:ENOMEM 13:EACCES 14:EFAULT 15:ENOTBLK 16:EBUSY 17:EEXIST 18:EXDEV 19:ENODEV 20:ENOTDIR 21:EISDIR 22:EINVAL
@@ -71,7 +75,7 @@ public static partial class RT
         errnoClasses.Clear();
         var errno = Cl("Errno", null, true);
         var sys = Cl("SystemCallError", CStandardError);
-        foreach (var entry in (OperatingSystem.IsMacOS() ? MacErrnoNames : OperatingSystem.IsWindows() ? WindowsErrnoNames : ErrnoNames).Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var entry in (OperatingSystem.IsMacOS() ? MacErrnoNames : OperatingSystem.IsBrowser() ? BrowserErrnoNames : OperatingSystem.IsWindows() ? WindowsErrnoNames : ErrnoNames).Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = entry.Split(':');
             long number = long.Parse(parts[0]);
@@ -87,7 +91,7 @@ public static partial class RT
         foreach (var n in ForeignErrnoNames.Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
             if (!errno.K.ContainsKey(n))
                 errno.K[n] = errnoClasses[0];
-        if (!OperatingSystem.IsLinux())
+        if (!ThisSystem.LikeLinux)
             foreach (var entry in ErrnoNames.Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
                 foreach (var n in entry[(entry.IndexOf(':') + 1)..].Split('/'))
                     if (!errno.K.ContainsKey(n))
@@ -164,7 +168,7 @@ public static partial class RT
     /// <summary>For code in C, which has the error numbers of Linux on every system: the exception for one.</summary>
     internal static Value LinuxError(int number, Value message)
     {
-        if (OperatingSystem.IsLinux())
+        if (ThisSystem.LikeLinux)
             return Send(CObject.K["SystemCallError"], "new", message, number);
         linuxErrors ??= ErrnoNames.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Select(e => e.Split(':', '/')).ToDictionary(e => int.Parse(e[0]), e => e[1]);
         return linuxErrors.TryGetValue(number, out var name) ? Send(((RClass)CObject.K["Errno"].O).K[name], "new", message) : Send(CObject.K["SystemCallError"], "new", message);
@@ -177,7 +181,7 @@ public static partial class RT
         e switch
         {
             System.ComponentModel.Win32Exception known when OperatingSystem.IsWindows() => FromWindows(known.NativeErrorCode),
-            FileNotFoundException or DirectoryNotFoundException or ArgumentException => 2, // ENOENT; the argument is an empty name
+            FileNotFoundException or DirectoryNotFoundException or ArgumentException => OperatingSystem.IsBrowser() ? 44 : 2, // ENOENT; the argument is an empty name
             PathTooLongException => SystemCalls.NameTooLong,
             IOException { HResult: > 0 } => e.HResult,
             UnauthorizedAccessException => e.InnerException is IOException { HResult: > 0 } cause ? cause.HResult : 13, // EACCES
