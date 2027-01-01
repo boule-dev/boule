@@ -142,7 +142,7 @@ sealed class Glob
             bool directory = IsDirectory(On(to));
             // nothing between two slashes stays as it is
             if (directory || next.Contains(parts.Length) && !wantsDirectory && IsThere(On(to)))
-                Search(WithNameOnDisk(to, before.Length), true, next, directory, deeper);
+                Search(AsksForName(parts[group.First()].Text) ? WithNameOnDisk(to, before.Length) : to, true, next, directory, deeper);
         }
     }
 
@@ -150,22 +150,33 @@ sealed class Glob
 
     /// <summary>
     /// Gives the last part of a path that exists the name that it has on the disk, where that can be another one: with other upper and lower case, and on
-    /// Windows a long one for a short one such as RUNNER~1. CRuby asks for it on the same conditions.
+    /// Windows a long one for a short one such as RUNNER~1.
     /// </summary>
     /// <param name="start">Where the last part starts.</param>
     string WithNameOnDisk(string path, int start)
     {
-        var name = path.AsSpan(start);
         if (OperatingSystem.IsWindows())
         {
-            if (start == 0 && name.Length > 1 && name[1] == ':')
+            if (start == 0 && path.Length > 1 && path[1] == ':')
                 start = 2; // a drive
             return path.AsSpan(start).ContainsAnyExcept('.') && WindowsPaths.NameOnDisk(On(path)) is { } known ? path[..start] + known : path;
         }
-        return OperatingSystem.IsMacOS() && name.ContainsAny(letters) && UnixFiles.NameOnMac(On(path)) is { } real ? path[..start] + real : path;
+        return OperatingSystem.IsMacOS() && UnixFiles.NameOnMac(On(path)) is { } real ? path[..start] + real : path;
     }
 
-    static readonly System.Buffers.SearchValues<char> letters = System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+    /// <summary>
+    /// Whether CRuby asks for the name on the disk of a part without magic. On macOS the part needs a letter, on Windows anything but a dot,
+    /// and what comes after a backslash does not count: \a stays a if the file is called A.
+    /// </summary>
+    bool AsksForName(ReadOnlySpan<uint> text)
+    {
+        for (int i = 0; i < text.Length; i++)
+            if (text[i] == '\\' && Escapes)
+                i++;
+            else if (OperatingSystem.IsWindows() ? text[i] != '.' : text[i] < 0x80 && char.IsAsciiLetter((char)text[i]))
+                return true;
+        return false;
+    }
 
     static bool IsDirectory(string path) => FileStatus.Of(path).Kind == FileStatus.Folder;
 
