@@ -1195,6 +1195,8 @@ sealed class Stepper(StepPlan plan, Env around) : StepFrame(plan.Info)
             At = x.Line == whole.Line ? whole.Id : x.Id;
             parts.Add(RT.NeedsText(v) ? RT.OrThrow(RT.PartOrFail(v)) : v);
         }
+        if (!ofRegexp)
+            At = whole.Id; // for an error that they do not fit together
         return [.. parts];
     }
 
