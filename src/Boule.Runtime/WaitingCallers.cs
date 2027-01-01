@@ -19,23 +19,14 @@ sealed class CallStack(StackTrace running, List<WaitingCallers.Places> waiting, 
     internal bool Waits => waiting != null;
     internal List<Exception> Waiting => traces ??= waiting.ConvertAll(x => WaitingCallers.Trace([.. x.All]));
 
-    /// <param name="few">Most who ask want only the first lines, so the others are looked up when it comes to them.</param>
-    internal IEnumerable<StackFrame> Frames(bool few)
-    {
-        const int first = 16;
-        if (running != null || !few || places.Length <= first)
-            return (running ??= WaitingCallers.Resolved(places)).GetFrames();
-        return Parts();
+    internal IEnumerable<StackFrame> Frames => running?.GetFrames() ?? Known();
 
-        IEnumerable<StackFrame> Parts()
-        {
-            for (int at = 0, size = first, next; at < places.Length; at = next, size *= 2)
-            {
-                next = Math.Min(at + size, places.Length);
-                foreach (var f in WaitingCallers.Resolved(places[at..next]).GetFrames())
-                    yield return f;
-            }
-        }
+    // One by one, as most who ask want only the first lines
+    IEnumerable<StackFrame> Known()
+    {
+        foreach (var x in places)
+            if (StackWalk.Frame(x) is { } f)
+                yield return f;
     }
 
     /// <summary>The bodies in it that run step by step, which .NET knows nothing about. Innermost first.</summary>

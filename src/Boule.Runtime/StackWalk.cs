@@ -274,6 +274,11 @@ static unsafe class StackWalk
             IsMethod(a, b) && b.GetNativeOffset() - a.GetNativeOffset() is 0 or 1 && a.GetILOffset() == b.GetILOffset();
     }
 
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<nint, StackFrame> frames = new();
+
+    /// <summary>The method at an address that Addresses gave, or null if it is one that no StackTrace shows. Its code is never freed, so each is looked up once.</summary>
+    internal static StackFrame Frame(nint address) => frames.GetOrAdd(address, static x => WaitingCallers.Resolved([x]).GetFrame(0));
+
     // A table of addresses. It only grows, as there are only so many calls in the code of a program
     sealed class Table(int size)
     {

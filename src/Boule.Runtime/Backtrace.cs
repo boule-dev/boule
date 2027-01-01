@@ -543,7 +543,7 @@ public static class Backtrace
             steps = 0;
         bool seam = false,
             inPiece = false; // then the next frame of the same body is what called the piece
-        foreach (var f in !stack.Waits ? stack.Frames(oneByOne) : WithWaiting())
+        foreach (var f in !stack.Waits ? stack.Frames : WithWaiting())
         {
             if (oneByOne && r.Count > 0)
             {
@@ -607,7 +607,7 @@ public static class Backtrace
 
         IEnumerable<StackFrame> WithWaiting()
         {
-            foreach (var f in stack.Frames(oneByOne))
+            foreach (var f in stack.Frames)
             {
                 yield return f;
                 if (dispatchers < stack.Waiting.Count && WaitingCallers.IsDispatcher(f.GetMethod()))
