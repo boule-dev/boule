@@ -1,4 +1,4 @@
-<!-- outside this repository: <Project Sdk="Boule.Sdk/0.1.0-preview.3"> and no imports -->
+<!-- outside this repository: <Project Sdk="Boule.Sdk/0.1.0-preview.4"> and no imports -->
 <Project>
   <Import Project="../../../eng/Ruby.props" />
   <Import Project="../../../src/Boule.Sdk/Sdk/Sdk.targets" />
