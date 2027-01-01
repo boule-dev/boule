@@ -5810,6 +5810,90 @@ public static partial class RT
         return StrCatOrFail([a, b, c, d]);
     }
 
+    /// <summary>The length of four parts, or more than MostJoined if one needs its to_s.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static long LengthOfParts(Value a, Value b, Value c, Value d) =>
+        NeedsText(a) || NeedsText(b) || NeedsText(c) || NeedsText(d)
+            ? MostJoined + 1
+            : RString.PartLength(a) + RString.PartLength(b) + RString.PartLength(c) + RString.PartLength(d);
+
+    /// <summary>RString.PutPart for four.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static int PutParts(byte[] all, int at, Value a, Value b, Value c, Value d, ref byte number)
+    {
+        at = RString.PutPart(all, at, a, ref number);
+        at = RString.PutPart(all, at, b, ref number);
+        at = RString.PutPart(all, at, c, ref number);
+        return RString.PutPart(all, at, d, ref number);
+    }
+
+    /// <summary>The same for five.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value StrCat5OrFail(Value a, Value b, Value c, Value d, Value e)
+    {
+        if (!NeedsText(e) && LengthOfParts(a, b, c, d) + RString.PartLength(e) is var length and <= MostJoined)
+        {
+            var all = new byte[length];
+            byte number = REnc.Ascii.Number;
+            int at = PutParts(all, 0, a, b, c, d, ref number);
+            at = RString.PutPart(all, at, e, ref number);
+            if (RString.OfParts(all, at, number) is { } joined)
+                return joined;
+        }
+        return StrCatOrFail([a, b, c, d, e]);
+    }
+
+    /// <summary>The same for six.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value StrCat6OrFail(Value a, Value b, Value c, Value d, Value e, Value f)
+    {
+        if (!(NeedsText(e) || NeedsText(f)) && LengthOfParts(a, b, c, d) + RString.PartLength(e) + RString.PartLength(f) is var length and <= MostJoined)
+        {
+            var all = new byte[length];
+            byte number = REnc.Ascii.Number;
+            int at = PutParts(all, 0, a, b, c, d, ref number);
+            at = RString.PutPart(all, at, e, ref number);
+            at = RString.PutPart(all, at, f, ref number);
+            if (RString.OfParts(all, at, number) is { } joined)
+                return joined;
+        }
+        return StrCatOrFail([a, b, c, d, e, f]);
+    }
+
+    /// <summary>The same for seven.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value StrCat7OrFail(Value a, Value b, Value c, Value d, Value e, Value f, Value g)
+    {
+        if (!(NeedsText(e) || NeedsText(f) || NeedsText(g)) && LengthOfParts(a, b, c, d) + RString.PartLength(e) + RString.PartLength(f) + RString.PartLength(g) is var length and <= MostJoined)
+        {
+            var all = new byte[length];
+            byte number = REnc.Ascii.Number;
+            int at = PutParts(all, 0, a, b, c, d, ref number);
+            at = RString.PutPart(all, at, e, ref number);
+            at = RString.PutPart(all, at, f, ref number);
+            at = RString.PutPart(all, at, g, ref number);
+            if (RString.OfParts(all, at, number) is { } joined)
+                return joined;
+        }
+        return StrCatOrFail([a, b, c, d, e, f, g]);
+    }
+
+    /// <summary>The same for eight.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value StrCat8OrFail(Value a, Value b, Value c, Value d, Value e, Value f, Value g, Value h)
+    {
+        if (LengthOfParts(a, b, c, d) + LengthOfParts(e, f, g, h) is var length and <= MostJoined)
+        {
+            var all = new byte[length];
+            byte number = REnc.Ascii.Number;
+            int at = PutParts(all, 0, a, b, c, d, ref number);
+            at = PutParts(all, at, e, f, g, h, ref number);
+            if (RString.OfParts(all, at, number) is { } joined)
+                return joined;
+        }
+        return StrCatOrFail([a, b, c, d, e, f, g, h]);
+    }
+
     [CompiledCode(1)]
     public static Value ArrLit(Value[] a) => new RArray(a);
 

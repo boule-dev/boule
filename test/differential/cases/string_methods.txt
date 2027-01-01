@@ -271,7 +271,7 @@ class Odd < String; end
 p (Odd.new("a") << 98).class
 all = +""; 4.times.map { |i| Thread.new { 5000.times { all << 97 + i } } }.each(&:join); p all.size, all.chars.tally.sort
 ### interpolation_few_parts
-# "#{}" with 2 to 6 parts: encodings, errors, numbers, own to_s, and results that can be changed.
+# "#{}" with 2 to 9 parts: encodings, errors, numbers, own to_s, and results that can be changed.
 names = %w[UTF-8 US-ASCII BINARY EUC-JP Shift_JIS ISO-8859-1]
 texts = ["", "ab", "\xE9".b, "\u00E9".b, "abcd", "abcdefghi" * 9]
 all = names.product(texts).map { |n, t| t.b.force_encoding(n) }.select { _1.encoding != Encoding::US_ASCII || _1.ascii_only? } + [0, -5, 2**62, -2**63, 2**64, 1.5, nil, :sym, :"\u00E9", [1]]
@@ -289,6 +289,10 @@ all.each do |a|
     try.() { "-#{a}-#{b}" }
     try.() { "-#{a}-#{b}-" }
     try.() { "-#{a}-#{b}-#{a}" }
+    try.() { "#{a}#{b}#{a}-#{b}" }
+    try.() { "-#{a}-#{b}-#{a}-" }
+    try.() { "-#{a}-#{b}-#{a}-#{b}" }
+    try.() { "-#{a}-#{b}-#{a}-#{b}-" }
   end
 end
 p seen.size, seen.uniq.size
@@ -318,9 +322,49 @@ def early = "a#{return 7}b"
 p early, [1, 2].map { |i| "#{i}#{next 9 if i == 1}" }
 p Fiber.new { "a#{Fiber.yield(1)}b#{Fiber.yield(2)}" }.then { |f| [f.resume, f.resume("x"), f.resume(:y)] }
 class Integer; alias old_to_s to_s; def to_s(*) = "I"; end
-p "a#{1}b", "#{1}#{2}", "#{1}#{2}#{3}#{4}"
+p "a#{1}b", "#{1}#{2}", "#{1}#{2}#{3}#{4}", "#{1}#{2}#{3}#{4}#{5}", "#{1}#{2}#{3}#{4}#{5}#{6}#{7}#{8}"
 class Integer; alias to_s old_to_s; end
 p "a#{1}b"
+### interpolation_lines
+# "#{}" with 2 to 8 parts over several lines: an error has the line of the part whose to_s raised, or the first line if the parts do not fit together.
+class T
+  def initialize(v) = @v = v
+  def to_s = @v == :raise ? raise("no") : @v.to_s
+end
+def pass(*a) = a
+def two(a, b) = "#{a}
+#{b}"
+def five(a, b, c) = "#{a}
+#{b}
+#{c}"
+def eight(a, b, c, d) = "<#{a}
+#{b}
+#{c}
+
+#{d}"
+def own(a, b, c)
+  @x = a
+  x = "#{@x}
+#{b}
+#{c}"
+  x
+end
+def argument(a, b, c)
+  pass(1, "#{a}
+#{b}
+#{c}", 2)
+end
+def line(name, *a)
+  send(name, *a)
+  nil
+rescue => e
+  e.backtrace_locations.find { _1.label.end_with?(name.to_s) }.lineno - method(name).source_location[1]
+end
+euc = "\xA4\xA2".dup.force_encoding("EUC-JP")
+bad = T.new(:raise)
+p line(:two, euc, "\u00E9"), line(:two, bad, 1), line(:two, 1, bad)
+%i[five own argument].each { |m| p [m, line(m, euc, "\u00E9", 1), line(m, 1, euc, "\u00E9"), line(m, bad, 1, 1), line(m, 1, bad, 1), line(m, 1, 1, bad)] }
+p [:eight, line(:eight, euc, "\u00E9", 1, 1), line(:eight, 1, 1, euc, "\u00E9"), line(:eight, bad, 1, 1, 1), line(:eight, 1, bad, 1, 1), line(:eight, 1, 1, bad, 1), line(:eight, 1, 1, 1, bad)]
 ### interpolation_threads
 # Other threads change the parts: each result has whole contents.
 part = +"aaaa"
@@ -332,6 +376,7 @@ bad = 0
   bad += 1 unless "#{part}#{1}".match?(/\A(aaaa|b{12})1\z/)
   bad += 1 unless "<#{part}|#{part}>".match?(/\A<(aaaa|b{12})\|(aaaa|b{12})>\z/)
   bad += 1 unless "<#{part}|#{part}|#{2}>".match?(/\A<(aaaa|b{12})\|(aaaa|b{12})\|2>\z/)
+  bad += 1 unless "<#{part}|#{part}|#{part}|#{2}".match?(/\A<((aaaa|b{12})\|){3}2\z/)
 end
 stop = true
 writer.join

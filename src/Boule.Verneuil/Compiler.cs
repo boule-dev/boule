@@ -5626,7 +5626,7 @@ sealed partial class Fn
             Join();
             return;
         }
-        if (ps.Length is >= 2 and <= 4)
+        if (ps.Length is >= 2 and <= 8)
         {
             FewParts(ps);
             return;
@@ -5642,17 +5642,19 @@ sealed partial class Fn
         int fixedFrom = ps.Length;
         while (fixedFrom > 0 && StaysTheSame(ps[fixedFrom - 1]))
             fixedFrom--;
+        // over several lines, each to_s is called here, so that an error has the line of its value
+        bool manyLines = ps.Any(p => p.Line != ps[0].Line);
         var values = new LocalBuilder[ps.Length];
         for (int i = 0; i < ps.Length; i++)
         {
             if (ps[i] is StringNode)
                 continue;
             int at = i;
-            if (pieces?.IsCut(ps[i]) == true)
-                Mark(ps[i].Line, ps[i]); // for its to_s, which is called here
-            Measure(ps[i], () => Part(ps[at], at + 1 < fixedFrom));
+            Mark(ps[i].Line, ps[i]); // for its to_s, which is called here
+            Measure(ps[i], () => Part(ps[at], manyLines || at + 1 < fixedFrom));
             St(values[i] = T());
         }
+        Mark(ps[0].Line); // for an error of joining them
         for (int i = 0; i < ps.Length; i++)
             if (ps[i] is StringNode text)
                 Kept(text);
