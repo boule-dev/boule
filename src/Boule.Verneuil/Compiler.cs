@@ -146,7 +146,7 @@ public sealed class Compiler
     internal bool Probes;
 
     /// <summary>For a method that is compiled again because a TracePoint asks for its lines or blocks.</summary>
-    internal Compiler WithProbes() => new() { NotesFrames = NotesFrames || RT.HasDebugger, File = File, enc = enc, mod = mod, use = use, ScopedBlocks = ScopedBlocks, KeepsAll = true, variablesAt = variablesAt, Evaluated = Evaluated, Counts = Counts, Probes = true };
+    internal Compiler WithProbes() => new() { NotesFrames = NotesFrames || RT.HasDebugger, File = File, enc = enc, mod = mod, use = use, ScopedBlocks = ScopedBlocks, KeepsAll = true, variablesAt = variablesAt, Evaluated = Evaluated, Counts = Counts, literals = literals, Probes = true };
 
     /// <summary>The code of files, classes and evals says when it begins and ends, for a debugger.</summary>
     internal bool NotesFrames { get; private set; }
@@ -332,7 +332,10 @@ public sealed class Compiler
     // Lazy units: a def is registered as (AST, module) and only turned into IL when a call site first resolves to it.
     sealed class Mod
     {
-        public ModuleBuilder M;
+        public ModuleBuilder M { get => field ??= Make(); init; }
+
+        /// <summary>For a file that runs step by step, and perhaps never needs a class. An assembly takes 25 KB, which .NET does not free.</summary>
+        public Func<ModuleBuilder> Make { private get; init; }
         public int N;
         public System.Diagnostics.SymbolStore.ISymbolDocumentWriter Doc; // only when a PDB is wanted
 
@@ -492,6 +495,7 @@ public sealed class Compiler
             KeepsAll = KeepsAll,
             Probes = Probes,
             Counts = Counts,
+            literals = literals,
             save = save,
             pdb = pdb,
             library = library,
@@ -1253,7 +1257,7 @@ public sealed class Compiler
     {
         lock (typeof(Compiler))
         {
-            mod ??= NewModule("rb" + uid++, new()).Item2;
+            mod ??= new() { Make = () => NewModule("rb" + uid++, new()).Item2.M, Late = new() };
             Note(root);
         }
     }
