@@ -560,6 +560,9 @@ public sealed class Compiler
     /// <summary>The file asks blocks for their Binding, so all variables around its blocks have to live in an Env: RT.BindingOf.</summary>
     bool KeepsAll;
 
+    /// <summary>A block in this code was asked for its Binding while it ran step by step. So its Env classes have to know all that a Binding needs, also for a return.</summary>
+    bool isAsked;
+
     /// <summary>What to count for the library `coverage`, or null.</summary>
     internal CoveragePlan Counts { get; private set; }
 
@@ -620,7 +623,8 @@ public sealed class Compiler
                 unitPlace = place,
                 Refined = refined,
                 ScopedBlocks = from.ScopedBlocks,
-                KeepsAll = from.KeepsAll && (!from.onlyWhereItStops || probes),
+                KeepsAll = from.KeepsAll && (!from.onlyWhereItStops || probes) || d.IsAsked,
+                isAsked = d.IsAsked,
                 variablesAt = from.variablesAt,
                 literals = from.literals,
                 Evaluated = from.Evaluated,
@@ -672,7 +676,7 @@ public sealed class Compiler
     /// <param name="b">For code in a string.</param>
     /// <param name="forIsolation">Its Signature has to tell which variables around it are assigned.</param>
     /// <returns>It makes more of its kind, see Proc.AnotherIn.</returns>
-    internal static Proc CompileBlock(Compiler from, Node block, Scope around, BindObj b, bool forIsolation)
+    internal static Proc CompileBlock(Compiler from, Node block, Scope around, BindObj b, bool forIsolation, bool asked)
     {
         lock (typeof(Compiler))
         {
@@ -698,6 +702,8 @@ public sealed class Compiler
                 variablesAt = from.variablesAt,
                 literals = from.literals,
                 Steps = from.Steps,
+                KeepsAll = asked,
+                isAsked = asked,
             };
             return (Proc)((Holder)c.Run(block)).O2;
         }
@@ -1349,6 +1355,8 @@ public sealed class Compiler
             if (save != null)
                 continue;
             s.Env = t;
+            if (isAsked)
+                RT.Knows(t, s);
             s.EnvC = t.GetConstructors()[0];
             if (s.EnvP != null)
                 s.EnvP = t.GetField("p");
@@ -1433,7 +1441,15 @@ public sealed class Compiler
         if (KeepsAll) // a block that becomes a loop is no object that could be asked
             foreach (var block in Sc.Values.Where(s => s.Block && s.N is not ForNode && !Plan.Expands((Node)s.N)))
                 for (var s = block.P; s != null && Sc.ContainsValue(s) && !s.All; s = s.Block ? s.P : null)
-                    s.All = true;
+                    (s.All, s.Tag) = (true, s.Tag || isAsked);
+        else if (!InPrelude)
+        {
+            HashSet<Scope> own = [.. Sc.Values],
+                done = [];
+            foreach (var block in Sc.Values.Where(s => s.Block && s.N is not ForNode && s.P is { Block: true } && !Plan.Expands((Node)s.N)))
+                for (var s = block.P; s is { Block: true } && own.Contains(s) && done.Add(s); s = s.P)
+                    KeepHiding(s, own);
+        }
         foreach (var s in Sc.Values.ToList())
         {
             if (Probes && KeepsAll) // for TracePoint#binding
@@ -1494,6 +1510,34 @@ public sealed class Compiler
             }
         Temporaries.Find(root);
     }
+
+    /// <summary>
+    /// A Binding of a block does not have all variables. But it must not have another one of the same name further out instead, so one that hides such a
+    /// variable is always there.
+    /// </summary>
+    void KeepHiding(Scope s, HashSet<Scope> own)
+    {
+        foreach (var name in LocalsOf(s.N))
+            for (var q = s.P; q != null; q = q.Block ? q.P : null)
+                if (own.Contains(q) ? q.Cap.Contains(name) || q.All && LocalsOf(q.N).Contains(name) : q.F.ContainsKey(name))
+                {
+                    s.Cap.Add(name);
+                    break;
+                }
+    }
+
+    static string[] LocalsOf(object n) =>
+        n switch
+        {
+            DefNode x => x.locals,
+            BlockNode x => x.locals,
+            LambdaNode x => x.locals,
+            ProgramNode x => x.locals,
+            ClassNode x => x.locals,
+            ModuleNode x => x.locals,
+            SingletonClassNode x => x.locals,
+            _ => [],
+        };
 
     readonly List<(Scope, TypeBuilder)> envs = new();
     internal LoopPlan Plan;
@@ -9023,7 +9067,19 @@ public sealed class CompilerHost : ICompilerHost
                 _ => null,
             };
             bool inside = n is DefNode || inMethod && n is not (ClassNode or ModuleNode or SingletonClassNode);
-            n.Kids(k => Check(k, k == outside ? inMethod : inside));
+            if (n is DefinedNode x)
+                CheckDefined(x.value);
+            else
+                n.Kids(k => Check(k, k == outside ? inMethod : inside));
+
+            // only what a method is called on, or a constant is looked up in, is evaluated
+            void CheckDefined(Node of)
+            {
+                if (of is ParenthesesNode { body: StatementsNode { body: [var only] } })
+                    CheckDefined(only);
+                else if (((of as CallNode)?.receiver ?? (of as ConstantPathNode)?.parent) is { } receiver)
+                    Check(receiver, inside);
+            }
         }
     }
 }

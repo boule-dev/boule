@@ -43,6 +43,10 @@ with tempfile.TemporaryDirectory() as t:
     runs = twice("binding", "x = 1\nputs binding.local_variable_get(:x)\n", "1\n")
     check("binding: from the cache", [hit for _, hit in runs] == [False, True], runs)
 
+    # a block that is asked for its Binding: the method in the DLL does not keep x
+    if os.environ.get("BOULE_STEPS") != "0":
+        twice("asked", "eval 'def other(&b) = b.binding'\ndef a(q) = (x = 1; other { 2 }.eval('[q, x]'))\np Array.new(200) { a(3) }.tally\n", "{[3, 1] => 200}\n")
+
     # the string sees the variables
     source = "X = 1\ndef a = (x = 2; %s)\ndef b = (%s; 6)\np a, b\n"
     for name, call in (("method_eval", "method(:eval).call('%s')"), ("splat_eval", "eval(*['%s'])"), ("alias_eval", "my_eval('%s')")):

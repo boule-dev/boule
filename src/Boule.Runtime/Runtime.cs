@@ -1612,6 +1612,9 @@ public abstract class Proc : RBasic
     /// <summary>The same object for all blocks from the same place.</summary>
     internal virtual object Kind => GetType();
 
+    /// <summary>Somebody wants a Binding of it.</summary>
+    internal virtual void Asked() { }
+
     /// <summary>The variables around a block that runs step by step. Compiled ones have a field for them.</summary>
     internal virtual (Env Variables, Scope Scope)? Around => null;
 
@@ -4324,17 +4327,23 @@ public static partial class RT
             throw Err(CArgumentError, "Can't create Binding from C level Proc");
         if (p.KnownShareable)
             throw Err(CArgumentError, "Can't create Binding from isolated Proc");
+        p.Asked();
         if (p.Around is var (variables, scope))
             return MkBind(variables, scope, p.Self, p.Home, p.OuterBlk, at.File, at.Line);
         var env = (Env)p.GetType().GetField("e")?.GetValue(p);
         return MkBind(env, ScopeOf(env) ?? new Scope { Rebuilt = true }, p.Self, p.Home, p.OuterBlk, at.File, at.Line);
     }
 
+    /// <summary>Those of Env classes that were made for somebody to ask for a Binding. They know more than the classes: whether it is a method, for a return.</summary>
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, Scope> scopes = new();
+
+    internal static void Knows(Type env, Scope scope) => scopes[env] = scope;
+
     static Scope ScopeOf(Env env)
     {
         if (env == null)
             return null;
-        if (env is StepEnv { Scope: { } known })
+        if (env is StepEnv { Scope: { } known } || scopes.TryGetValue(env.GetType(), out known))
             return known;
         var type = env.GetType();
         var scope = new Scope { Rebuilt = true, Env = type, EnvP = type.GetField("p") };

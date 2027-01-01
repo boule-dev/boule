@@ -1402,8 +1402,10 @@ A Binding outlives the string: if that has variables of its own, its `Env` and s
 old ones as parent. Compiling holds the lock of the Binding until then, so that threads can add variables to the same one; the code
 itself runs without it. A main program that mentions `TOPLEVEL_BINDING` begins with a hidden call that gives its variables to it.
 `Proc#binding` reads the classes of the block and of its `Env` when it is called (`RT.BindingOf`), so blocks carry nothing for it. The variables of code that
-runs step by step are in a `StepEnv`, which knows their names, also for a block in it that goes on compiled. Else only
-captured variables are there; in a file that calls `binding` on some receiver, the compiler puts all variables around blocks in an `Env`, and
+runs step by step are in a `StepEnv`, which knows their names, also for a block in it that goes on compiled. If such a block is asked, `StepPlan.Ask`
+notes it, and the methods and blocks around it keep all variables when they are compiled later (`DefNode.IsAsked`); the scope goes with their `Env` classes
+(`RT.Knows`), so that `return` in an `eval` works, too. The compile cache notes such a file, so that the next runs go step by step, too. Else only captured variables are there, and others raise a NameError. One that hides a
+captured variable further out is always there (`Compiler.KeepHiding`), or the Binding would show the wrong one; in a file that calls `binding` on some receiver, the compiler puts all variables around blocks in an `Env`, and
 the `MatchCell`, too (`Compiler.KeepsAll`), because the block may well be from the same file. Blocks that become loops do not count, because nobody can ask
 them. In the other methods of such a file this costs speed: a `while` loop over two integers next to a block takes 8.9 ms instead of 0.9
 for a million rounds.
@@ -1561,7 +1563,7 @@ To load a DLL and make machine code for what a program uses of it once takes lon
 runs that way, too, and a method that is called for the third time comes from the DLL (`CachedFile.Find`). After the source, the second file has a byte and a list for this.
 
 - The byte says whether a program was busy in the file, which means that a block or a loop of it ran often enough to be compiled. Then all of it comes from the DLL at once in the next run, because blocks that are compiled alone cannot come from there. The first run that is busy sets
-  it, also in a file that is there already (`CachedFile.IsBusy`). So it does for code that cannot run step by step.
+  it, also in a file that is there already (`CachedFile.IsBusy`). So it does for code that cannot run step by step. A file whose blocks were asked for a `Binding` always runs step by step (`CachedFile.IsAsked`).
 - The list has the class of each method, by Prism's number of the `def`, the class with its literals and the fields with its Regexps. A literal stays the same object when a method goes on with the DLL (`CachedFile.Share`); methods with a large Integer, a Rational or a Complex are compiled again for that, and so are those with a `def` in them that has literals.
   A sum at its start shows if it is damaged.
 - The literals of a DLL are there once, also if the program loads the file again. So once it has the DLL, all of the file comes from there the next time, and no method changes from literals of its own to those while it is used: methods
