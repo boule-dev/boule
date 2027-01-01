@@ -107,6 +107,8 @@ sealed class Glob
         var before = path + (slash ? "/" : "");
         if (magic || recursive)
         {
+            // Windows always ignores upper and lower case, see Find
+            int fold = OperatingSystem.IsMacOS() && UnixFiles.IgnoresCase(On(before) is { Length: > 0 } directory ? directory : ".") ? 8 : 0;
             foreach (var entry in Entries(before))
             {
                 bool hidden = entry.Name[0] == '.';
@@ -124,7 +126,7 @@ sealed class Glob
                             next.Add(i);
                         i++;
                     }
-                    if (i < parts.Length && Matches(parts[i].Text, name, flags & ~2))
+                    if (i < parts.Length && Matches(parts[i].Text, name, flags & ~2 | fold))
                         if (!next.Contains(i + 1))
                             next.Add(i + 1);
                 }
@@ -140,11 +142,30 @@ sealed class Glob
             bool directory = IsDirectory(On(to));
             // nothing between two slashes stays as it is
             if (directory || next.Contains(parts.Length) && !wantsDirectory && IsThere(On(to)))
-                Search(to, true, next, directory, deeper);
+                Search(WithNameOnDisk(to, before.Length), true, next, directory, deeper);
         }
     }
 
     string On(string path) => from == null ? path : Path.Combine(from, path);
+
+    /// <summary>
+    /// Gives the last part of a path that exists the name that it has on the disk, where that can be another one: with other upper and lower case, and on
+    /// Windows a long one for a short one such as RUNNER~1. CRuby asks for it on the same conditions.
+    /// </summary>
+    /// <param name="start">Where the last part starts.</param>
+    string WithNameOnDisk(string path, int start)
+    {
+        var name = path.AsSpan(start);
+        if (OperatingSystem.IsWindows())
+        {
+            if (start == 0 && name.Length > 1 && name[1] == ':')
+                start = 2; // a drive
+            return path.AsSpan(start).ContainsAnyExcept('.') && WindowsPaths.NameOnDisk(On(path)) is { } known ? path[..start] + known : path;
+        }
+        return OperatingSystem.IsMacOS() && name.ContainsAny(letters) && UnixFiles.NameOnMac(On(path)) is { } real ? path[..start] + real : path;
+    }
+
+    static readonly System.Buffers.SearchValues<char> letters = System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
 
     static bool IsDirectory(string path) => FileStatus.Of(path).Kind == FileStatus.Folder;
 

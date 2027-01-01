@@ -145,11 +145,17 @@ static class WindowsPaths
             || name.LastIndexOf('.') is >= 0 and var dot && name.Length - dot - 1 > longestExtension
             || path.StartsWith("//") && path.AsSpan(2, Math.Max(0, start - 3)).IndexOf('/') < 0) // only //server/share
             return path;
+        return NameOnDisk(path) is { } known ? path[..start] + known : path;
+    }
+
+    /// <summary>The name that the last part of a path has on the disk, or null if there is no such file. The path must not have * or ? in it.</summary>
+    public static string NameOnDisk(string path)
+    {
         nint search = FindFirstFileW(path, out var found);
         if (search == -1)
-            return path;
+            return null;
         FindClose(search);
-        return path[..start] + found.Name;
+        return found.Name;
     }
 
     /// <summary>The number of the drive that a path is on, 0 for A.</summary>
