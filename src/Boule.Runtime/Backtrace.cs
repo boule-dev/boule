@@ -536,14 +536,14 @@ public static class Backtrace
     /// <param name="oneByOne">Each is worked out only when it is asked for, but the list is used again. Otherwise there is one list with all, which is faster.</param>
     static IEnumerable<List<Entry>> Walk(CallStack stack, bool oneByOne, bool fromException = false, string below = null, int fibers = 0, bool innermost = false)
     {
-        var (st, waiting, scheduled) = stack;
+        var scheduled = stack.Scheduled;
         var r = new List<Entry>();
         FrameInfo last = null;
         int dispatchers = 0,
             steps = 0;
         bool seam = false,
             inPiece = false; // then the next frame of the same body is what called the piece
-        foreach (var f in waiting == null ? st.GetFrames() : WithWaiting())
+        foreach (var f in !stack.Waits ? stack.Frames(oneByOne) : WithWaiting())
         {
             if (oneByOne && r.Count > 0)
             {
@@ -607,11 +607,11 @@ public static class Backtrace
 
         IEnumerable<StackFrame> WithWaiting()
         {
-            foreach (var f in st.GetFrames())
+            foreach (var f in stack.Frames(oneByOne))
             {
                 yield return f;
-                if (dispatchers < waiting.Count && WaitingCallers.IsDispatcher(f.GetMethod()))
-                    foreach (var caller in new StackTrace(waiting[dispatchers++], false).GetFrames())
+                if (dispatchers < stack.Waiting.Count && WaitingCallers.IsDispatcher(f.GetMethod()))
+                    foreach (var caller in new StackTrace(stack.Waiting[dispatchers++], false).GetFrames())
                         yield return caller;
             }
         }

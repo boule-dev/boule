@@ -1344,7 +1344,7 @@ the start of .NET. The outer process is no program of its own because there is n
   carry it in `RubyFrameAttribute`.
 - The time for a `StackTrace` grows with the depth of the stack, and most who ask want the first few lines: `caller_locations(1, 1)`,
   `Thread.each_caller_location` with `break`, the place of a warning or of an `eval`. So `Backtrace.Current()` and `Here()` work out each line only when it is asked for.
-  .NET can take only the innermost methods, too, but has no public way to ask for it. It would make `caller_locations(1, 1)` 40 -> 12 µs in a deep stack.
+  Of the addresses that `StackWalk` finds, .NET is first asked for 16, so `caller_locations(1, 1)` takes 15 instead of 40 µs in a deep stack.
 - A second table has the syntax node of each call, by the number that Prism gives every node when it parses a file. Parsing the same file again gives the same numbers, so
   that is all `error_highlight` needs to mark the call in the line. A line can have many calls, and an operator, an index or a constant is one, too. In the parts of
   `A::B::C` it is the whole path, as in CRuby. DLLs of older versions do not have this table, and nothing is marked in their code.
@@ -1369,6 +1369,12 @@ the start of .NET. The outer process is no program of its own because there is n
   CRuby has only in Enumerable. `Backtrace.InCRuby` gives them CRuby's names.
 - `caller(2)` leaves out the same lines that `caller(0)` begins with. In CRuby the code of a `rescue`, or of an `ensure` after an error, still counts as a level of its own there,
   though it has had no line since Ruby 3.4. So a method called in a `rescue` gets the method with that `rescue` from both `caller(1)` and `caller(2)` in CRuby. This is not copied.
+- Most errors are rescued without a look at their backtrace, also in programs that use `raise` to return from several methods at once. So `raise` notes only the addresses in
+  the methods on the stack (`StackWalk`), which takes 1 µs instead of 20 to 40, and .NET is asked for the methods when somebody reads the backtrace. The addresses come from the
+  frame pointers. On x64, .NET gives small optimised methods none; the first instructions of such a method tell how large its frame is. None of this is promised by .NET. So
+  when an address is used for the first time, the whole stack is compared with a `StackTrace`, and where they differ, in code in C and in code that .NET can free, the
+  `StackTrace` is taken, now and later. `BOULE_STACK=0` always takes it, and `check` compares each time and tells the differences.
+  This is on only where it is tested: on Linux for x64 with glibc and .NET 11. `BOULE_STACK=1` turns it on elsewhere, but not on Windows.
 - `raise` does not walk the stack unless some loaded source mentions `backtrace`, `backtrace_locations`, `full_message` or `$@`.
   Otherwise the exception's own .NET trace is used, which is complete for an error nobody rescues.
 - A resumed Fiber's callers are not on the physical stack: .NET keeps them in a list and runs each when the one before has returned.
