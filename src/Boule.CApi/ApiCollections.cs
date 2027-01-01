@@ -293,7 +293,8 @@ public static unsafe partial class Api
     {
         var s = String(v);
         using (new Outside())
-            return ToC(InspectStr(s));
+            s = InspectStr(s);
+        return ToC(s);
     }
 
     /// <summary>With the class and encoding of another String.</summary>
@@ -307,9 +308,10 @@ public static unsafe partial class Api
     {
         if (IsObject(*(long*)v) && Peek(*(long*)v) is RString)
             return *(long*)v;
+        var o = ToRuby(*(long*)v);
         RString s;
         using (new Outside())
-            s = ToStrItself(ToRuby(*(long*)v));
+            s = ToStrItself(o);
         return *(long*)v = ToC(s);
     }
 
@@ -489,9 +491,10 @@ public static unsafe partial class Api
     public static long rb_ary_replace(long a, long by)
     {
         Writable(Array(a));
+        var given = ToRuby(by);
         RArray all;
         using (new Outside())
-            all = ToAry(ToRuby(by));
+            all = ToAry(given);
         if (all != Array(a))
             Writable(Array(a)).Replace(all.ToArray());
         return a;

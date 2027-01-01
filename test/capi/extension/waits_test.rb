@@ -239,6 +239,18 @@ end
 t { o = Own[1]; [T.concat(o, [2]), T.copy(o), T.copy(o).class, T.ancestors(Own).first(2), T.method_of(o, :one)[1]] }
 t { m, n = T.method_of("abc", :sub); [m.name, m.receiver, n] }
 t { T.method_of(1, :no_such) }
+# Several threads at once: these call Ruby, during which another thread can be in C
+t(:threads) do
+  strange = Array.new(6) do |i|
+    Thread.new do
+      (1..3000).reject do |n|
+        a = T.copy([i, n])
+        a == [i, n] && T.concat(a, [n]) == [i, n, n] && T.copy("#{i} #{n}") == "#{i} #{n}" && T.method_of(a, :at)[0].call(0) == i
+      end
+    end
+  end
+  strange.flat_map(&:value)
+end
 t { s = T.sym_to_s(:abc); [s, s.frozen?, s.encoding] }
 t { [T.big_cmp(2**70, 2**71), T.big_cmp(2**70, 1), T.big_cmp(2**70, 2**70), T.big_cmp(2**70, 1.5), T.big_cmp(2**70, "a")] }
 [0, 1, 2, 3, 4, 6, -1, -2, -3, -4, 2**62, -2**62, 2**63, -2**63, 2**64, 2**64 + 1, -2**100, -2**100 - 1].each { |n| t(n) { T.single_bit(n) } }

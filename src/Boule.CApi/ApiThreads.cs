@@ -220,26 +220,30 @@ public static unsafe partial class Api
 
     public static long boule_io_writer(long io)
     {
+        var o = ToRuby(io);
         using (new Outside())
-            return ToC(WriterOf(ToRuby(io)));
+            o = WriterOf(o);
+        return ToC(o);
     }
 
     /// <summary>Makes the position of the system that of the program, before C uses the same file.</summary>
     public static void boule_io_settle(long io)
     {
+        var o = ToRuby(io);
         using (new Outside())
-            if (OwnFileOf(ToRuby(io)) is { } file)
+            if (OwnFileOf(o) is { } file)
                 file.Settle();
-            else if ((StateOf(ToRuby(io)).Mode & 2) != 0)
-                Send(ToRuby(io), "flush");
+            else if ((StateOf(o).Mode & 2) != 0)
+                Send(o, "flush");
     }
 
     public static int rb_io_descriptor(long io)
     {
+        var o = ToRuby(io);
         bool has;
         using (new Outside())
-            has = Responds(ToRuby(io), "fileno");
-        return has ? (int)rb_num2int(Invoke(io, "fileno")) : throw Err(CTypeError, $"expected IO or #fileno, {ClassOf(ToRuby(io)).Real().Name} given");
+            has = Responds(o, "fileno");
+        return has ? (int)rb_num2int(Invoke(io, "fileno")) : throw Err(CTypeError, $"expected IO or #fileno, {ClassOf(o).Real().Name} given");
     }
 
     /// <summary>For rb_wait_for_single_fd: the events that have happened, 0 after the time, or -1 if there is no such file.</summary>
