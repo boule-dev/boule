@@ -6,7 +6,7 @@ Part of the [status](../status.md) of Boule. Differences from CRuby 4.0.10.
 
 - Syntax errors and warnings follow CRuby. A Symbol literal whose interpolated parts are all literals is only checked when it runs. There is no
   deprecation warning for a String literal that is changed
-- `block_given?` works only under its own name, not through `alias`, `send` or `Kernel.block_given?`
+- `block_given?` works under its own name and as `Kernel.block_given?`, but not through `alias` or `send`, or with `self.` in front
 - Code for `eval`, `instance_eval` and the like sees no local variables if only running the program tells that it is code: `send(name, code)` with a name that is not a literal, or an alias of `eval`
   that another file made. Constants, `@@a` and `def` are right there, but `return` is a LocalJumpError. In a block of `define_method`, `yield` in such a string is a LocalJumpError, too, where CRuby
   has a SyntaxError
@@ -35,16 +35,17 @@ Part of the [status](../status.md) of Boule. Differences from CRuby 4.0.10.
 - Methods, blocks and files can have any length, but only 65,535 variables that blocks or `binding` use; more are a StandardError (TypeLoadException). Code nested more than about 22,000 levels deep is a
   SystemStackError when it is loaded
 - A recursion that never ends gets deeper than in CRuby before its SystemStackError, but at most about 100,000 methods deep. Methods that Boule has in C# count as well, so through blocks of `sort` it is about 11,000 levels. Methods with hundreds of
-  local variables get less deep, and so do Threads. The error mostly comes within a second, but through `eval` of a string
-  each level takes about 8 ms, as it is compiled. An error through 2,000 levels of `sort` takes over 10 s if the Fiber was suspended inside of them. A recursion through the comparison of .NET's `List<T>.Sort` ends the program instead
+  local variables get less deep, and so do Threads. The error mostly comes within a second, but if each level is an `eval` of a new string
+  that has to be compiled, such as one with a `while`, it takes 1.4 ms for each. An error through 2,000 levels of `sort` takes over 10 s if the Fiber was suspended inside of them. A recursion through the comparison of .NET's `List<T>.Sort` ends the program instead
 - With `-w`, a block that may be ignored gets a warning although a method of the same name uses its block, if that one is in another file and never defined. CRuby shows none then
+- `self[0], self[1] = 5, 6` can call a private `[]=`, which is a NoMethodError in CRuby
 - Implicit conversions, `==`, `hash` and the like of the program are now and then called once more or once less than in CRuby, for example by `grep`, `tally` and `divmod`
 
 ## Backtraces and error messages
 
 - These builtin methods have no line of their own, because one piece of C# makes several of them: most of `Math` (`sin`, `exp`, but not `sqrt` and `log`), `upcase` and its relatives, and what `attr_reader` and the like define
 - Methods that CRuby hides or shows in another way: `"" << x`, `[1][nil]` and `h[1]` with a default block have a line. `Array.new` and `Class#new`
-  with a block have none, and `max`, `min`, `minmax` and `sum` have none for the `each` that they call; `(1..2).sum` shows as `Range#sum`. A copy that `module_function` made is `M#foo`, not `M.foo`
+  with a block have none, and `max`, `min` and `minmax` have none for the `each` that they call, nor has `sum` without a block, such as that of an Enumerator or a Struct; `(1..2).sum` shows as `Range#sum`. A copy that `module_function` made is `M#foo`, not `M.foo`
 - In a method called from a `rescue`, or from an `ensure` after an error, `caller(2)` begins one level further out than in CRuby, which counts the `rescue` as a level of its own
   ([why](../architecture.md#line-numbers-and-backtraces))
 - An error in code for `eval` lacks the frame of `Kernel#eval` if it is a syntax error

@@ -6,14 +6,16 @@ How much of it was tested, with `core` and `language` of ruby/spec counted again
 
 | | ruby/spec | C extensions of gems |
 |---|---|---|
-| Linux x64 | 24956 of 24994, see [compatibility](compatibility.md) | IL and machine code |
-| Linux arm64 | 24957 of 24993 | IL and machine code |
+| Linux x64 | 24957 of 24994, see [compatibility](compatibility.md) | IL and machine code |
+| Linux arm64 | 24958 of 24993 | IL and machine code |
 | Alpine Linux x64 | 30043 of 30091, with `library` | IL and machine code |
 | Alpine Linux arm64 | only the tests of the packages and of C extensions | IL and machine code |
 | macOS, Apple silicon | 25050 of 25089 | IL and machine code |
 | macOS, Intel | only the tests of the packages | no |
 | Windows x64 | 29477 of 29493, with `library` | IL and machine code, but not Rust |
 | Windows arm64 | only a short test of the packages | no |
+
+The numbers of Linux and Windows are of 2027-01-01 (commit 58b9c89), those of Alpine Linux and macOS of 2026-12-30. On macOS, `test/differential` passed on 2027-01-01 but for 17 of its 1181 snippets, the same as before.
 
 What C extensions need is in [gems](../gems.md#c-extensions).
 
@@ -22,7 +24,7 @@ What C extensions need is in [gems](../gems.md#c-extensions).
 - On Linux and macOS, the command `boule` and programs of `boule build` tell .NET to allocate 16 MB between two collections of the youngest generation, because .NET takes 6 MB at most on Apple's processors. On Linux machines whose largest cache has 32 MB or more, .NET chooses the size itself, up to 16 MB. Trees of many
   small Arrays take 0.64 times as long with it. Single pauses get longer if many old objects are in use and change: 28 instead of 18 ms with 300,000 of them, 80 to 87 instead of 43 ms with 3 million.
   In programs that the .NET SDK makes, .NET starts with its own size, but may go up to 16 MB if many objects stay in use
-- `test/differential` passed on Linux but for four of its 773 snippets (`gem_bigdecimal`, `openssl_tls`, `range_ends`, `numeric_step`), none of them because of Boule (2026-12-28, commit 5a90433)
+- `test/differential` passed on Linux but for two of its 1193 snippets (`gem_bigdecimal`, `numeric_step`), neither of them because of Boule (2027-01-01, commit 58b9c89)
 - How fast it is there: [compared with other implementations](performance.md#compared-with-other-implementations)
 - .NET 11 uses native code made ahead of time, its own included, only on arm64 CPUs with the LSE instructions (`grep -c atomics /proc/cpuinfo` is not 0). Without them, as on a Raspberry Pi 3 or 4,
   programs work, but start as slowly as without native code
