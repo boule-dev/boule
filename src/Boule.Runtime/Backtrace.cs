@@ -50,7 +50,7 @@ public sealed class RubySignatureAttribute(int line, string parameters) : Attrib
 /// <summary>A block, or a method with a yield, that became part of the method around it. Backtraces still show both.</summary>
 /// <param name="Outer">The index of the one around it, -1 if there is none.</param>
 /// <param name="Line">Where the call is.</param>
-/// <param name="Label">The block. Empty for &amp;:name, which has no frame of its own.</param>
+/// <param name="Label">The block. Empty for &amp;:name, which has no frame of its own, and for the additions of sum.</param>
 /// <param name="SiteType">The class with the call site. Empty for a method of the program and for what it yields to.</param>
 /// <param name="SiteField">Its field.</param>
 /// <param name="File">Where the code in it is from, if not from the file of the method around.</param>
@@ -625,6 +625,8 @@ public static class Backtrace
         if (builtin)
             return called is "Integer#/" or "Integer#%" && caller.StartsWith("Integer#");
         static bool Iterates(string label) => label.StartsWith("Array#") || label.StartsWith("Hash#") || label.StartsWith("Enumerable#") || label.StartsWith("Enumerator#");
+        if (called == "Array#+")
+            return caller is not ("Array#sum" or "Enumerable#sum" or "Enumerable#inject" or "Enumerable#reduce"); // they add what the program gives them
         if (called == "Enumerable#sort_by")
             return caller is "Enumerable#min_by" or "Enumerable#max_by"; // with a number
         return Iterates(caller)
@@ -672,6 +674,12 @@ public static class Backtrace
                         pending.AddRange(LoopsOf(b));
                 var name = e.Info.Label;
                 sorts |= name == SortKeys;
+                if (name == "Range#sum" && pending is [.., "Enumerable#sum"]) // CRuby's one is not seen if it leaves the work to that of Enumerable
+                {
+                    if (pending is not [.., "Range#each", _])
+                        pending.Insert(pending.Count - 1, "Range#each"); // which has ended here before the first +
+                    continue;
+                }
                 if (name.StartsWith("block ") || name.Contains("__") || name[0] == '<' || BuiltinFrames.Hidden.Contains(name))
                     continue;
                 if (pending.Count > 0 && (pending[^1] == name && e.Info.Builtin || StandsFor(name, pending[^1], e.Info.Builtin)))
