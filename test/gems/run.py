@@ -636,6 +636,7 @@ void Init_lacking(void) {
     rb_define_module_function(rb_define_module("Lacking"), "own", own, 0);
 }
 """,
+    "vernier/lib/vernier/collector.rb": "class Vernier\n  class Collector\n    class TimeCollector\n    end\n  end\nend\n",
     "giver/giver.gemspec": GEMSPEC.format(name="giver", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
     "giver/ext/extconf.rb": "require 'mkmf'\ncreate_makefile('giver')\n",
     "giver/ext/giver.c": "#include <ruby.h>\nVALUE giver_call(VALUE x) { return rb_funcall(x, rb_intern(\"call\"), 0); }\nvoid Init_giver(void) { rb_define_module(\"Giver\"); }\n",
@@ -1337,6 +1338,7 @@ NATIVE_STEPS = [
      ["lacking-0.1.0 calls functions that Boule's C API does not have. That is a NotImplementedError: rb_hash_tbl\n", "1 gem installed", "!without its C extension"]),
     (".", "boule -e 'require \"lacking\"; p Lacking.size({1 => 2}); begin; Lacking.table({}); rescue NotImplementedError; puts $!.message; end; p Lacking.size({}), Lacking.own'", 0,
      ["1\nBoule's C API has no rb_hash_tbl\n0\n5\n"]),
+    ("vernier", "boule -I lib -e 'require \"vernier/collector\"; Vernier::Collector::TimeCollector.new(:wall, {})'", 1, ["vernier cannot measure time in Boule", "(NotImplementedError)"]),
     # Extensions that are machine code can call functions of each other. In Windows they cannot, as in CRuby
     *([] if os.name == "nt" else [
         ("giver", "boule gem build giver.gemspec && boule gem install --local giver-0.1.0.gem", 0, ["1 gem installed", "!WARNING", "!machine code"]),
