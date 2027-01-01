@@ -24,6 +24,7 @@ sealed class StepUnit
 
     internal string File => compiler.File;
     internal string Encoding => compiler.enc;
+    internal bool InEval => binding != null || compiler.InEval;
     internal BindObj Binding => binding;
 
     /// <summary>For what is the same object each time.</summary>
@@ -679,6 +680,8 @@ sealed class Stepper(StepPlan plan, Env around) : StepFrame(plan.Info)
 
     readonly StepUnit unit = plan.Unit;
     readonly StepEnv variables = NewVariables(plan, around);
+    bool isRecorded, // the block of an assertion whose values the gem power_assert wants
+        skipped; // there was no call, because of &.
     bool returned; // or left by break or next, with a value that is that of the body
 
     DefNode Method => plan.Node as DefNode;
@@ -693,6 +696,7 @@ sealed class Stepper(StepPlan plan, Env around) : StepFrame(plan.Info)
     protected override Value Body()
     {
         variables.Lambda = Own is { Lambda: true };
+        isRecorded = plan.Node is BlockNode { FirstCall: { } line } && RT.IsRecorded(Own, line);
         try
         {
             if (plan.Parameters is { } ps)
@@ -915,6 +919,15 @@ sealed class Stepper(StepPlan plan, Env around) : StepFrame(plan.Info)
             Call("[]=", r, a, null, ofSelf);
     }
 
+    Value Recorded(CallNode c)
+    {
+        var v = Call(c);
+        if (!skipped)
+            RT.Record(v, c.name, c.MsgLine != 0 ? c.MsgLine : c.Line);
+        skipped = false;
+        return v;
+    }
+
     static bool IsSafe(Node n) => (n.Flags & CallNodeFlags.SAFE_NAVIGATION) != 0;
 
     Value Call(CallNode c)
@@ -946,9 +959,14 @@ sealed class Stepper(StepPlan plan, Env around) : StepFrame(plan.Info)
             plus.Flags |= StringFlags.MUTABLE;
         var r = c.receiver == null ? Self : E(c.receiver);
         if (IsSafe(c) && r.IsNil)
+        {
+            skipped = true;
             return r;
+        }
         var a = Args(given);
         var written = (c.Flags & CallNodeFlags.ATTRIBUTE_WRITE) != 0 ? a[^1] : default; // now, because the method can change the array
+        if (c.block is BlockNode)
+            Fn.FindReported(c, unit.File, unit.InEval);
         if (StepPlan.CanLoop(c) && IsLong(c.name, r, a))
             return Loop(c, r, a);
         var p = c.block == null && given is [.., ForwardingArgumentsNode] ? Block : BlockOf(c.block);
@@ -1374,7 +1392,7 @@ sealed class Stepper(StepPlan plan, Env around) : StepFrame(plan.Info)
                 return v;
             }
             case CallNode x:
-                return Call(x);
+                return isRecorded && x.Reported ? Recorded(x) : Call(x);
             case SelfNode:
                 return Self;
             case TrueNode:

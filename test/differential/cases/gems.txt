@@ -194,6 +194,27 @@ begin; assert_equal([1, 2], [1, 3]); rescue Test::Unit::AssertionFailedError; pu
 class T < Minitest::Test; def test_a = assert_equal(1, 2); def test_b = assert(true); end
 r = T.new("test_a").run; p r.failures.map(&:message), T.new("test_b").run.passed?
 PowerAssert.start("a = 3; a.succ == 5", source_binding: binding) { } rescue p $!.class
+### gem_power_assert_values
+# also in code that runs once, and in blocks that run so often that they are compiled, or in a Fiber
+require "power_assert"
+def assert(code = nil, &block)
+  PowerAssert.start(code || block, assertion_method: __method__, source_binding: binding) { |pa| pa.yield; puts pa.message }
+end
+a = [1, 2]
+assert { a.size == 3 }
+assert { a&.size.to_s + nil&.size.inspect }
+assert { a.map { |x| x.succ }.sum == a.first.succ }
+assert { "#{a.size}".size }
+assert { a[0] == a[-1] ? a.size : a.last }
+assert { begin; a.fetch(9); rescue IndexError; a.size; end }
+assert "[1, 2].size == 5"
+def assert_all(a) = assert { a.size == a.first }
+3.times { assert_all(a) }
+Fiber.new { assert { a.size + 7 } }.resume
+def nested(a) = (assert { a.last }; 5)
+assert { nested(a) + a.size }
+def is_asserted_by(&block) = PowerAssert.start(block, assertion_method: :is_asserted_by) { |pa| pa.yield; pa.message }
+p 130.times.map { is_asserted_by { a.size + 1 } }.tally.values
 ### gem_bundled_rake
 require "rake"; require "tmpdir"
 include Rake::DSL
