@@ -190,3 +190,21 @@ t { x = NewRange.new(1, nil); x.b = x; y = Marshal.load(Marshal.dump(x)); [y.cla
 
 # last, since there is no room for other encodings after it
 t { 300.times { |i| T.add_dummy("BOULE-#{i}") } }
+
+# the ends that the name of an extension can have: on macOS .bundle, too
+%w[.so .o .bundle .dll .dylib .rb].each do |ending|
+  puts "#{ending} #{require "#{ARGV[0]}/small_test#{ending}"}"
+rescue LoadError
+  puts "#{ending} LoadError"
+end
+
+# and if there is none, a Ruby file whose name goes on
+require "tmpdir"
+Dir.mktmpdir do |dir|
+  %w[a.so b.o c.bundle d.dll].each do |name|
+    File.write("#{dir}/#{name}.rb", "puts '#{name}.rb'")
+    puts "#{name} #{require "#{dir}/#{name}"}"
+  rescue LoadError
+    puts "#{name} LoadError"
+  end
+end

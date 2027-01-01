@@ -581,8 +581,8 @@ public static partial class RT
     static string[] NamesFor(string name) =>
         name.EndsWith(".rb") ? [name]
         : name.EndsWith(CompiledExtension) ? [name, name[..^4] + ".rb"] // see FeatureOf
-        : name.EndsWith(".so") || name.EndsWith(".o") // psych.so.rb is psych.so for Boule
-            ? [Path.ChangeExtension(name, CompiledExtension), Path.ChangeExtension(name, ".so"), Path.ChangeExtension(name, ".so.rb")]
+        : name.EndsWith(".so") || name.EndsWith(".o") || OperatingSystem.IsMacOS() && name.EndsWith(".bundle") // what CRuby calls them there; psych.so.rb is psych.so for Boule
+            ? [Path.ChangeExtension(name, CompiledExtension), Path.ChangeExtension(name, ".so"), Path.ChangeExtension(name, ".so.rb"), name + ".rb"]
         : [name + ".rb", name + CompiledExtension, name + ".so", name + ".so.rb"];
 
     static string EndOf(string file) => file[(file.LastIndexOf('/') + 1)..];
