@@ -30,6 +30,7 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 - In a .NET program that embeds Ruby, `require` alone only finds the gems that come with Boule; `gem` and `bundler/setup` look for installed ones.
 - `power_assert` works from version 3.0 on, and so `test-unit` shows the values in a failing `assert { a.size == b }`. Values are only known in blocks of methods named `assert` and `is_asserted_by`;
   for others the message is the code alone. The operator of `a.b += 1` has no value. Older versions are a LoadError, and `test-unit` then says `<false> is not true.`
+- `rake compile` of a gem's own repository works. Do not publish what `rake native gem` makes: it is named for the platform, but CRuby cannot load Boule's extension in it.
 - A Ruby project (`.rbproj`) packs the gems of its Gemfile into the DLL, without compiled C extensions ([interop.md](interop.md#ruby-projects)). `boule build app.rb -o app.dll` does not.
 
 ## debug
@@ -71,7 +72,9 @@ If that fails, because of C++, Rust, assembly, a library of the system, or file 
   - the profilers `ruby-prof`, `scout_apm`, `skylight` and `stackprof`. They count no allocations, as Boule has no events for new objects.
     `stackprof` takes its samples where a program looks for signals, at calls and turns of loops, so methods with many of these get a larger share. In the mode `:wall` it reports half of the samples as missed, but none is: each signal first comes to a thread of .NET, which passes it on
   - `grpc` with machine code. It compiles its C++ library itself, which takes half an hour
-- **Does not work**: Boule has 1224 of the 1293 public functions of CRuby's C API. Missing are those for debuggers (`byebug`) and for what the threads of the interpreter do (`vernier`),
+- **How many**: of 96 popular gems with an extension in C or Rust, 87 gave the same as in CRuby in a few small programs for each, on Linux x64 (2027-01-01). Four work in part: `stackprof` and `datadog` (see profilers
+  above; the profiler of `datadog` does not work), `bindex`, whose bindings lack the variables of the code that failed, and `sequel_pg`, which is installed without its extension. Five do not work, see below.
+- **Does not work**: Boule has 1224 of the 1293 public functions of CRuby's C API. Missing are those for debuggers (`byebug`, `binding_of_caller`, `debug_inspector`) and for what the threads of the interpreter do (`vernier`),
   among others: [the list](c-api.md) says why. `unicorn` is compiled, but needs `fork`.
 - **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
 - **IL** does not use libraries of the system, even if they are installed, and no environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
@@ -87,6 +90,7 @@ Differences while C code runs:
 - An extension that is IL has a C library of its own. It sees the environment variables as they were when the extension was loaded, and only the changes of the current directory that Ruby makes.
   Machine code uses the C library of the system, and sees each change of `ENV`.
 - An extension that is IL has a `long double` of 16 bytes on every system. On macOS with ARM processors and on Windows, C usually has only the 8 bytes of a `double`, so the last digits of such a number can differ there.
+- In formats such as that of `rb_sprintf`, `%Lf` takes a `long double`, as in C. CRuby reads a `double` there, which is only right where both are the same
 - An extension that is IL has the numbers of Linux on macOS and Windows, too: those of errors, signals, sockets, and options such as `File::CREAT`. An error that C reports with `rb_sys_fail` and the like has the
   right class in Ruby. But a plain number that C hands to Ruby or Ruby to C, such as `Errno::EAGAIN::Errno`, may mean something else on the other side.
 - `Timeout`, `Thread#raise` and `Thread#kill` end what C does without the lock (`rb_thread_call_without_gvl`), if the extension says how. In IL, that is not possible with `RUBY_UBF_IO`, which
@@ -111,8 +115,8 @@ gives a warning and uses its own ([below](#newer-versions-of-gems-that-boule-has
 The gem `bootsnap`, which new apps have, loads but caches nothing, as in other Rubies that it does not know: Boule has its own [compile cache](../README.md#compile-cache).
 Its command `bootsnap precompile`, which the `Dockerfile` of a new app runs, does nothing.
 
-It takes longer to start than in CRuby. In a new app with a scaffold, `rails runner 'p Post.count'` took 8 s the first time after `boule bundle install`, which compiles the gems, and 4 s from then on (4 vCPUs, 2026-12-30). CRuby
-needs about 0.9 s. Without the [compile cache](../README.md#compile-cache) that `bundle install` leaves, as after an update of Boule, the first time takes 21 s and the second 8 s. `rails server` took 10 s until its first page the first time, and 5 s from then on.
+It takes longer to start than in CRuby. In a new app with a scaffold, `rails runner 'p Post.count'` took 7 s the first time after `boule bundle install`, which compiles the gems, and 3 to 4 s from then on (4 vCPUs, 2027-01-01). CRuby
+needs about 0.9 s. Without the [compile cache](../README.md#compile-cache) that `bundle install` leaves, as after an update of Boule, the first three times take 6 to 9 s. `rails server` took 9 to 11 s until its first page the first time, and 4 to 5 s from then on.
 
 The page for errors also shows errors in templates, and marks the part of the line that failed ([architecture.md](architecture.md#rails-page-for-errors)). The console on it (`web-console`)
 knows the classes of the app, but not the variables of the code that failed. `binding.console` in that code gives a console with them.

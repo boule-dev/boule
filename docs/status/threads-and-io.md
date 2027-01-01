@@ -9,7 +9,7 @@ Elsewhere it cannot suspend code that C# or C calls, and raises a `FiberError`:
 
 - `==`, `eql?` and `coerce` if a builtin method calls them (`include?`, `uniq`, `Array#==`), and implicit conversions such as `to_str`, `to_ary` and `to_proc`
 - `respond_to_missing?`, `initialize_copy`, `const_missing`, and hooks such as `inherited` and `method_added`
-- `rescue` with an own `===`, `Range#===` and `cover?`, the ends of a new Range, `+` of an object that `sum` adds, `full_message`, `format`, `IO#write` and `<<` of an object with its own `to_s`,
+- `rescue` with an own `===`, `Range#===` and `cover?` (also with an own `<=>`), the ends of a new Range, `+` of an object that `sum` adds, `full_message`, `format`, `IO#write` and `<<` of an object with its own `to_s`,
   `inspect` of an exception with one, and the `hash` of a Struct, Set or Hash that has such objects in it
 - the blocks of `scrub`, `unpack`, `trace_var` and TracePoint, and blocks that C or .NET calls
 - `marshal_dump`, `_load` and the like; `to_json`, `as_json` and `on_load`; and the `read` and `write` of an object that `GzipReader` and `GzipWriter` use
@@ -31,7 +31,7 @@ Also different:
 - If nobody reads from the pipe of `$stdout`, writing to it asks the scheduler with `io_write`, or `io_wait` if it has none. In CRuby the second is only so if `$stdout` is non-blocking, otherwise the
   whole thread waits. `$stderr.puts` calls `io_write` once for the whole line, CRuby twice
 - `io_wait` gets the `timeout` of the IO, where CRuby gives nil
-- `io_pread`, `io_pwrite`, `io_close` and `blocking_operation_wait` are never called, `read_nonblock` does not call `io_read`, and `IO::Buffer#read` and `write` do not ask the scheduler
+- `io_close` is never called, `io_pread` and `io_pwrite` only by `IO::Buffer`, and `blocking_operation_wait` only for C extensions. `read_nonblock` does not call `io_read`
 - An error that ends `gets` or `read` while they wait leaves what they had read for the next read. CRuby loses it
 - An error raised in `unblock` can be lost if the thread that calls it is ending
 - Fibers that write to the same IO take turns, which is slower: four that each write 7 KB 200 times to a pipe take about 70 ms (CRuby 28)

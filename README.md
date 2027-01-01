@@ -89,7 +89,7 @@ to `bin` in the directory that `boule gem env home` prints. These programs need 
 
 The C files of gems are compiled to .NET code if `clang` (up to version 22) and `make` are installed (for `nokogiri` also `xz`), on Linux with glibc 2.38 or newer and
 the `libstdc++` of GCC 13.2 or newer (Ubuntu 24.04, Debian 13), on Alpine Linux, or on macOS with Apple silicon. On Windows, `make` of MSYS2 is enough for these. If something is missing, `boule gem install` says how to get it. The first time, Boule downloads the rest of the compiler,
-35 to 75 MB, to `~/.local/share/boule`. Boule has a part of CRuby's C API so far: `racc`, `bcrypt`, `msgpack` and `nokogiri` work, among others. Other gems are installed without their
+35 to 75 MB, to `~/.local/share/boule`. Boule has 95% of [CRuby's C API](docs/c-api.md): most gems with C files work, such as `racc`, `bcrypt`, `msgpack` and `nokogiri`. The others are installed without their
 C extension, with a warning; many have Ruby code to use instead. See [examples/c_extension.rb](examples/c_extension.rb).
 Gems with C++ or Rust, or with libraries or file numbers of the system, such as `snappy` and `nio4r`, are compiled to machine code by the system's own compiler (`cc`, `c++`, `cargo`; on Windows gcc of MSYS2, and not for Rust): [examples/cpp_extension.rb](examples/cpp_extension.rb).
 See [examples/gems](examples/gems), [examples/installing_gems.rb](examples/installing_gems.rb) and [docs/gems.md](docs/gems.md) for the limits.

@@ -7,6 +7,9 @@ Part of the [status](../status.md) of Boule. Differences from CRuby 4.0.10.
 - An Integer has at most 2^31 bits. `1 << 2**40` is a RangeError (NoMemoryError in CRuby)
 - `Random::Base` is missing
 - `"0_/0+".to_r` is 0 (ZeroDivisionError)
+- If the program defines another `Integer#<=>`, `(1..3).max` and `1.clamp(2, 3)` do not use it; `sort`, `max`, `min` and `minmax` of an Array do
+- `[1, 0.1, 2].sum(0.0) { ... }` calls the block once for each element. CRuby has a bug there, and calls it twice for one of them
+- When two values cannot be compared, the error sometimes names them the other way round
 - `sample(random: nil)` and `shuffle(random: nil)` work (NoMethodError)
 
 ## Strings, encodings and regexes
@@ -53,8 +56,11 @@ Different from CRuby:
 - `ObjectSpace.each_object`, `memsize_of_all` and `dump_all` find all objects, but .NET lists them only for a profiler, so at the first call Boule attaches one to its own process. That takes about 30
   ms, and later calls 3 ms in a small program and 0.6 s with 2 million objects (CRuby 0.05 s). They raise a NotImplementedError if `DOTNET_EnableDiagnostics` is 0 or another profiler is attached;
   classes and modules are found without all this
-- `GC.stat` has only the numbers that .NET's collector can give: `count`, `time`, `minor_gc_count` and `major_gc_count`. `GC.config` has only the `implementation`, `.NET`. `GC.latest_gc_info` and
+- `GC.stat` has only the numbers that .NET's collector can give: `count`, `time`, `minor_gc_count`, `major_gc_count`, `total_allocated_objects` and `total_freed_objects`. The last two are guessed from the
+  number of bytes, as .NET does not count objects. `GC.config` has only the `implementation`, `.NET`. `GC.latest_gc_info` and
   `verify_internal_consistency` do not exist
+- A block of a method that is compiled, so from the third call on, only has the variables of the method that it uses. When the method has ended, objects in the others can be collected while the block still exists
+- While `ObjectSpace.trace_object_allocations` is on, literals in a method that is compiled for the first time count as new objects
 - `GC::Profiler` can miss a collection when several follow each other at once
 - `ObjectSpace.memsize_of` gives the size of the .NET object, 88 bytes for a short String and 176 for an object of an ordinary class (CRuby 40 for both)
 - `ObjectSpace.reachable_objects_from` a waiting Fiber lacks the local variables that no block uses

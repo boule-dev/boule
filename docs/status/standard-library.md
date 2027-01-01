@@ -34,8 +34,9 @@ Of what CRuby has without a gem, only `continuation` is missing. Of its gems, `n
     accept that, though CRuby itself does. `Ripper.lex` differed for 192, in the state of 914 of 6 million tokens, all spaces and comments. Other files can have differences that these do not
   - A subclass of `Ripper` gets the same events in the same order as in CRuby, but `Ripper` reads the whole program before the first one. Warnings come with the token that they are about
   - For a program with a syntax error it gets only the tokens and the errors, and there can be more or other errors and other tokens after the first
+  - For some errors that CRuby finds only after parsing, such as `def f(a, a)`, `Ripper#parse` returns nil, where CRuby has a tree
   - `Ripper#state` in a parser event can differ, and `yydebug = true` prints nothing. `Prism::BACKEND` is `:FFI` (`:CEXT` in CRuby)
-- **`ffi` and `fiddle`**: x64 and arm64 only (Windows only tested in Wine, macOS only on arm64). No `long double` and no `ffi/tools`. The gem's own specs (`test/ffi/run.py
+- **`ffi` and `fiddle`**: x64 and arm64 only (Windows only tested in Wine, macOS only on arm64). No `long double`, no `ffi/tools` and no `Fiddle::MemoryView`. The gem's own specs (`test/ffi/run.py
   --spec`): 4982 pass on Linux (also Alpine), of 4996 on CRuby. Fiddle's tests (`--fiddle`, Ruby 3.4.8): 197 of 201 pass, 23 are skipped. The rest need parts of the test harness, or symbols of CRuby itself
 - **`Marshal`** reads and writes the same data as CRuby. The messages of Boule's own exceptions are UTF-8, where some of CRuby's are US-ASCII, so the bytes differ
 - **`zlib`** is zlib 1.4 rewritten in C#, and compresses to the same bytes. `GzipReader#each_line` and the other `each` methods without a block remember their arguments, which CRuby forgets
