@@ -1347,7 +1347,8 @@ the start of .NET. The outer process is no program of its own because there is n
   carry it in `RubyFrameAttribute`.
 - The time for a `StackTrace` grows with the depth of the stack, and most who ask want the first few lines: `caller_locations(1, 1)`,
   `Thread.each_caller_location` with `break`, the place of a warning or of an `eval`. So `Backtrace.Current()` and `Here()` work out each line only when it is asked for.
-  Of the addresses that `StackWalk` finds, .NET is first asked for 16, so `caller_locations(1, 1)` takes 15 instead of 40 µs in a deep stack.
+  Of the addresses that `StackWalk` finds, .NET is asked for each only once. Such code is never freed, so the answer is kept, about 500 bytes for each place that was in a backtrace.
+  So `caller_locations(1, 1)` takes 3.6 instead of 40 µs in a deep stack.
 - A second table has the syntax node of each call, by the number that Prism gives every node when it parses a file. Parsing the same file again gives the same numbers, so
   that is all `error_highlight` needs to mark the call in the line. A line can have many calls, and an operator, an index or a constant is one, too. In the parts of
   `A::B::C` it is the whole path, as in CRuby. DLLs of older versions do not have this table, and nothing is marked in their code.
