@@ -19,6 +19,12 @@ abstract class Hashing
 
     public abstract Hashing Copy();
 
+    public virtual void Add(RString text) => Add(text.Sp);
+
+    public virtual void Reset() => Finish();
+
+    public virtual bool IsLike(Hashing other) => other.GetType() == GetType() && other.Length == Length;
+
     public static Hashing Create(string name) =>
         name switch
         {
@@ -55,6 +61,31 @@ sealed class NetHashing(IncrementalHash hash, int blockLength) : Hashing
     public override Hashing Copy() => new NetHashing(hash.Clone(), blockLength);
 }
 
+/// <summary>That of a C extension. The object has methods for it, which c/include/ruby/digest.h gives it.</summary>
+sealed class CHashing(Value metadata, Value context) : Hashing
+{
+    public CHashing(Value metadata)
+        : this(metadata, Send(metadata, "__digest_start")) { }
+
+    public override int Length => (int)Send(metadata, "__digest_length").N;
+
+    public override int BlockLength => (int)Send(metadata, "__digest_block_length").N;
+
+    public override void Add(ReadOnlySpan<byte> bytes) => Add(new RString(bytes.ToArray()));
+
+    public override void Add(RString text) => Send(metadata, "__digest_update", context, text);
+
+    public override void Reset() => Send(metadata, "__digest_reset", context);
+
+    public override byte[] Finish() => ((RString)Send(metadata, "__digest_finish", context).O).Sp.ToArray();
+
+    public override Hashing Copy() => new CHashing(metadata, Send(metadata, "__digest_copy", context));
+
+    public override bool IsLike(Hashing other) => other is CHashing { Metadata: var its } && its.O == metadata.O;
+
+    Value Metadata => metadata;
+}
+
 public sealed class DigestObj(RClass c) : RObject(c)
 {
     internal Hashing Hashing = Digest.HashingOf(c) ?? throw Err(CRuntimeError, "Digest::Base cannot be directly inherited in Ruby");
@@ -65,9 +96,16 @@ static class Digest
 {
     static RClass baseClass;
 
-    /// <summary>That of the ancestor directly below Digest::Base, by its name. Null if there is none.</summary>
+    /// <summary>That of a C extension, which its class or an ancestor keeps, or that of the ancestor directly below Digest::Base, by its name. Null if there is none.</summary>
     internal static Hashing HashingOf(RClass c)
     {
+        const string key = "metadata";
+        for (var p = c; p != baseClass; p = p.Super)
+            if (IvDef(p, key))
+            {
+                var metadata = IvAt(p, key);
+                return ClassOf(metadata).Find("__digest_start") != null ? new CHashing(metadata) : throw Err(CTypeError, $"{(p == c ? ToS(p) : $"{ToS(c)}({ToS(p)})")}::metadata is not initialized properly");
+            }
         while (c.Super != baseClass)
             c = c.Super;
         const string prefix = "Digest::";
@@ -98,7 +136,7 @@ static class Digest
             Fz((RBasic)s.O);
             if (a.O is not DigestObj other)
                 throw Err(CRuntimeError, "Digest::Base cannot be directly inherited in Ruby"); // as misleading as in CRuby
-            if (other.Hashing.GetType() != Of(s).Hashing.GetType() || other.Hashing.Length != Of(s).Hashing.Length)
+            if (!other.Hashing.IsLike(Of(s).Hashing))
                 throw Err(CTypeError, "different algorithms");
             lock (other)
                 Of(s).Hashing = other.Hashing.Copy();
@@ -107,14 +145,14 @@ static class Digest
         D0(c, "reset", s =>
         {
             lock (Of(s))
-                Of(s).Hashing.Finish();
+                Of(s).Hashing.Reset();
             return s;
         });
         D1(c, "update", (s, a) =>
         {
             var text = ToStr(a);
             lock (Of(s))
-                Of(s).Hashing.Add(text.Sp);
+                Of(s).Hashing.Add(text);
             return s;
         });
         Also(c, "update", "<<");

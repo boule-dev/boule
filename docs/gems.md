@@ -64,7 +64,7 @@ If that fails, because of C++, Rust, assembly, a library of the system, or file 
   extension is not compiled, but the gem still counts as installed, with a warning that says so.
   All of these work on Alpine Linux and Windows, too, except `nio4r` on Windows, which has no extension there in CRuby either.
 - **Works as well**, but most of these were tried on Linux only:
-  - `oj`, `ox`, `bson`, `cbor`, `google-protobuf`, `RedCloth`, `strptime`, `extlz4`, `syck` and `rbtree`
+  - `oj`, `ox`, `bson`, `cbor`, `google-protobuf`, `RedCloth`, `strptime`, `extlz4`, `syck`, `rbtree`, `digest-blake3`, `digest-whirlpool` and `digest-tiger`
   - with machine code `hiredis`, `hiredis-client`, `eventmachine` and with it `thin`, `rugged`, `sassc`, `mini_racer`, `libxml-ruby`, `curb`, `rmagick`, `curses`, `raindrops` and `numo-narray` (which needs a program `ruby` in `PATH` while it is compiled),
     `patron`, and `io-event`. Its selectors in C need a thread of the system for each Fiber that waits, so `async` uses the one in Ruby (`IO.select`) if `IO_EVENT_SELECTOR` does not name another.
     With 100 clients that send lines to and fro it handles about 15,000 lines a second, but 1,200 with `EPoll` (CRuby: 61,000 and 86,000), and 20,000 Fibers that sleep half a second take 1.5 instead of 20 seconds

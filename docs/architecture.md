@@ -713,6 +713,7 @@ false, as in CRuby for functions that a system lacks. No method returns a number
   `Boule::Syntax` finds the node. The library `prism` could do that, too, but takes much longer to load.
   `syntax_suggest` tries many versions of a file with the parser and stops after a second, so it only asks the C library whether there is an error, without making a tree.
 - `Digest` leaves the hash functions to .NET, except RIPEMD-160, which .NET does not have. The class directly below `Digest::Base` decides by its name which one it is.
+  A C extension can bring one of its own (`digest-blake3`): `c/include/ruby/digest.h` gives its metadata methods that call the functions in C, and `CHashing` calls those.
 - `boule gem` and `boule bundle` run CRuby's RubyGems and Bundler, whose files the build takes unchanged from the gem `rubygems-update` and puts next to `rubylib` in the output. Only their programs and the `.gemspec` files of Boule's libraries are in `src/Boule.StandardLibrary/rubygems`.
   Only `boule/original_rubygems.rb` puts them into `$LOAD_PATH`, and takes the small `Gem` away. `rubygems/defaults/boule.rb` has what is different on Boule: where gems go,
   C extensions, and that Boule's own libraries win over gems of the same name with a C part. The build compiles these files into `boule.rubygems.dll`, together with the
