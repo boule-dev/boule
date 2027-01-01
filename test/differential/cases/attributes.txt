@@ -312,3 +312,29 @@ p wrong, all.map { |o| o.instance_variables.sort }.tally, all.map(&:b).uniq
 fresh = Array.new(500) { Cell.new([]) }
 4.times.map { |t| Thread.new { fresh.each { |o| o.send("#{%w[a b c d][t]}=", t) } } }.each(&:join)
 p fresh.map { |o| [o.a, o.b, o.c, o.d] }.uniq
+### new_variables_in_several_threads
+# threads that make objects of many classes and errors at the same places, with names that no object had before
+module Sets
+  def set(v) = (@shared = v; @other = v + 1)
+end
+classes = Array.new(12) { |i| Class.new { include Sets; class_eval "def initialize(v) = (@v#{i} = v; set(v))" } }
+error = Class.new(StandardError) { def initialize(v) = (@v = v; super("error #{v}")) }
+wrong = Array.new(4) { |t|
+  Thread.new {
+    bad = 0
+    3000.times { |i|
+      k = (i + t) % 12; v = i * 4 + t
+      o = classes[k].new(v)
+      bad += 1 if o.instance_variables != [:"@v#{k}", :@shared, :@other] || o.instance_variables.map { o.instance_variable_get(_1) } != [v, v, v + 1]
+      e = begin; raise error.new(v); rescue => x; x; end
+      bad += 1 if e.message != "error #{v}" || e.instance_variable_get(:@v) != v
+      o = Object.new; names = Array.new(3) { |n| :"@n#{(i / 8 + n * (1 + i % 2))}" }
+      names.each_with_index { |n, j| o.instance_variable_set(n, v + j) }
+      bad += 1 if o.instance_variables != names || names.map { o.instance_variable_get(_1) } != [v, v + 1, v + 2]
+      o.remove_instance_variable(names[1]); o.instance_variable_set(:@last, v)
+      bad += 1 if o.instance_variables != [names[0], names[2], :@last] || o.instance_variable_get(names[2]) != v + 2
+    }
+    bad
+  }
+}.sum(&:value)
+p wrong

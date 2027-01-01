@@ -162,7 +162,13 @@ public sealed class Shape
 
     readonly IvSite.Reading[] readings;
     readonly IvSite.Writing[] writings;
-    readonly Dictionary<string, IvSite.Writing> next = new();
+
+    /// <summary>
+    /// What adding a variable leads to, null as long as nothing was added. Read without a lock, because threads that make errors or call
+    /// instance_variable_set ask the same few shapes each time. Changed in a lock on `without`.
+    /// </summary>
+    ConcurrentDictionary<string, IvSite.Writing> next;
+
     readonly Dictionary<string, Shape> without = new();
 
     /// <summary>Those that a removal led to, so that removing and adding in turn does not make ever more shapes.</summary>
@@ -241,10 +247,14 @@ public sealed class Shape
     [MethodImpl(MethodImplOptions.NoInlining)]
     IvSite.Writing Adding(string name)
     {
+        if (Volatile.Read(ref next) is { } before && before.TryGetValue(name, out var known))
+            return known;
         int i;
-        lock (next)
+        lock (without)
         {
-            if (next.TryGetValue(name, out var known))
+            if (next == null)
+                Volatile.Write(ref next, new(1, 3)); // most shapes lead to none or one
+            if (next.TryGetValue(name, out known))
                 return known;
             string[] names = [.. Names, name];
             i = Array.IndexOf(slots, name); // it was removed before
@@ -4125,7 +4135,8 @@ public static partial class RT
         do
             at = o.Shape.Writing(s.Name, s.Number);
         while (at.To != at.From && !o.Reshape(at.From, at.To));
-        s.LastWrite = at;
+        if (s.Remembers())
+            s.LastWrite = at;
         o.Slot(at.Index).Set(v);
     }
 
