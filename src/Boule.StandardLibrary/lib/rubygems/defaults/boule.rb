@@ -202,6 +202,9 @@ module Gem
         # With another kind to go on with, IL stops at a library that only the other one can use
         Thread.current.thread_variable_set(:boule_c_extensions, { "BOULE_C_EXTENSIONS" => kind, "BOULE_C_SYSTEM_LIBRARIES" => other })
         yield
+        log = File.join(@spec.extension_dir, "gem_make.out")
+        missing = File.file?(log) ? File.binread(log).scan(/^Boule's C API has no (.+)/).flatten.uniq : []
+        Gem.boule_warn("#{@spec.full_name} calls functions that Boule's C API does not have. That is a NotImplementedError: #{missing.join(", ")}") unless missing.empty?
       ensure
         Thread.current.thread_variable_set(:boule_c_extensions, nil)
       end
@@ -243,6 +246,10 @@ module Gem
         kind = Thread.current.thread_variable_get(:boule_c_extensions)
         # The makefile has the drive in it, without which it does not find Boule
         command = command.reject { |x| x == "DESTDIR=" } if Gem.win_platform? && command.is_a?(Array)
+        # RubyGems deletes the object files when all is installed
+        if kind && kind["BOULE_C_EXTENSIONS"] == "native" && command.is_a?(Array) && command.last == "clean" && !(names = Boule::CCompiler.missing_functions(dir)).empty?
+          results << "Boule's C API has no #{names.join(", ")}\n" # for boule_compile
+        end
         super(command, results, command_name, dir, kind ? env.merge(kind) : env, &)
       end
     end)

@@ -1,6 +1,6 @@
 """Writes what stands between the machine code of a C extension and the functions of Boule.CApi.Api:
 src/Boule.CApi/c/native_api.c, a function of C for each that calls C# through a pointer, and src/Boule.CApi/NativeApi.g.cs, what these pointers lead to.
-Also c/weak.h, which lets an extension have functions of its own with the names of those in C.
+It removes the functions that Boule has from c/missing.c. Also c/weak.h, which lets an extension have functions of its own with the names of those in C.
 
     python3 tools/generate-native-api.py [--check]
 
@@ -64,8 +64,18 @@ def in_c(all):
     return "\n".join(lines) + "\n"
 
 
+def names_in_c():
+    return {a or b for file in OWN for a, b in IN_C.findall((CAPI / "c" / file).read_text().replace("\\\n", " "))}
+
+
+def missing(all):
+    """What CRuby has and Boule does not."""
+    there = {*all, *names_in_c()}
+    return re.sub(r"^MISSING\((\w+)\)\n", lambda m: "" if m[1] in there else m[0], (CAPI / "c/missing.c").read_text(), flags=re.M)
+
+
 def weak():
-    names = {a or b for file in OWN for a, b in IN_C.findall((CAPI / "c" / file).read_text().replace("\\\n", " "))}
+    names = names_in_c()
     return "\n".join([
         "/* Made by tools/generate-native-api.py. An extension can have functions with these names itself, for versions of Ruby without them. Its own are used then. */",
         *(f"#pragma weak {name}" for name in sorted(names)),
@@ -105,7 +115,7 @@ def in_cs(all):
 
 all = functions()
 old = []
-for path, text in ((CAPI / "c/native_api.c", in_c(all)), (CAPI / "c/weak.h", weak()), (CAPI / "NativeApi.g.cs", in_cs(all))):
+for path, text in ((CAPI / "c/native_api.c", in_c(all)), (CAPI / "c/weak.h", weak()), (CAPI / "c/missing.c", missing(all)), (CAPI / "NativeApi.g.cs", in_cs(all))):
     if "--check" not in sys.argv:
         path.write_text(text)
     elif not path.exists() or path.read_text() != text:

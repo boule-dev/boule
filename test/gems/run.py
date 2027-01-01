@@ -607,6 +607,46 @@ void Init_counter(void) {
     "broken/lib/broken.rb": "begin\n  require 'broken/broken'\nrescue LoadError\n  BROKEN = :ruby\nend\n",
     "broken/ext/extconf.rb": "require 'mkmf'\ncreate_makefile('broken/broken')\n",
     "broken/ext/broken.c": "#include <ruby.h>\nvoid rb_not_there(void);\nvoid Init_broken(void) { rb_not_there(); }\n",
+    # one that uses a function of CRuby which Boule does not have, and one that calls a function of another extension
+    "lacking/lacking.gemspec": GEMSPEC.format(name="lacking", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "lacking/ext/extconf.rb": """require 'mkmf'
+require 'fiddle'
+Fiddle.dlopen(nil)
+have_func('rb_hash_tbl')
+have_func('rb_hash_size')
+# a library that comes with the gem and has a function with such a name
+Dir.mkdir('own')
+File.write('own/own.c', 'int onig_compile(int x) { return x + 1; }')
+system("#{RbConfig::CONFIG['CC']} -fPIC -c own/own.c -o own/own.object && ar rcs own/libown.a own/own.object") or abort
+$LIBPATH << "#{Dir.pwd}/own"
+have_library('own', 'onig_compile') or abort
+create_makefile('lacking')
+""",
+    "lacking/ext/lacking.c": """#include <ruby.h>
+#if defined(HAVE_RB_HASH_TBL) || !defined(HAVE_RB_HASH_SIZE)
+#error have_func
+#endif
+static VALUE size(VALUE self, VALUE h) { return rb_hash_size(h); }
+static VALUE table(VALUE self, VALUE h) { return rb_hash_tbl(h, __FILE__, __LINE__) ? Qtrue : Qfalse; }
+int onig_compile(int x);
+static VALUE own(VALUE self) { return INT2FIX(onig_compile(4)); }
+void Init_lacking(void) {
+    rb_define_module_function(rb_define_module("Lacking"), "size", size, 1);
+    rb_define_module_function(rb_define_module("Lacking"), "table", table, 1);
+    rb_define_module_function(rb_define_module("Lacking"), "own", own, 0);
+}
+""",
+    "vernier/lib/vernier/collector.rb": "class Vernier\n  class Collector\n    class TimeCollector\n    end\n  end\nend\n",
+    "giver/giver.gemspec": GEMSPEC.format(name="giver", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "giver/ext/extconf.rb": "require 'mkmf'\ncreate_makefile('giver')\n",
+    "giver/ext/giver.c": "#include <ruby.h>\nVALUE giver_call(VALUE x) { return rb_funcall(x, rb_intern(\"call\"), 0); }\nvoid Init_giver(void) { rb_define_module(\"Giver\"); }\n",
+    "taker/taker.gemspec": GEMSPEC.format(name="taker", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "taker/ext/extconf.rb": "require 'mkmf'\ncreate_makefile('taker')\n",
+    "taker/ext/taker.c": """#include <ruby.h>
+VALUE giver_call(VALUE x);
+static VALUE take(VALUE self, VALUE x) { return rb_ary_new_from_args(1, giver_call(x)); }
+void Init_taker(void) { rb_define_module_function(rb_define_module("Taker"), "take", take, 1); }
+""",
     # one that needs xz, as nokogiri does, and one with a library that is compiled for this machine
     "needy/needy.gemspec": GEMSPEC.format(name="NAME", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
     "needy/ext/extconf.rb": """require 'mkmf'
@@ -1224,7 +1264,7 @@ C_STEPS = [
     (".", "boule -e 'require \"date\"; require \"stringio\"; p Date::VERSION, Date.new(2026, 12, 28).yday, StringIO::VERSION'", 0, ['"3.', "362", '"3.']),
     (".", "BOULE_CLANG=no-clang boule gem pristine date stringio && boule compiled_stringio/app/app.rb", 1, ["Until then, Boule goes on with its own stringio 3.", "IN_C"]),
     ("broken", "boule gem build broken.gemspec", 0, ["File: broken-0.1.0.gem"]),
-    (".", "boule gem install --local broken/broken-0.1.0.gem", 0, ["broken-0.1.0 is installed without its C extension", "gem_make.out", "1 gem installed"]),
+    (".", "BOULE_C_EXTENSIONS=il boule gem install --local broken/broken-0.1.0.gem", 0, ["broken-0.1.0 is installed without its C extension", "gem_make.out", "1 gem installed"]),
     ("needy", "for x in xz pkg machine; do sed s/NAME/needy-$x/ needy.gemspec > $x.gemspec; WHAT=$x boule gem build $x.gemspec; done", 0, ["File: needy-xz-0.1.0.gem", "File: needy-machine-0.1.0.gem"]),
     ("needy", "WHAT=pkg boule gem install --local needy-pkg-0.1.0.gem", 0, ["because the program pkg-config is not installed", "Once that is solved, `boule gem pristine needy-pkg` compiles it"]),
     ("needy", "WHAT=xz boule gem install --local needy-xz-0.1.0.gem", 0, ["because the program xz is not installed", "`boule gem pristine needy-xz` compiles it"]),
@@ -1293,8 +1333,20 @@ NATIVE_STEPS = [
     ("shared/app", "boule bundle exec boule -e 'require \"cpp\"; require \"counter\"; require \"second\"; p Cpp.half(\"four\"), Counter.square(7), Second'", 0, ["2\n49\nSecond\n"]),
     ("shared/app", "boule -e 'puts Dir.glob(Gem.user_dir + \"/bundler/gems/**/*.so.dll\", File::FNM_DOTMATCH).map { |x| File.basename(x) + \" \" + File.binread(x, 4).dump }.uniq.sort'", 0,
      ['counter.so.dll "MZ', f'cpp.so.dll "{DUMPED}"', 'second.so.dll "MZ']),
-    ("broken", "boule gem build broken.gemspec && boule gem install --local broken-0.1.0.gem", 0, ["because Boule's C API has no rb_not_there, see ", "1 gem installed", "!pristine"]),
-    (".", "boule -e 'require \"broken\"; p BROKEN'", 0, [":ruby"]),
+    # A function that Boule lacks is an error when it is called
+    ("lacking", "boule gem build lacking.gemspec && boule gem install --local lacking-0.1.0.gem", 0,
+     ["lacking-0.1.0 calls functions that Boule's C API does not have. That is a NotImplementedError: rb_hash_tbl\n", "1 gem installed", "!without its C extension"]),
+    (".", "boule -e 'require \"lacking\"; p Lacking.size({1 => 2}); begin; Lacking.table({}); rescue NotImplementedError; puts $!.message; end; p Lacking.size({}), Lacking.own'", 0,
+     ["1\nBoule's C API has no rb_hash_tbl\n0\n5\n"]),
+    ("vernier", "boule -I lib -e 'require \"vernier/collector\"; Vernier::Collector::TimeCollector.new(:wall, {})'", 1, ["vernier cannot measure time in Boule", "(NotImplementedError)"]),
+    # Extensions that are machine code can call functions of each other. In Windows they cannot, as in CRuby
+    *([] if os.name == "nt" else [
+        ("giver", "boule gem build giver.gemspec && boule gem install --local giver-0.1.0.gem", 0, ["1 gem installed", "!WARNING", "!machine code"]),
+        ("taker", "boule gem build taker.gemspec && boule gem install --local taker-0.1.0.gem", 0, ["1 gem installed", "!WARNING"]),
+        (".", "boule -e 'require \"giver\"; require \"taker\"'", 1, ["(LoadError)", "it needs the function giver_call of ", "giver.so.dll, which is IL", "BOULE_C_EXTENSIONS=native boule gem pristine"]),
+        (".", "BOULE_C_EXTENSIONS=native boule gem pristine giver && boule -e 'require \"giver\"; require \"taker\"; p Taker.take(-> { 5 }); begin; Taker.take(-> { raise \"no\" }); rescue; p $!; end; p Taker.take(-> { 6 })'", 0,
+         ["[5]\n#<RuntimeError: no>\n[6]\n"]),
+    ]),
     ("needy", "sed s/NAME/needy/ needy.gemspec > x.gemspec && boule gem build x.gemspec && WHAT=xz boule gem install --local needy-0.1.0.gem", 0, ["because the program xz is not installed", "!machine code"]),
 ]
 

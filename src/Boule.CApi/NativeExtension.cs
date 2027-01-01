@@ -16,6 +16,9 @@ sealed unsafe partial class NativeExtension : Extension
     readonly delegate* unmanaged<nint, int, long*, int*, long> any;
     readonly delegate* unmanaged<nint, nint, int*, long> data;
     readonly delegate* unmanaged[SuppressGCTransition]<void> letWait;
+    // For functions of other extensions. null in one that an older Boule compiled
+    readonly delegate* unmanaged[SuppressGCTransition]<nint> entered;
+    readonly delegate* unmanaged[SuppressGCTransition]<nint, void> waitFor;
     readonly nint start,
         initialize;
 
@@ -40,15 +43,20 @@ sealed unsafe partial class NativeExtension : Extension
 
     protected override nint Symbol(string name) => NativeLibrary.TryGetExport(library, name, out nint p) ? p : 0;
 
-    NativeExtension(nint library, string name)
+    readonly string file;
+
+    NativeExtension(nint library, string file, string name)
     {
         this.library = library;
+        this.file = file;
         nint Export(string f) => NativeLibrary.TryGetExport(library, f, out nint p) ? p : throw new BadImageFormatException($"it has no {f}");
         method = (delegate* unmanaged<nint, int, int, long*, long, int*, long>)Export("boule_enter_method");
         block = (delegate* unmanaged<nint, long, long, int, long*, long, int*, long>)Export("boule_enter_block");
         any = (delegate* unmanaged<nint, int, long*, int*, long>)Export("boule_enter_any");
         data = (delegate* unmanaged<nint, nint, int*, long>)Export("boule_enter_data");
         letWait = (delegate* unmanaged[SuppressGCTransition]<void>)Export("boule_let_wait");
+        entered = (delegate* unmanaged[SuppressGCTransition]<nint>)Symbol("boule_entered");
+        waitFor = (delegate* unmanaged[SuppressGCTransition]<nint, void>)Symbol("boule_wait_for");
         start = Export("boule_start");
         initialize = Export("Init_" + name);
         for (var f = (Function*)Export("boule_functions"); f->Name != null; f++)
@@ -85,8 +93,15 @@ sealed unsafe partial class NativeExtension : Extension
         file = ProgramFiles.Loadable(file);
         try
         {
-            nint found = OperatingSystem.IsWindows() ? LoadWithMsys2(file) : 0;
-            return new(found != 0 ? found : NativeLibrary.Load(file), name);
+            lock (all)
+            {
+                nint found = OperatingSystem.IsWindows() ? LoadWithMsys2(file) : LoadWithOthers(file);
+                var code = new NativeExtension(found != 0 ? found : NativeLibrary.Load(file), file, name);
+                all.Add(code);
+                if (sharing != null)
+                    sharing = [.. all];
+                return code;
+            }
         }
         catch (DllNotFoundException) when (Problem(file) is { } problem)
         {
@@ -95,6 +110,68 @@ sealed unsafe partial class NativeExtension : Extension
             throw new DllNotFoundException(problem);
         }
     }
+
+    /// <summary>In the order in which they were loaded.</summary>
+    static readonly List<NativeExtension> all = [];
+
+    /// <summary>
+    /// The same, once an extension needed a function that it does not have itself: in CRuby, extensions can call functions of each other, as those of sequel_pg do with pg's. Until then, each
+    /// sees only its own. So the libraries that some contain, such as zlib, do not get in the way of others, or of .NET.
+    /// </summary>
+    static volatile NativeExtension[] sharing;
+
+    /// <summary>
+    /// 0 if that is not possible for another reason than a missing function. As in CRuby, a function that nobody has is no error until it is called, which ends the process: another extension
+    /// that is loaded later may have it.
+    /// </summary>
+    static nint LoadWithOthers(string file)
+    {
+        const int lazy = 1,
+            now = 2;
+        bool mac = OperatingSystem.IsMacOS();
+        int alone = mac ? 4 : 0, // RTLD_LOCAL
+            global = mac ? 8 : 0x100,
+            noLoad = mac ? 0x10 : 4;
+        if (sharing == null)
+        {
+            nint found = Load(file, now | alone, out string error);
+            if (found != 0)
+                return found;
+            if (!MissingFunction().IsMatch(error))
+                return 0;
+            sharing = [.. all];
+            foreach (var one in sharing)
+                if (one.waitFor != null)
+                    Load(one.file, lazy | global | noLoad, out _);
+        }
+        nint library = Load(file, now | global, out string problem);
+        if (library != 0 || MissingFunction().Match(problem) is not { Success: true } missing)
+            return library;
+        string name = missing.Groups.Values.Skip(1).First(g => g.Success).Value;
+        // Errors could not leave its functions
+        if (sharing.FirstOrDefault(x => x.waitFor == null && x.Symbol(name) != 0) is { } old)
+            throw new BadImageFormatException($"it needs the function {name} of {old.file}, which an older Boule compiled. `boule gem pristine` with the name of its gem compiles it again");
+        if (InIl(name) is { } il)
+            throw new BadImageFormatException($"it needs the function {name} of {il}, which is IL. `BOULE_C_EXTENSIONS=native boule gem pristine` with the name of its gem compiles it to machine code");
+        library = Load(file, lazy | global, out problem);
+        // A variable, which has to be there at once. IL does not keep the names of those
+        if (library == 0 && MissingFunction().Match(problem) is { Success: true } variable && AllInIl() is { Length: > 0 } files)
+            throw new BadImageFormatException($"{variable.Value}. Another extension may have it, and only machine code can share that. These are IL: {string.Join(", ", files)}. "
+                + "`BOULE_C_EXTENSIONS=native boule gem pristine` with the name of a gem compiles it to machine code");
+        return library;
+    }
+
+    static nint Load(string file, int flags, out string error)
+    {
+        dlerror(); // now, because .NET looks it up at the first call, which would clear the error
+        nint library = dlopen(file, flags);
+        error = library == 0 ? Marshal.PtrToStringUTF8(dlerror()) ?? "" : null;
+        return library;
+    }
+
+    // glibc, musl and macOS
+    [GeneratedRegex(@"undefined symbol: ([^\s,]+)|: (\S+): symbol not found|symbol not found in flat namespace '_([^']+)'")]
+    private static partial Regex MissingFunction();
 
     /// <summary>
     /// Where the libraries of MSYS2 are, if it is there: an extension that was compiled with them needs them again, as with RubyInstaller, and hardly anybody has the directory in PATH.
@@ -132,9 +209,9 @@ sealed unsafe partial class NativeExtension : Extension
     {
         if (OperatingSystem.IsWindows())
             return null;
-        dlerror(); // now, because .NET looks it up at the first call, which would clear the error
         const int lazy = 1;
-        return dlopen(file, lazy) == 0 ? Marshal.PtrToStringUTF8(dlerror()) : null;
+        Load(file, lazy, out string error);
+        return error;
     }
 
     [LibraryImport("libc", StringMarshalling = StringMarshalling.Utf8)]
@@ -182,7 +259,18 @@ sealed unsafe partial class NativeExtension : Extension
     internal static void Wait(Exception e)
     {
         waiting = e;
-        running.letWait();
+        if (sharing is { } others && running.entered != null)
+            TellAll(others, running.entered());
+        else
+            running.letWait();
+    }
+
+    /// <param name="place">0 if no error waits any more</param>
+    static void TellAll(NativeExtension[] others, nint place)
+    {
+        foreach (var one in others)
+            if (one.waitFor != null)
+                one.waitFor(place);
     }
 
     NativeExtension Enter()
@@ -200,6 +288,8 @@ sealed unsafe partial class NativeExtension : Extension
         {
             var e = waiting;
             waiting = null;
+            if (sharing is { } others)
+                TellAll(others, 0);
             RT.ThrowAgain(e);
         }
         return result;

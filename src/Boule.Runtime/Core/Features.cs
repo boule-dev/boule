@@ -797,6 +797,7 @@ public static partial class RT
         ("/rake/baseextensiontask.rb", "boule/rake_compiler.rb"),
         ("/io/event/selector.rb", "boule/io_event.rb"),
         ("/stackprof.rb", "boule/stackprof.rb"),
+        ("/vernier/collector.rb", "boule/vernier.rb"),
     ];
 
     /// <summary>What a require does next.</summary>

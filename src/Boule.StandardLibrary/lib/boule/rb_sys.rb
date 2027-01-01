@@ -54,7 +54,7 @@ if defined?(RbSys::Mkmf) && defined?(Boule::CCompiler) && !defined?(Boule::RustM
 
       def self.linker
         names = Boule::CCompiler::NATIVE_EXPORTS
-        api = [Boule::CCompiler.api]
+        api = [Boule::CCompiler.api, Boule::CCompiler.missing]
         api += names.map { |x| "-Wl,-exported_symbol,_#{x}" } if Boule::CCompiler.macos?
         format(LINKER, names: names.map { |x| "#{x};" }.join(" "), api: Shellwords.join(api), cc: Boule::CCompiler.cc)
       end
