@@ -13,7 +13,7 @@
     <PackageIcon>icon.png</PackageIcon>
     <!-- Packing fails if a public member of the last release is gone or changed. For one that is meant to change see CONTRIBUTING.md -->
     <EnablePackageValidation>true</EnablePackageValidation>
-    <PackageValidationBaselineVersion>0.1.0-preview.3</PackageValidationBaselineVersion>
+    <PackageValidationBaselineVersion>0.1.0-preview.4</PackageValidationBaselineVersion>
     <!-- C# can name arguments -->
     <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
   </PropertyGroup>

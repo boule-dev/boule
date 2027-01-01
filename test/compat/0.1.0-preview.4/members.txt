@@ -1,0 +1,188 @@
+static Boule.Runtime.RT.MaxIsPlain(System.Boolean) : System.Boolean
+static Boule.Runtime.RT.EqualTo(Boule.Runtime.Value, Boule.Runtime.Value) : System.Int32
+static Boule.Runtime.RT.HashOfElements(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.NeedsNoArray() : System.Boolean
+static Boule.Runtime.RT.NoElement() : Boule.Runtime.Value
+static Boule.Runtime.RT.OrderOf(Boule.Runtime.Value, Boule.Runtime.Value) : System.Int32
+static Boule.Runtime.RT.CallReader(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.CallWriter(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.ReadSlot(Boule.Runtime.Value, System.Int32) : Boule.Runtime.Value
+static Boule.Runtime.RT.ReadsSlot(Boule.Runtime.Site, Boule.Runtime.Value) : System.Int32
+static Boule.Runtime.RT.WriteSlot(Boule.Runtime.Value, System.Int32, Boule.Runtime.Value) : System.Void
+static Boule.Runtime.RT.WritesSlot(Boule.Runtime.Site, Boule.Runtime.Value) : System.Int32
+static Boule.Runtime.RT.Placed(Boule.Runtime.Code, System.String) : Boule.Runtime.Code
+Boule.Runtime.CaseTable..ctor(System.String)
+static Boule.Runtime.RT.FindCase(Boule.Runtime.CaseTable, Boule.Runtime.Value) : System.Int32
+static Boule.Runtime.RT.IsThrow(System.Exception) : System.Boolean
+static Boule.Runtime.RT.ConstAtSite(Boule.Runtime.Value, Boule.Runtime.ConstSite) : Boule.Runtime.Value
+static Boule.Runtime.RT.EnterFrame(Boule.Runtime.Value, System.Object, Boule.Runtime.Proc, Boule.Runtime.Env) : System.Void
+static Boule.Runtime.RT.LeaveFrame(Boule.Runtime.Value, System.Object, Boule.Runtime.Proc, Boule.Runtime.Env) : System.Void
+static Boule.Runtime.RT.MayStop(Boule.Runtime.Value, System.Object, Boule.Runtime.Proc, Boule.Runtime.Env) : System.Void
+static Boule.Runtime.RT.TraceMethodStart(System.Boolean, Boule.Runtime.Value, System.Object, Boule.Runtime.Proc, Boule.Runtime.Env) : System.Void
+static Boule.Runtime.RT.StackIsFull() : System.Boolean
+static Boule.Runtime.RT.StrCatOrFail(Boule.Runtime.Value[]) : Boule.Runtime.Value
+Boule.Runtime.MOpt1..ctor()
+Boule.Runtime.MOpt2..ctor()
+Boule.Runtime.MOpt3..ctor()
+static Boule.Runtime.RT.IsAbsent(Boule.Runtime.Value) : System.Boolean
+gone 1 static Boule.Runtime.RT.ConstIn(Boule.Runtime.Value, System.String) : Boule.Runtime.Value
+gone 1 static Boule.Runtime.RT.ConstInDef(Boule.Runtime.Value, System.String) : System.Boolean
+gone 1 static Boule.Runtime.RT.ConstSet(Boule.Runtime.Code, System.String, Boule.Runtime.Value) : System.Void
+gone 1 static Boule.Runtime.RT.ConstSetIn(Boule.Runtime.Value, System.String, Boule.Runtime.Value) : System.Void
+gone 1 static Boule.Runtime.RT.FlipIsOn(Boule.Runtime.FlipSite) : System.Boolean
+gone 1 static Boule.Runtime.RT.FlipSet(Boule.Runtime.FlipSite, System.Boolean) : System.Void
+gone 1 static Boule.Runtime.RT.MethDef(Boule.Runtime.Value, System.String, System.Boolean) : System.Boolean
+gone 1 static Boule.Runtime.RT.MethDefIn(Boule.Runtime.Value, System.String, System.Boolean, Boule.Runtime.Refinements) : System.Boolean
+gone 1 static Boule.Runtime.RT.NoPat(Boule.Runtime.Value) : System.Void
+gone 1 static Boule.Runtime.RT.OpenClass(Boule.Runtime.Value, System.Boolean, Boule.Runtime.Code, System.String, Boule.Runtime.Value, System.Boolean, System.Boolean) : Boule.Runtime.RClass
+gone 1 static Boule.Runtime.RT.SetVis(Boule.Runtime.Code, System.String) : System.Void
+gone 1 virtual Boule.Runtime.Code.Call0(Boule.Runtime.Value, Boule.Runtime.Proc) : Boule.Runtime.Value
+gone 1 virtual Boule.Runtime.Code.Call1(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value) : Boule.Runtime.Value
+gone 1 virtual Boule.Runtime.Code.Call2(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+gone 1 virtual Boule.Runtime.Code.Call3(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+gone 1 virtual Boule.Runtime.Code.CallN(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value[]) : Boule.Runtime.Value
+gone 1 virtual Boule.Runtime.Proc.Call0(Boule.Runtime.Value, Boule.Runtime.Proc) : Boule.Runtime.Value
+gone 1 virtual Boule.Runtime.Proc.Call1(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value) : Boule.Runtime.Value
+gone 1 virtual Boule.Runtime.Proc.Call2(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+gone 1 virtual Boule.Runtime.Proc.Call3(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+gone 1 virtual Boule.Runtime.Proc.CallN(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value[]) : Boule.Runtime.Value
+gone 3 static Boule.Runtime.RT.SetError(System.Exception) : System.Void
+gone abstract in Boule.Runtime.B0: Call0
+gone abstract in Boule.Runtime.B1: Call1
+gone abstract in Boule.Runtime.B2: Call2
+gone abstract in Boule.Runtime.BN: CallN
+gone abstract in Boule.Runtime.Code: CallN
+gone abstract in Boule.Runtime.MN: CallN
+gone abstract in Boule.Runtime.Proc: Call0
+gone abstract in Boule.Runtime.Proc: Call1
+gone abstract in Boule.Runtime.Proc: Call2
+gone abstract in Boule.Runtime.Proc: Call3
+gone abstract in Boule.Runtime.Proc: CallN
+abstract in Boule.Runtime.B0: Raw0
+abstract in Boule.Runtime.B1: Raw1
+abstract in Boule.Runtime.B2: Raw2
+abstract in Boule.Runtime.BN: RawN
+abstract in Boule.Runtime.Code: RawN
+abstract in Boule.Runtime.MN: RawN
+abstract in Boule.Runtime.Proc: Raw0
+abstract in Boule.Runtime.Proc: Raw1
+abstract in Boule.Runtime.Proc: Raw2
+abstract in Boule.Runtime.Proc: Raw3
+abstract in Boule.Runtime.Proc: RawN
+static Boule.Runtime.RT.Arrive(System.Object, System.Int32) : System.Exception
+static Boule.Runtime.RT.ArriveAgain() : System.Exception
+static Boule.Runtime.RT.Failed(Boule.Runtime.Value) : System.Boolean
+static Boule.Runtime.RT.Leave(System.Object, System.Int32) : Boule.Runtime.Value
+static Boule.Runtime.RT.LeaveAgain(System.Exception) : Boule.Runtime.Value
+static Boule.Runtime.RT.ThrowFailed(Boule.Runtime.Value) : System.Void
+virtual Boule.Runtime.Code.Raw0(Boule.Runtime.Value, Boule.Runtime.Proc) : Boule.Runtime.Value
+virtual Boule.Runtime.Code.Raw1(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value) : Boule.Runtime.Value
+virtual Boule.Runtime.Code.Raw2(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+virtual Boule.Runtime.Code.Raw3(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+virtual Boule.Runtime.Code.RawN(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value[]) : Boule.Runtime.Value
+virtual Boule.Runtime.Proc.Raw0(Boule.Runtime.Value, Boule.Runtime.Proc) : Boule.Runtime.Value
+virtual Boule.Runtime.Proc.Raw1(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value) : Boule.Runtime.Value
+virtual Boule.Runtime.Proc.Raw2(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+virtual Boule.Runtime.Proc.Raw3(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+virtual Boule.Runtime.Proc.RawN(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value[]) : Boule.Runtime.Value
+static Boule.Runtime.RT.ConstAtWaits(Boule.Runtime.ConstSite, Boule.Runtime.Value) : System.Boolean
+static Boule.Runtime.RT.ConstWaits(Boule.Runtime.ConstSite, Boule.Runtime.Code) : System.Boolean
+static Boule.Runtime.RT.LoadConst(Boule.Runtime.ConstSite, Boule.Runtime.Code) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+static Boule.Runtime.RT.LoadConstAt(Boule.Runtime.Value, System.String) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+static Boule.Runtime.RT.ReqRelAsync(System.String, Boule.Runtime.Value) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+static Boule.Runtime.RT.EvalOn(Boule.Runtime.Value, System.String, System.String, Boule.Runtime.Value[], Boule.Runtime.BindObj) : Boule.Runtime.Value
+static Boule.Runtime.RT.IsEvalOn(Boule.Runtime.Value, System.String, System.String) : System.Boolean
+static Boule.Runtime.RT.MethodToEval(Boule.Runtime.Value, Boule.Runtime.BindObj) : Boule.Runtime.Value
+static Boule.Runtime.RT.PlaceForEval(Boule.Runtime.Value, Boule.Runtime.Code, Boule.Runtime.Proc, System.String, System.Int32, System.String, System.Int32) : Boule.Runtime.BindObj
+static Boule.Runtime.RT.SentEval(Boule.Runtime.Value) : System.String
+static Boule.Runtime.RT.SentEvalIn(Boule.Runtime.Value[]) : System.String
+static Boule.Runtime.RT.CaseAsync(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Refinements, Boule.Runtime.Value, System.Boolean) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+static Boule.Runtime.RT.CaseWaits(Boule.Runtime.Value, System.Boolean) : System.Boolean
+static Boule.Runtime.RT.HashPutAsync(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+static Boule.Runtime.RT.HashesInRuby(Boule.Runtime.Value) : System.Boolean
+static Boule.Runtime.RT.PartAsync(Boule.Runtime.Value) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+static Boule.Runtime.RT.BindForwarding(Boule.Runtime.Value[], System.Int32, System.Int32, Boule.Runtime.Value&) : Boule.Runtime.Value[]
+static Boule.Runtime.RT.Forward(Boule.Runtime.Value[], Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value[]
+static Boule.Runtime.RT.NamedOrHash(Boule.Runtime.Code, Boule.Runtime.Value[]) : Boule.Runtime.Value[]
+static Boule.Runtime.RT.IntArrLit(System.String) : Boule.Runtime.Value
+static Boule.Runtime.RT.NeedsText(Boule.Runtime.Value) : System.Boolean
+static Boule.Runtime.RT.PartOrFail(Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.StrCat2OrFail(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.StrCat3OrFail(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.StrCat4OrFail(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.StrCat5OrFail(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.StrCat6OrFail(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.StrCat7OrFail(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.StrCat8OrFail(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.JumpFrom(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Proc) : Boule.Runtime.Value
+static Boule.Runtime.RT.KwOnly(Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.HashInArray(Boule.Runtime.Value[]) : Boule.Runtime.Value[]
+Boule.Runtime.KwNames..ctor(System.String)
+static Boule.Runtime.RT.BindNamed(Boule.Runtime.Value[], System.Int32, System.Int32, System.Int32, System.Boolean, System.String, Boule.Runtime.Value&) : Boule.Runtime.Value[]
+static Boule.Runtime.RT.KwDone(Boule.Runtime.Value[], Boule.Runtime.Value, System.String) : System.Void
+static Boule.Runtime.RT.KwGet(Boule.Runtime.Value[], Boule.Runtime.Value&, System.String, Boule.Runtime.Value&) : System.Boolean
+static Boule.Runtime.RT.KwMissingIn(Boule.Runtime.Value[], Boule.Runtime.Value, System.String) : System.Void
+static Boule.Runtime.RT.KwRest(Boule.Runtime.Value[], Boule.Runtime.Value, System.String) : Boule.Runtime.Value
+static Boule.Runtime.RT.Named(Boule.Runtime.Code, Boule.Runtime.Value[], Boule.Runtime.KwNames) : Boule.Runtime.Value[]
+virtual Boule.Runtime.Code.get_TakesNames() : System.Boolean
+static Boule.Runtime.RT.ElementsOf(Boule.Runtime.Value) : Boule.Runtime.Value[]
+static Boule.Runtime.RT.JoinArgs(Boule.Runtime.Value[], Boule.Runtime.Value) : Boule.Runtime.Value[]
+static Boule.Runtime.RT.ListFor(System.Int32) : Boule.Runtime.Value
+static Boule.Runtime.RT.IsRecorded(Boule.Runtime.Proc, System.Int32) : System.Boolean
+static Boule.Runtime.RT.Record(Boule.Runtime.Value, System.String, System.Int32) : System.Void
+static Boule.CompilerServices.RubyProgram.Run(System.Type, System.String[]) : System.Int32
+static Boule.Runtime.RT.ReqRelBy(Boule.Runtime.Value, System.String, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.ReqRelByAsync(Boule.Runtime.Value, System.String, Boule.Runtime.Value) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+Boule.Runtime.Scope..ctor(System.String)
+static Boule.Runtime.RT.BindingThrough(Boule.Runtime.Value, Boule.Runtime.BindObj) : Boule.Runtime.Value
+static Boule.Runtime.RT.EvalHere(Boule.Runtime.Value[], Boule.Runtime.BindObj, System.String) : Boule.Runtime.Value
+static Boule.Runtime.RT.EvalHereAsync(Boule.Runtime.Value[], Boule.Runtime.BindObj, System.String) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+static Boule.Runtime.RT.MkBind(Boule.Runtime.Env, Boule.Runtime.Scope, Boule.Runtime.Value, Boule.Runtime.Code, Boule.Runtime.Proc, System.String, System.Int32) : Boule.Runtime.BindObj
+static Boule.Runtime.RT.LoopAdd(Boule.Runtime.Summing, Boule.Runtime.Value) : System.Void
+static Boule.Runtime.RT.LoopSummed(Boule.Runtime.Summing) : Boule.Runtime.Value
+static Boule.Runtime.RT.LoopSumming(Boule.Runtime.RArray, Boule.Runtime.Value) : Boule.Runtime.Summing
+Boule.Runtime.TemporarySite..ctor(System.String)
+static Boule.Runtime.RT.Call0(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Call1(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Call2(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Call3(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.CodeOf(Boule.Runtime.TemporarySite, System.Int32) : Boule.Runtime.Code
+static Boule.Runtime.RT.IsStillLocal(System.Int32) : System.Boolean
+static Boule.Runtime.RT.LookFromTemporary(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value, System.Int32) : Boule.Runtime.Code
+static Boule.Runtime.RT.Made0(Boule.Runtime.TemporarySite, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Made1(Boule.Runtime.TemporarySite, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Made2(Boule.Runtime.TemporarySite, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Made3(Boule.Runtime.TemporarySite, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Made4(Boule.Runtime.TemporarySite, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Made5(Boule.Runtime.TemporarySite, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.Made6(Boule.Runtime.TemporarySite, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.SelfToLook(Boule.Runtime.Value, System.Int32) : Boule.Runtime.Value
+static Boule.Runtime.RT.StaysLocal(Boule.Runtime.TemporarySite, Boule.Runtime.Value) : System.Int32
+static Boule.Runtime.TemporarySite.With(Boule.Runtime.TemporarySite, System.String, System.String, System.Boolean) : Boule.Runtime.TemporarySite
+static Boule.Runtime.TemporarySite.WithCode(Boule.Runtime.TemporarySite, System.String, System.RuntimeTypeHandle, System.Boolean) : Boule.Runtime.TemporarySite
+Boule.Runtime.RubySignatureAttribute..ctor(System.Int32, System.String, System.Int32, System.String)
+static Boule.Runtime.RT.TraceEnd(Boule.Runtime.Value, System.Int32, Boule.Runtime.Value, System.Object, Boule.Runtime.Proc, Boule.Runtime.Env) : System.Void
+static Boule.Runtime.RT.TraceLine(System.Int32, Boule.Runtime.Value, System.Object, Boule.Runtime.Proc, Boule.Runtime.Env) : System.Void
+static Boule.Runtime.RT.TraceStart(Boule.Runtime.Value, System.Object, Boule.Runtime.Proc, Boule.Runtime.Env) : System.Void
+static Boule.Runtime.RT.Tracing() : System.Boolean
+Boule.Runtime.RubySignatureAttribute..ctor(System.Int32, System.String, System.Int32)
+static Boule.Runtime.RT.Rescued(Boule.Runtime.Value) : System.Void
+static Boule.Runtime.RT.FloatSeenAt(System.ReadOnlySpan<Boule.Runtime.Value>, System.Int64) : System.Double
+static Boule.Runtime.RT.HasSeen(System.ReadOnlySpan<Boule.Runtime.Value>, System.Int64) : System.Boolean
+static Boule.Runtime.RT.HasSeenFloat(System.ReadOnlySpan<Boule.Runtime.Value>, System.Int64) : System.Boolean
+static Boule.Runtime.RT.HasSeenInteger(System.ReadOnlySpan<Boule.Runtime.Value>, System.Int64) : System.Boolean
+static Boule.Runtime.RT.IntegerSeenAt(System.ReadOnlySpan<Boule.Runtime.Value>, System.Int64) : System.Int64
+static Boule.Runtime.RT.PollRan() : System.Boolean
+static Boule.Runtime.RT.SeenAt(System.ReadOnlySpan<Boule.Runtime.Value>, System.Int64) : Boule.Runtime.Value
+static Boule.Runtime.RT.SeenElsewhere(Boule.Runtime.RT+SeenShared&, Boule.Runtime.Value, System.Int64) : Boule.Runtime.Value
+static Boule.Runtime.RT.SeenOnce(Boule.Runtime.Value, Boule.Runtime.RT+SeenShared&) : System.ReadOnlySpan<Boule.Runtime.Value>
+static Boule.Runtime.RT.FindsSlot(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value) : System.Int32
+static Boule.Runtime.RT.FindsSlotToWrite(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value) : System.Int32
+static Boule.Runtime.RT.FloatCodeInSlot(Boule.Runtime.Value, System.Int32) : System.UInt64
+static Boule.Runtime.RT.FloatFromCode(System.UInt64) : System.Double
+static Boule.Runtime.RT.IsSquareRoot(Boule.Runtime.Site, Boule.Runtime.Value) : System.Boolean
+static Boule.Runtime.RT.ReadOtherSlot(Boule.Runtime.Value, System.Int32) : Boule.Runtime.Value
+static Boule.Runtime.RT.SquareRootOf(System.Double) : System.Double
+static Boule.Runtime.RT.VariableSlot(Boule.Runtime.IvSite, Boule.Runtime.Value) : System.Int32
+static Boule.Runtime.RT.VariableSlotToWrite(Boule.Runtime.IvSite, Boule.Runtime.Value) : System.Int32
+static Boule.Runtime.RT.WriteFloatSlot(Boule.Runtime.Value, System.Int32, System.Double) : System.Void
