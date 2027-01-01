@@ -128,6 +128,12 @@ public static partial class RT
         : ClassOf(v).Find(name) is { } m && (m.Frame == null || m.Waiting != null) ? m.Traced()
         : null;
 
+    /// <summary>WaitingMethod for &lt;=&gt;, which a String or a number can have of the program, too.</summary>
+    static Code WaitingOrder(Value v) =>
+        !ownOrder && !(v.O is RString && v.O.Class != CString) ? WaitingMethod(v, "<=>")
+        : ClassOf(v).Find("<=>") is { } m && (m.Frame == null || m.Waiting != null) ? m.Traced()
+        : null;
+
     /// <summary>Whether AskInspect has something to do, for most arrays and hashes in less time.</summary>
     static bool InspectsInRuby(Value v, int depth = 0)
     {
@@ -406,11 +412,10 @@ public static partial class RT
 
     static async Task<int> CompareAsync(Value a, Value b)
     {
-        if (a.O is RArray && ComparesInRuby(a))
-            return SortResult(await OrderAsync(a, b), a, b);
-        if (a.O is RArray or RHash or null || WaitingMethod(a, "<=>") is not { } m)
-            return CmpI(a, b);
-        return SortResult(Un(await m.ACall1(a, null, b)), a, b);
+        // Array#<=> itself goes on below
+        if (a.O is not RHash && WaitingOrder(a) is { } m && (m.Frame == null || a.O is not RArray))
+            return SortResult(Un(await m.ACall1(a, null, b)), a, b);
+        return a.O is RArray && ComparesInRuby(a) ? SortResult(await OrderAsync(a, b), a, b) : CmpI(a, b);
     }
 
     /// <summary>a &lt;=&gt; b for an Array a, as Cmp.</summary>
@@ -478,7 +483,7 @@ public static partial class RT
     static bool ComparesInRuby(Value v, int depth = 0)
     {
         foreach (var x in ((RArray)v.O).Now)
-            if (x.O is RArray a ? depth > 20 || a.Class != CArray && WaitingMethod(x, "<=>") is { Frame: null } || ComparesInRuby(x, depth + 1) : x.O != null && WaitingMethod(x, "<=>") is { } m && !IsFirst(m, CKernel))
+            if (x.O is RArray a ? depth > 20 || (a.Class != CArray || ownOrder) && WaitingOrder(x) is { Frame: null } || ComparesInRuby(x, depth + 1) : (x.O != null || ownOrder) && WaitingOrder(x) is { } m && !IsFirst(m, CKernel))
                 return true;
         return false;
     }

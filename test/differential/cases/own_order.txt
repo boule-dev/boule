@@ -1,0 +1,213 @@
+### own_order_none
+p [Integer, Comparable, Numeric].max rescue p $!.class
+p [Integer, Numeric, Object].max, [Integer, Numeric, Object].sort, [nil, nil].max, [true, true].minmax
+x = Object.new
+def x.to_str = "b"
+def x.<=>(o) = "b" <=> o
+l = ["a", x]
+p l.max.equal?(x), l.min, ("a".."c").cover?(x)
+p((nil..nil).cover?(1), (Object.new..1)) rescue p $!.class
+### own_order_of_strings
+def all(a)
+  low, mid, high = a
+  p a.max, a.min, a.minmax, a.max(2), a.min(2), a.sort, a.reverse.sort, a.sort_by(&:itself), a.max_by(&:itself)
+  p a.each_entry.max, a.each_entry.minmax, a.to_set.min, a.map { |x| [x] }.max, [low] <=> [high], [[low], [high]].minmax
+  p [low, mid, high].max, [low, mid, high].min, [low, high].max, [low, mid, high].minmax
+  p (low..high).cover?(mid), (high..low).cover?(mid), (low..high).cover?(low..mid), (high..low).cover?(high..mid)
+end
+class Turned < String
+  def <=>(other) = -super
+end
+class Same < String; end
+all(%w[a b c].map { |s| Turned.new(s) })
+all(%w[a b c].map { |s| Same.new(s) })
+all(%w[a b c].map { |s| s = s.dup; def s.<=>(other) = -super; s })
+module Reverse
+  def <=>(other) = -super
+end
+all(%w[a b c].map { |s| s.dup.extend(Reverse) })
+all(%w[a b c])
+class Turned
+  remove_method :<=>
+end
+all(%w[a b c].map { |s| Turned.new(s) })
+class Never < String
+  def <=>(other) = nil
+end
+p((Never.new("a")..Never.new("b"))) rescue p $!
+### own_order_of_arrays
+def all(a)
+  low, mid, high = a
+  p a.max, a.min, a.minmax, a.max(2), a.min(2), a.sort, a.reverse.sort, a.sort_by(&:itself), a.max_by(&:itself)
+  p a.each_entry.max, a.each_entry.minmax, a.to_set.min, a.map { |x| [x] }.max, [low] <=> [high], [[low], [high]].minmax
+  p [low, mid, high].max, [low, mid, high].min, [low, high].max, [low, mid, high].minmax
+  p (low..high).cover?(mid), (high..low).cover?(mid), (low..high).cover?(low..mid), (high..low).cover?(high..mid)
+end
+class Turned < Array
+  def <=>(other) = -super
+end
+a = [1, 2, 3].map { |i| Turned[i, 0] }
+p a.max, a.min, a.minmax, a.max(2), a.sort, a.sort_by(&:itself), a.each_entry.max, a.map { |x| [x] }.max
+### own_order_redefined_integer
+def all(a)
+  low, mid, high = a
+  p a.max, a.min, a.minmax, a.max(2), a.min(2), a.sort, a.reverse.sort, a.sort_by(&:itself), a.max_by(&:itself)
+  p a.each_entry.max, a.each_entry.minmax, a.to_set.min, a.map { |x| [x] }.max, [low] <=> [high], [[low], [high]].minmax
+  p [low, mid, high].max, [low, mid, high].min, [low, high].max, [low, mid, high].minmax
+  p (low..high).cover?(mid), (high..low).cover?(mid), (low..high).cover?(low..mid), (high..low).cover?(high..mid)
+end
+all([1, 2, 3]); all([2**70, 2**71, 2**72])
+class Integer
+  alias old <=>
+  def <=>(other) = (r = old(other)) && -1 * r
+end
+all([1, 2, 3]); all([2**70, 2**71, 2**72])
+all([1, 2, 3]); all(%w[a b c]); all(%i[a b c]); all([1.5, 2.5, 3.5])
+Thread.new { all([1, 2, 3]); all([2**70, 2**71, 2**72]) }.join
+### own_order_redefined_float
+def all(a)
+  low, mid, high = a
+  p a.max, a.min, a.minmax, a.max(2), a.min(2), a.sort, a.reverse.sort, a.sort_by(&:itself), a.max_by(&:itself)
+  p a.each_entry.max, a.each_entry.minmax, a.to_set.min, a.map { |x| [x] }.max, [low] <=> [high], [[low], [high]].minmax
+  p [low, mid, high].max, [low, mid, high].min, [low, high].max, [low, mid, high].minmax
+  p (low..high).cover?(mid), (high..low).cover?(mid), (low..high).cover?(low..mid), (high..low).cover?(high..mid)
+end
+all([1.5, 2.5, 3.5])
+class Float
+  alias old <=>
+  def <=>(other) = (r = old(other)) && -1 * r
+end
+all([1.5, 2.5, 3.5])
+all([1, 2, 3]); all(%w[a b c]); all(%i[a b c]); all([1.5, 2.5, 3.5])
+Thread.new { all([1.5, 2.5, 3.5]) }.join
+### own_order_redefined_string
+def all(a)
+  low, mid, high = a
+  p a.max, a.min, a.minmax, a.max(2), a.min(2), a.sort, a.reverse.sort, a.sort_by(&:itself), a.max_by(&:itself)
+  p a.each_entry.max, a.each_entry.minmax, a.to_set.min, a.map { |x| [x] }.max, [low] <=> [high], [[low], [high]].minmax
+  p [low, mid, high].max, [low, mid, high].min, [low, high].max, [low, mid, high].minmax
+  p (low..high).cover?(mid), (high..low).cover?(mid), (low..high).cover?(low..mid), (high..low).cover?(high..mid)
+end
+all(%w[a b c])
+class String
+  alias old <=>
+  def <=>(other) = (r = old(other)) && -1 * r
+end
+all(%w[a b c])
+all([1, 2, 3]); all(%w[a b c]); all(%i[a b c]); all([1.5, 2.5, 3.5])
+Thread.new { all(%w[a b c]) }.join
+### own_order_redefined_symbol
+def all(a)
+  low, mid, high = a
+  p a.max, a.min, a.minmax, a.max(2), a.min(2), a.sort, a.reverse.sort, a.sort_by(&:itself), a.max_by(&:itself)
+  p a.each_entry.max, a.each_entry.minmax, a.to_set.min, a.map { |x| [x] }.max, [low] <=> [high], [[low], [high]].minmax
+  p [low, mid, high].max, [low, mid, high].min, [low, high].max, [low, mid, high].minmax
+  p (low..high).cover?(mid), (high..low).cover?(mid), (low..high).cover?(low..mid), (high..low).cover?(high..mid)
+end
+all(%i[a b c])
+class Symbol
+  alias old <=>
+  def <=>(other) = (r = old(other)) && -1 * r
+end
+all(%i[a b c])
+all([1, 2, 3]); all(%w[a b c]); all(%i[a b c]); all([1.5, 2.5, 3.5])
+Thread.new { all(%i[a b c]) }.join
+### own_order_prepended
+def all(a)
+  low, mid, high = a
+  p a.max, a.min, a.minmax, a.max(2), a.min(2), a.sort, a.reverse.sort, a.sort_by(&:itself), a.max_by(&:itself)
+  p a.each_entry.max, a.each_entry.minmax, a.to_set.min, a.map { |x| [x] }.max, [low] <=> [high], [[low], [high]].minmax
+  p [low, mid, high].max, [low, mid, high].min, [low, high].max, [low, mid, high].minmax
+  p (low..high).cover?(mid), (high..low).cover?(mid), (low..high).cover?(low..mid), (high..low).cover?(high..mid)
+end
+module Reverse; end
+String.prepend(Reverse)
+Symbol.prepend(Reverse)
+all(%w[a b c])
+module Reverse
+  def <=>(other) = (r = super) && -r
+end
+all(%w[a b c])
+all(%i[a b c])
+all([1, 2, 3])
+module Reverse
+  remove_method :<=>
+end
+all(%w[a b c])
+### own_order_refined
+def all(a)
+  low, mid, high = a
+  p a.max, a.min, a.minmax, a.max(2), a.min(2), a.sort, a.reverse.sort, a.sort_by(&:itself), a.max_by(&:itself)
+  p a.each_entry.max, a.each_entry.minmax, a.to_set.min, a.map { |x| [x] }.max, [low] <=> [high], [[low], [high]].minmax
+  p [low, mid, high].max, [low, mid, high].min, [low, high].max, [low, mid, high].minmax
+  p (low..high).cover?(mid), (high..low).cover?(mid), (low..high).cover?(low..mid), (high..low).cover?(high..mid)
+end
+module Reverse
+  refine String do
+    def <=>(other) = -super
+  end
+end
+using Reverse
+all(%w[a b c])
+p "a" <=> "b"
+### own_order_while_sorting
+class Turning < String
+  def <=>(other)
+    ($n += 1) == 3 and String.class_eval { alias old <=>; def <=>(o) = -old(o) }
+    to_s.old(other.to_s) rescue to_s <=> other.to_s
+  end
+end
+$n = 0
+p (1..9).map { |i| Turning.new(i.to_s) }.max.class, %w[a b c].max, %w[a c b].sort
+### own_order_in_fibers
+class Asking < String
+  def <=>(other) = (Fiber.yield(:asked); -super)
+end
+a = %w[a c b].map { |s| Asking.new(s) }
+f = Fiber.new { p a.max, a.min, a.sort, a.minmax; :done }
+n = 0
+n += 1 while f.resume == :asked
+p n > 5
+### own_order_in_fibers_redefined
+class Turned < Array
+  def <=>(other) = (Fiber.yield(:asked); -super)
+end
+def asked(a)
+  n = 0
+  %i[max min sort minmax].each do |m|
+    f = Fiber.new { p a.send(m); :done }
+    n += 1 while f.resume == :asked
+  end
+  p n > 5
+end
+asked([1, 3, 2].map { |i| Turned[i] })
+asked([1, 3, 2].map { |i| [Turned[i]] })
+class Integer
+  alias old <=>
+  def <=>(other) = (Fiber.yield(:asked); -old(other))
+end
+asked([1, 3, 2])
+asked([[1], [3], [2]])
+### own_order_undefined
+class Without < String
+  undef_method :<=>
+end
+def tried(a)
+  %i[max min sort minmax].each { |m| p((a.send(m) rescue [$!.class, $!.message])) }
+  p((a.max(1) rescue $!.class), (a.sort_by(&:itself) rescue $!.class))
+end
+tried(%w[b a c].map { |s| Without.new(s) })
+class Integer
+  def <=>(other) = nil
+end
+p 1..3, (1..3).to_a, Range.new(3, 1), (1..3).sum
+p((2**70..2**71)) rescue p $!
+p [3, 1, 2].sort rescue p $!.class
+class String
+  remove_method :<=>
+end
+p((%w[a a].max rescue $!.class), (%w[a b].max rescue $!.class), (%w[b a].sort rescue $!.class))
+class String
+  undef_method :<=>
+end
+tried(%w[b a c])

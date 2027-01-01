@@ -1041,6 +1041,7 @@ public static partial class RT
             ? Math.Sign(string.CompareOrdinal(p.Name, q.Name))
             : CmpStrings(SymStr(p), SymStr(q));
 
+    /// <summary>Boule's own &lt;=&gt; of numbers, Strings, Symbols and Arrays. Order is the one that also obeys those of the program.</summary>
     static Value Cmp(Value a, Value b)
     {
         if (HoldsNumber(a) && HoldsNumber(b))
@@ -1086,19 +1087,40 @@ public static partial class RT
             {
                 for (int i = 0; c.TryGet(i, out var x) && d.TryGet(i, out var y); i++)
                 {
-                    var r = Send2(x, "<=>", y);
+                    var r = HoldsNumber(x) && !ownOrder ? Cmp(x, y) : Order(x, y);
                     if (r.O != null || r.N != 0)
                         return r;
                 }
                 return (Value)(long)c.Count.CompareTo(d.Count);
             }));
-        if (a.O is RObject && ClassOf(a).Find("<=>") is var m && (m == null || !IsFirst(m, CKernel)))
-            return m != null ? m.Traced().Call1(a, null, b) : Send(a, "<=>", b);
         return Eq(a, b) ? 0L : Nil;
     }
 
-    /// <summary>a.op(b) with a shortcut for the built-in types.</summary>
-    static Value Send2(Value a, string op, Value b) => a.O is RObject || a.O is RArray x && x.Class != CArray ? Send(a, op, b) : Cmp(a, b);
+    /// <summary>
+    /// What the method &lt;=&gt; of a says about b. Only a String or an Array can have a class of its own, and with another kind of value, their methods do more
+    /// than compare.
+    /// </summary>
+    static Value Order(Value a, Value b)
+    {
+        if (!ownOrder)
+        {
+            if (HoldsNumber(a))
+                return Cmp(a, b);
+            if (a.O is RString s && b.O is RString t && s.Class == CString)
+                return (long)CmpStrings(s, t);
+            if (a.O is RSymbol || a.O is RArray c && c.Class == CArray && b.O is RArray)
+                return CmpOthers(a, b);
+            if (IsN(a))
+                return Cmp(a, b);
+        }
+        return OrderByMethod(a, b);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static Value OrderByMethod(Value a, Value b) =>
+        ClassOf(a).Find("<=>") is not { } m ? Send(a, "<=>", b)
+        : IsFirst(m, CKernel) ? Eq(a, b) ? 0L : Nil
+        : m.Traced().Call1(a, null, b);
 
     /// <summary>The operations on two containers that are running, one in the other. More has those from the fifth on.</summary>
     internal sealed class RunningPairs
@@ -1183,12 +1205,15 @@ public static partial class RT
 
     internal static int CmpI(Value a, Value b)
     {
-        // here and not only in Cmp, which is several calls away from comparing them
-        if (a.O is RString s && b.O is RString t && s.Enc == t.Enc && !Threads)
-            return Math.Sign(s.Sp.SequenceCompareTo(t.Sp));
-        if (a.O is RSymbol p && b.O is RSymbol q)
-            return CmpSymbols(p, q);
-        var r = Cmp(a, b);
+        if (!ownOrder && !HoldsNumber(a))
+        {
+            // here and not only in Cmp, which is several calls away from comparing them
+            if (a.O is RString s && b.O is RString t && s.Class == CString && s.Enc == t.Enc && !Threads)
+                return Math.Sign(s.Sp.SequenceCompareTo(t.Sp));
+            if (a.O is RSymbol p && b.O is RSymbol q)
+                return CmpSymbols(p, q);
+        }
+        var r = Order(a, b);
         return r.O == null ? Math.Sign(r.N) : SortResult(r, a, b);
     }
 

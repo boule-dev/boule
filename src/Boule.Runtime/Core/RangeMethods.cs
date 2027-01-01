@@ -8,42 +8,42 @@ public static partial class RT
     static RRange Rn(Value v) => (RRange)v.O;
 
     /// <summary>What `<=>` says about the two, or 1 if they cannot be compared.</summary>
-    static int Order(Value a, Value b)
+    static int OrderOfEnds(Value a, Value b)
     {
-        if (a.O == null && b.O == null)
+        if (a.O == null && b.O == null && !ownOrder)
             return a.N.CompareTo(b.N);
-        var r = Cmp(a, b);
+        var r = HoldsNumber(a) && !ownOrder ? Cmp(a, b) : Order(a, b);
         return r.IsNil ? 1 : SortResult(r, a, b);
     }
 
     /// <summary>Raises an error if the ends of a range cannot be compared.</summary>
     static void CheckEnds(Value a, Value b)
     {
-        if ((a.O != null || b.O != null) && !(a.O is RString && b.O is RString) && !a.IsNil && !b.IsNil && Cmp(a, b).IsNil)
+        if ((a.O != null || b.O != null) && !(a.O is RString && a.O.Class == CString && b.O is RString && !ownOrder) && !a.IsNil && !b.IsNil && Order(a, b).IsNil)
             throw Err(CArgumentError, "bad value for range");
     }
 
     static bool Covers(RRange r, Value v) =>
-        (r.A.IsNil || Order(r.A, v) <= 0) && (r.B.IsNil || Order(v, r.B) <= (r.Ex ? -1 : 0));
+        (r.A.IsNil || OrderOfEnds(r.A, v) <= 0) && (r.B.IsNil || OrderOfEnds(v, r.B) <= (r.Ex ? -1 : 0));
 
     static bool CoversRange(RRange r, RRange o)
     {
         if (!r.B.IsNil && o.B.IsNil || !r.A.IsNil && o.A.IsNil)
             return false;
-        if (!o.A.IsNil && !o.B.IsNil && Order(o.A, o.B) > (o.Ex ? -1 : 0))
+        if (!o.A.IsNil && !o.B.IsNil && OrderOfEnds(o.A, o.B) > (o.Ex ? -1 : 0))
             return false;
         if (!o.A.IsNil && !Covers(r, o.A))
             return false;
         int end;
         if (!r.B.IsNil && !o.B.IsNil)
         {
-            var c = Cmp(r.B, o.B);
+            var c = Order(r.B, o.B);
             if (c.IsNil)
                 return false;
             end = SortResult(c, r.B, o.B);
         }
         else
-            end = Order(r.B, o.B);
+            end = OrderOfEnds(r.B, o.B);
         if (r.Ex == o.Ex)
             return end >= 0;
         if (r.Ex)
@@ -60,7 +60,7 @@ public static partial class RT
         {
             return false;
         }
-        return !max.IsNil && Order(r.B, max) >= 0;
+        return !max.IsNil && OrderOfEnds(r.B, max) >= 0;
     }
 
     /// <summary>Whether a value lies in a range if it lies between the ends. .NET objects have no `succ` to go through the elements with.</summary>

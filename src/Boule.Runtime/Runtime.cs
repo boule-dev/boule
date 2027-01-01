@@ -5081,6 +5081,8 @@ public static partial class RT
             LookForOwnCaseEq();
         else if (MayBeOnLiterals(k, n))
             LookForOwnOnLiterals();
+        if (n == "<=>")
+            LookForOwnOrder();
     }
 
     /// <summary>From now on, compiled code calls the methods for operators on numbers and arrays.</summary>
@@ -5127,6 +5129,23 @@ public static partial class RT
                 caseEqRedefined = true; // not |=, which could write over what another thread has just set
     }
 
+    /// <summary>Whether one of WithPlainOrder has got another &lt;=&gt; than Boule's own.</summary>
+    static bool ownOrder;
+
+    static RClass[] WithPlainOrder => [CInteger, CFloat, CString, CSymbol, CArray];
+    static Code[] plainOrder; // Boule's own methods
+
+    /// <summary>After a &lt;=&gt; has come or gone somewhere, or a module has got before a class or into another module.</summary>
+    static void LookForOwnOrder()
+    {
+        if (ownOrder || plainOrder == null)
+            return;
+        var classes = WithPlainOrder;
+        for (int i = 0; i < classes.Length; i++)
+            if (classes[i].Find("<=>") != plainOrder[i])
+                ownOrder = true;
+    }
+
     static bool eqRedefined,
         notRedefined, // any class or refinement has its own !
         caseEqRedefined, // one of WithPlainCaseEq has another ===
@@ -5135,11 +5154,12 @@ public static partial class RT
     /// <summary>Forgets what the prelude has defined.</summary>
     public static void ForgetRedefined()
     {
-        BopRedef = eqRedefined = notRedefined = caseEqRedefined = freezeDefined = anyToAry = ownToS = ownOnLiterals = false;
+        BopRedef = eqRedefined = notRedefined = caseEqRedefined = freezeDefined = anyToAry = ownToS = ownOnLiterals = ownOrder = false;
         stringFreeze = CString.M["freeze"];
         plainToS = Array.ConvertAll(WithPlainToS, c => c.Find("to_s"));
         plainCaseEq = Array.ConvertAll(WithPlainCaseEq, c => c.Find("==="));
         plainOnLiterals = Array.ConvertAll(onLiterals, CArray.Find);
+        plainOrder = Array.ConvertAll(WithPlainOrder, c => c.Find("<=>"));
     }
 
     static Code stringFreeze; // Boule's own String#freeze
