@@ -73,7 +73,7 @@ rescue Exception => e
 end
 require "tmpdir"
 Dir.mktmpdir do |dir|
-  dir = File.realpath(dir)
+  dir = Dir.glob(File.realpath(dir))[0] # on Windows, TEMP can have a short name, which patterns replace by the long one
   Dir.mkdir("#{dir}/é")
   File.symlink("é", "#{dir}/link")
   short = -> s { [s.b.delete_prefix(dir.b).dump, s.encoding] }
@@ -103,6 +103,34 @@ Dir.mktmpdir do |dir|
 ensure
   Encoding.default_external = "UTF-8"
   Encoding.default_internal = nil
+end
+
+# on Windows and macOS, patterns find files by other upper and lower case, on Windows also by short names, and give the names on the disk
+if RUBY_PLATFORM.match?(/mingw|darwin/)
+  Dir.mktmpdir do |dir|
+    dir = Dir.glob(dir)[0]
+    Dir.mkdir("#{dir}/Long Directory")
+    File.write("#{dir}/Long Directory/Some File.text", "")
+    File.symlink("Long Directory", "#{dir}/Link")
+    ["Cafe\u0301 A", "\u00C9", "Caf\u00E9 B", "\u212B \u2126"].each { |name| File.write("#{dir}/#{name}", "") }
+    Dir.chdir(dir) do
+      ["long directory", "long directory/", "LONG DIRECTORY/some file.text", "LONG~1/SOMEFI~1.TEX", "LONG~1/*", "./long directory/../LONG~1", "./long directory/../LONG DIRECTORY",
+       "**/some file.text", "long directory/**/*", "{long directory,LONG~1}/some*", "long directory./some file.text", "long directory//*", "long directory/none", "none/*",
+       "LON? dir*", "LON? dir*/SOME*", "[l]ong*", "[kl]ong*", "[^l]ong*", "[a-l]ONG*", "\\l\\o\\n\\g\\ \\d\\i\\r\\e\\c\\t\\o\\r\\y", "\\long directory", "link", "link/", "link/some file.text", "link/*", "cafe\u0301 a", "caf\u00E9 a", "CAFE\u0301 b", "caf\u00E9 b", "CAF\u00C9 b", "caf*", "\u00C9",
+       "\u00E9", "E\u0301", "\u212B \u2126", "\u00C5 \u03A9", "*"].each do |pattern|
+        t(pattern) { Dir.glob(pattern) }
+        t(pattern) { Dir.glob(pattern, base: dir.upcase) }
+        t(pattern) { Dir.glob("#{dir.swapcase}/#{pattern}").map { |f| f[2..].delete_prefix(dir[2..]) } }
+      end
+      if RUBY_PLATFORM.include?("mingw")
+        t { Dir.glob(dir[0, 2]) }
+        t { Dir.glob(dir[0, 2].swapcase + "/").map { |f| f.casecmp?(dir[0, 3]) && f != dir[0, 3] } }
+        t { Dir.glob("#{dir[0, 2]}long directory").map { |f| f.delete_prefix(dir[0, 2]) } }
+      else
+        t { Dir.glob(["/users", "/USERS/", "/user?", "/USR/BIN/ENV", "/TMP", "/TMP/", "/"]) }
+      end
+    end
+  end
 end
 
 here = __dir__

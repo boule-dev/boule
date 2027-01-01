@@ -41,6 +41,7 @@ eucjp = "日".encode("EUC-JP"); sjis = "日".encode("Shift_JIS")
 kana = "ｱｲ.txt".encode("Windows-31J"); ["ｱ*", "*ｲ.txt", "?ｲ.*", "[ｱ-ｳ]*", "[ｲ]*"].each { |g| p File.fnmatch(g.encode("Windows-31J"), kana) }
 [["?", "\xA5\xBD", "EUC-KR"], ["[亜-日]", "一", "EUC-JP"], ["[亜-日]", "鷗", "GB18030"], ["表\\*", "表*", "Shift_JIS"], ["[ソ]", "ソ", "Shift_JIS"], ["{ボ,x}", "ボ", "Shift_JIS", File::FNM_EXTGLOB]].each { |g, n, e, f| p File.fnmatch(*[g, n].map { |x| x.valid_encoding? ? x.encode(e) : x.dup.force_encoding(e) }, f.to_i) }
 %w[z a m].each { |x| p File.fnmatch("[z-a]", x) }
+%w[[a]z [ba]z [a-c]z [^a]z [^a-c]z [Z-a]z [^Z]z [\\a]z [a\\]z [z]a].each { |x| p %w[Az az Bz ]z _z ZA].map { |y| [0, File::FNM_CASEFOLD].map { |f| File.fnmatch(x, y, f) } } }
 Dir.mkdir(d = "/tmp/boule_patterns_#{$$}"); Dir.chdir(d); Dir.mkdir("s")
 names = ["💀a", "caf\xE9", "s/f1\xE9", "日", kana.b].select { |n| File.write(n, "") rescue false }
 ["\xF0\x9F\x92*".b, "\xF0\x9F\x92*", "**/f1\xE9", "**/f1\xE9".b, "s/f1\xE9", "*/f1\xE9", "caf\xE9", "caf\xE9*", "caf\xE9*".b, "caf?", "caf[\xE9]", "?", "[日]", "[日💀]*", "{caf,x}\xE9", "ｱ*".encode("Windows-31J"), "ｱｲ.txt".encode("Windows-31J"), "???".b].each { |g| p Dir.glob(g).map(&:b).sort }

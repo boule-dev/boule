@@ -107,6 +107,8 @@ sealed class Glob
         var before = path + (slash ? "/" : "");
         if (magic || recursive)
         {
+            // Windows always ignores upper and lower case, see Find
+            int fold = OperatingSystem.IsMacOS() && UnixFiles.IgnoresCase(On(before) is { Length: > 0 } directory ? directory : ".") ? 8 : 0;
             foreach (var entry in Entries(before))
             {
                 bool hidden = entry.Name[0] == '.';
@@ -124,7 +126,7 @@ sealed class Glob
                             next.Add(i);
                         i++;
                     }
-                    if (i < parts.Length && Matches(parts[i].Text, name, flags & ~2))
+                    if (i < parts.Length && Matches(parts[i].Text, name, flags & ~2 | fold))
                         if (!next.Contains(i + 1))
                             next.Add(i + 1);
                 }
@@ -140,11 +142,41 @@ sealed class Glob
             bool directory = IsDirectory(On(to));
             // nothing between two slashes stays as it is
             if (directory || next.Contains(parts.Length) && !wantsDirectory && IsThere(On(to)))
-                Search(to, true, next, directory, deeper);
+                Search(AsksForName(parts[group.First()].Text) ? WithNameOnDisk(to, before.Length) : to, true, next, directory, deeper);
         }
     }
 
     string On(string path) => from == null ? path : Path.Combine(from, path);
+
+    /// <summary>
+    /// Gives the last part of a path that exists the name that it has on the disk, where that can be another one: with other upper and lower case, and on
+    /// Windows a long one for a short one such as RUNNER~1.
+    /// </summary>
+    /// <param name="start">Where the last part starts.</param>
+    string WithNameOnDisk(string path, int start)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            if (start == 0 && path.Length > 1 && path[1] == ':')
+                start = 2; // a drive
+            return path.AsSpan(start).ContainsAnyExcept('.') && WindowsPaths.NameOnDisk(On(path)) is { } known ? path[..start] + known : path;
+        }
+        return OperatingSystem.IsMacOS() && UnixFiles.NameOnMac(On(path)) is { } real ? path[..start] + real : path;
+    }
+
+    /// <summary>
+    /// Whether CRuby asks for the name on the disk of a part without magic. On macOS the part needs a letter, on Windows anything but a dot,
+    /// and what comes after a backslash does not count: \a stays a if the file is called A.
+    /// </summary>
+    bool AsksForName(ReadOnlySpan<uint> text)
+    {
+        for (int i = 0; i < text.Length; i++)
+            if (text[i] == '\\' && Escapes)
+                i++;
+            else if (OperatingSystem.IsWindows() ? text[i] != '.' : text[i] < 0x80 && char.IsAsciiLetter((char)text[i]))
+                return true;
+        return false;
+    }
 
     static bool IsDirectory(string path) => FileStatus.Of(path).Kind == FileStatus.Folder;
 
@@ -447,8 +479,7 @@ sealed class Glob
                 p++;
             if (p >= pattern.Length)
                 return -1;
-            uint low = pattern[p++],
-                high = low;
+            uint low = pattern[p++];
             if (p + 1 < pattern.Length && pattern[p] == '-' && pattern[p + 1] != ']')
             {
                 p++;
@@ -456,10 +487,13 @@ sealed class Glob
                     p++;
                 if (p >= pattern.Length)
                     return -1;
-                high = pattern[p++];
+                uint high = pattern[p++];
+                // CRuby compares with both ends first, so that they match also if they are the wrong way round
+                matched |= c == low || c == high || (fold ? Fold(low) <= Fold(c) && Fold(c) <= Fold(high) : low <= c && c <= high);
             }
-            // CRuby compares with both ends first, so that they match also if they are the wrong way round
-            matched |= c == low || c == high || low <= c && c <= high || fold && Fold(low) <= Fold(c) && Fold(c) <= Fold(high);
+            else
+                // where upper and lower case do not matter, CRuby compares with the character after the one that it should look at: [a] is not A, but [xa] is
+                matched |= c == low || fold && p < pattern.Length && Fold(c) == Fold(pattern[p]);
         }
         return p < pattern.Length && matched != negated ? p + 1 : -1;
     }

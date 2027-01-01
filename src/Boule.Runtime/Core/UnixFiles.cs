@@ -104,6 +104,49 @@ static unsafe partial class UnixFiles
             }
     }
 
+    /// <summary>Whether a directory of macOS takes upper and lower case in names for the same.</summary>
+    public static bool IgnoresCase(string directory)
+    {
+        const int caseSensitive = 11; // _PC_CASE_SENSITIVE
+        return pathconf(directory, caseSensitive) == 0;
+    }
+
+    /// <summary>The name that the last part of a path has on the disk of a Mac, composed as in CRuby, or null if the system does not tell.</summary>
+    public static string NameOnMac(string path)
+    {
+        const uint name = 1, // ATTR_CMN_NAME
+            notFollowed = 1; // FSOPT_NOFOLLOW
+        const int room = 4 + 8 + 3 * 1024; // the length of all, where the name is, and the name
+        uint* wanted = stackalloc uint[] { 5, name, 0, 0, 0, 0 }; // struct attrlist, starting with ATTR_BIT_MAP_COUNT
+        byte* found = stackalloc byte[room];
+        if (getattrlist(path, wanted, found, room, notFollowed) != 0)
+            return null;
+        int start = 4 + *(int*)(found + 4),
+            length = *(int*)(found + 8) - 1; // without the 0 at its end
+        return length > 0 && start + length <= room ? RawText.Of(Composed(new(found + start, length))) : null;
+    }
+
+    /// <summary>A name in normalization form C, but for the characters that the file system never took apart, as in CRuby's rb_str_normalize_ospath.</summary>
+    static ReadOnlySpan<byte> Composed(ReadOnlySpan<byte> name)
+    {
+        if (System.Text.Ascii.IsValid(name) || !System.Text.Unicode.Utf8.IsValid(name))
+            return name;
+        var all = new List<byte>();
+        int from = 0;
+        void Add(ReadOnlySpan<byte> part) => all.AddRange(Normalizer.Normalize(part, Normalizer.Form.C) ?? part);
+        for (int i = 0, length; i < name.Length; i += length)
+        {
+            System.Text.Rune.DecodeFromUtf8(name[i..], out var c, out length);
+            if (c.Value is not (>= 0x2000 and <= 0x2FFF or >= 0xF900 and <= 0xFAFF or >= 0x2F800 and <= 0x2FAFF))
+                continue;
+            Add(name[from..i]);
+            all.AddRange(name.Slice(i, length));
+            from = i + length;
+        }
+        Add(name[from..]);
+        return all.ToArray();
+    }
+
     static RubyError Failure(string function) => RT.SystemError(Marshal.GetLastPInvokeError(), "- " + function);
 
     [LibraryImport("libc", SetLastError = true)]
@@ -111,6 +154,13 @@ static unsafe partial class UnixFiles
 
     [LibraryImport("libc", SetLastError = true)]
     private static partial nint readlink([MarshalUsing(typeof(RawText))] string path, byte* buffer, nuint size);
+
+    [LibraryImport("libc")]
+    private static partial nint pathconf([MarshalUsing(typeof(RawText))] string path, int name);
+
+    // only macOS has it
+    [LibraryImport("libc")]
+    private static partial int getattrlist([MarshalUsing(typeof(RawText))] string path, uint* wanted, byte* found, nuint room, uint options);
 
     [LibraryImport("libc", SetLastError = true)]
     public static partial int chdir([MarshalUsing(typeof(RawText))] string path);
