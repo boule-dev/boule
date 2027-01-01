@@ -345,6 +345,22 @@ In `(a + b).dot(c)` the vector of `a + b` is gone after the call. Such an object
 - Not done: an `initialize` or a method with more than three arguments or with a block, and blocks that keep the object. A DLL, also one of the compile cache, knows only the classes in its own file.
 - `BOULE_TEMPORARIES=0` compiles without this. The snippets are in `test/differential/cases/temporary_objects.txt`.
 
+## Lifetime of variables
+
+In CRuby an object lives at least as long as a variable of a running method or block has it. For the JIT, a variable in optimised code ends where it is read for the last time. After `r, w = IO.pipe`,
+`r.read(1)` would then return nil now and then, because the garbage collector has closed `w`. The same goes for a Tempfile, a lock, a WeakRef, a finalizer and the structs of C extensions.
+So compiled code gives each variable to `GC.KeepAlive` where its scope ends (`Lifetimes.cs`). Optimised code has no instruction for that, but the JIT keeps the variable in a register or on the stack.
+
+- It is done at the end of a method or block and, for a block or method that is part of another one, where that part ends. `self`, the variables in an `Env` and those that pieces of a large method share count, too.
+- The JIT only looks at code that it can reach. A `return`, `next` or `break` out of a block in place goes past its end, so the same comes before the jump. In a loop that has no end for the JIT, such as `while true`
+  or the `loop` that became part of the method, it is done in each round, for all variables. The end of any other loop can be reached, so nothing is needed there. That would cost speed, since the JIT gives
+  registers to what is used in loops. `redo` and `retry` make loops as well.
+- Variables that only get numbers, symbols, `true`, `false` and nil are left out (`PlainOnly`): they need registers in loops, and nobody can tell when their values die. Strings can be in a WeakRef.
+- [Objects that are not made](#objects-that-are-not-made) have their instance variables in local variables, which count like the object.
+- An object lives longer than before, as in CRuby: a method that no longer needs a large Array has to set the variable to nil, or end.
+- Still different: a block only has the variables that it uses. When the method around it has ended, the others can be collected, where CRuby keeps all of them as long as the block.
+- The snippets `lifetime_*` test this. .NET optimises a method only after 30 calls and some time, so a test has to call it often and wait first, or it proves nothing.
+
 ## Attributes
 
 `b.x` and `b.x = 1` read and assign the slot of the variable themselves if the method is one of `attr_accessor` and the like, without calling it (`Attributes.cs`).
@@ -1564,7 +1580,8 @@ A DLL made from Ruby runs on later versions of Boule without being compiled agai
 version; until then the interface may still change.
 
 - `[CompiledCode(n)]` marks every member of the runtime that emitted IL may use, about 200. The compiler refuses to emit a call to
-  any other. IL uses methods and constructors only, never fields, so the data structures behind them can change.
+  any other. IL uses methods and constructors only, and no fields, so the data structures behind them can change. The exception is
+  `Value.O`, for [`GC.KeepAlive`](#lifetime-of-variables): a method for that would make programs slower.
 - Members may be added. An existing one keeps its signature **and its meaning**, for example what `IsUnw` says about a returned
   value. To replace one, add another and move the old one to a file `Compat.cs`, written in terms of the new. The base classes
   of methods and blocks must not get new abstract members, which the classes in a DLL would lack. A virtual one that calls the

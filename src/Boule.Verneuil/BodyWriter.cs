@@ -64,6 +64,9 @@ sealed class BodyWriter(ILGenerator il)
 
     void Count(OpCode op, int operand) => size += op.Size + operand;
 
+    /// <summary>The next call needs a place of its own, although the stack was empty where the statement began.</summary>
+    public void NeedPlace() => placed = false;
+
     /// <summary>A call for the JIT, but in optimised code at most the instruction that makes the null.</summary>
     void Fence()
     {
@@ -71,6 +74,15 @@ sealed class BodyWriter(ILGenerator il)
         il?.Emit(Call, KeepAlive);
         size += 6;
         loose = false;
+        Place();
+    }
+
+    /// <summary>Keeps the object on the stack alive until here, and takes it off. Optimised code has no instruction for this.</summary>
+    public void KeepAliveUntilHere()
+    {
+        il?.Emit(Call, KeepAlive);
+        Count(Call, 4);
+        depth--;
         Place();
     }
 

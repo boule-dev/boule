@@ -228,6 +228,8 @@ sealed partial class Fn
         if (result != null)
             CheckReturned(result);
         g.MarkLabel(me.Left);
+        KeepVariables(s);
+        KeepSelf(me);
         (s, callee, C.File) = (me.Outside, outer, me.OutsideFile);
         StartBlock(around);
         line = 0;
