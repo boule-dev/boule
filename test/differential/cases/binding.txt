@@ -205,3 +205,14 @@ eval <<~'RUBY' unless ENV["BOULE_STEPS"] == "0"
   %i[r1 r3 r4 r5].each { |m| tally(m) { send(m) } }
   tally("r2") { r2(1) }; tally("r6") { r6.eval("return 1") }
 RUBY
+### defined_yield_outside_of_methods
+b = binding
+["defined?(yield)", "defined?((yield))", "defined?(yield(1))", "defined?(yield.foo)", "defined?(yield::A)", "defined?(yield::A::B)", "defined?(foo(yield))", "defined?([yield])", "yield", "defined?(-> { yield })", "defined?(yield) || 3", "defined?(@a = yield)"].each do |s|
+  p [s, begin; b.eval(s); rescue SyntaxError; :error; end]
+end
+def given = (yield if false; proc {}.binding)
+p given { 3 }.eval("defined?(yield)"), given.eval("defined?(yield)")
+class InClass
+  p defined?(yield), eval("defined?(yield)")
+  begin; eval("yield"); rescue SyntaxError; p :error; end
+end

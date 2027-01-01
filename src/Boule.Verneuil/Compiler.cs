@@ -9067,7 +9067,19 @@ public sealed class CompilerHost : ICompilerHost
                 _ => null,
             };
             bool inside = n is DefNode || inMethod && n is not (ClassNode or ModuleNode or SingletonClassNode);
-            n.Kids(k => Check(k, k == outside ? inMethod : inside));
+            if (n is DefinedNode x)
+                CheckDefined(x.value);
+            else
+                n.Kids(k => Check(k, k == outside ? inMethod : inside));
+
+            // only what a method is called on, or a constant is looked up in, is evaluated
+            void CheckDefined(Node of)
+            {
+                if (of is ParenthesesNode { body: StatementsNode { body: [var only] } })
+                    CheckDefined(only);
+                else if (((of as CallNode)?.receiver ?? (of as ConstantPathNode)?.parent) is { } receiver)
+                    Check(receiver, inside);
+            }
         }
     }
 }
