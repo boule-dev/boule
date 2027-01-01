@@ -1174,7 +1174,7 @@ public sealed class Compiler
                 g.Emit(Ldstr, cases.Values);
                 g.Emit(Newobj, Constructor(t, typeof(string)));
                 break;
-            case RxLitSite or FlipSite:
+            case RxLitSite or FlipSite or HashSite:
                 g.Emit(Newobj, Constructor(t));
                 break;
             case Value v:
@@ -6049,21 +6049,62 @@ sealed partial class Fn
             return;
         }
         var h = T();
-        R("HashNew");
+        bool distinct = HasDistinctKeys(el),
+            constant = el.Length > 1 && Array.TrueForAll(el, x => x is AssocNode a && IsConstant(a.key, true) && IsConstant(a.value, false));
+        var kept = g.DefineLabel();
+        FieldBuilder site = null;
+        if (constant)
+        {
+            site = Measures ? null : C.Const(new HashSite());
+            var first = g.DefineLabel();
+            KeptIn(site);
+            R("IsHashKept");
+            g.Emit(Brfalse, first);
+            KeptIn(site);
+            R("HashKept");
+            St(h);
+            g.Emit(Br, kept);
+            g.MarkLabel(first);
+        }
+        if (el.Length > 0 && Array.TrueForAll(el, x => x is AssocNode))
+        {
+            I(el.Length);
+            R("HashFor");
+        }
+        else
+            R("HashNew");
         St(h);
         Listed(el, ListNode.Of.Pairs, (some, list) =>
         {
             if (some.Any(x => x is ListNode))
                 StorePlace(pieces.PlaceFor(list, "value"), h);
-            Pairs(some, h);
+            Pairs(some, h, distinct);
         });
+        if (constant)
+        {
+            KeptIn(site);
+            L(h);
+            R("HashKeep");
+        }
+        g.MarkLabel(kept);
         L(h);
         if (kw)
             R("KwMark");
         Fr(h);
     }
 
-    void Pairs(Node[] all, LocalBuilder h)
+    /// <summary>Whether this is the same object each time, or as the key of a Hash could be: that has a frozen copy of a String.</summary>
+    static bool IsConstant(Node n, bool isKey) =>
+        n is NilNode or IntegerNode or FloatNode or SymbolNode or TrueNode or FalseNode || n is StringNode s && (isKey || (s.Flags & StringFlags.FROZEN) != 0);
+
+    /// <summary>Whether all keys are Symbols and small Integers, and no two are the same.</summary>
+    bool HasDistinctKeys(Node[] pairs)
+    {
+        var seen = new HashSet<object>();
+        return Array.TrueForAll(pairs, x => x is AssocNode { key: var k } && (k is SymbolNode s ? seen.Add(Nm(s)) : IsSmallInteger(k) && seen.Add((long)((IntegerNode)k).value)));
+    }
+
+    void Pairs(Node[] all, LocalBuilder h, bool distinct = false)
     {
         foreach (var e in all)
         {
@@ -6097,7 +6138,7 @@ sealed partial class Fn
                     g.MarkLabel(end);
                 }
                 else
-                    R("HashPut");
+                    R(distinct ? "HashAdd" : "HashPut");
                 Fr(v, k);
             }
             else

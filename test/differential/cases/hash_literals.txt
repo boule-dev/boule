@@ -1,0 +1,41 @@
+### hash_literal_constant_changed
+# the Hashes of such a literal have their entries together until one is changed
+def k = { a: 1, "b" => 2, 3 => nil, d: 4.5, e: true, f: :x }
+def big = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10 }
+changes = {
+  set: ->(h) { h[:a] = 9 }, add: ->(h) { h[:z] = 1 }, delete: ->(h) { h.delete(:a) }, delete_add: ->(h) { h.delete(:d); h[:y] = 0; h[:a] = 3 },
+  shift: ->(h) { h.shift }, clear: ->(h) { h.clear; h[1] = 2 }, compact: ->(h) { h.compact! }, values: ->(h) { h.transform_values!(&:to_s) },
+  keys: ->(h) { h.transform_keys!(&:to_s) }, each: ->(h) { h.each { |a, b| h[a] = b.to_s } }, each_delete: ->(h) { h.each { |a, _| h.delete(a) } },
+  identity: ->(h) { h.compare_by_identity; h[:a] = 2 }, default: ->(h) { h.default = 5 }, rehash: ->(h) { h.rehash; h[:a] = 0 },
+  replace: ->(h) { h.replace({ 1 => 2 }) }, merge: ->(h) { h.merge!(a: 7, q: 8) }, reject: ->(h) { h.reject! { |_, v| v == 1 } },
+  dup: ->(h) { d = h.dup; d[:a] = 5; d.delete(:d); p d }, store: ->(h) { h.store("b", 3) }, keep: ->(h) { h.select! { |x, _| x == :a }; h[:a] = 4 }
+}
+3.times do
+  changes.each do |name, change|
+    h = k; change.(h); g = big; change.(g)
+    p [name, h, h[:a], h["b"], h[99], k, g, g[:j], big, big[:j], k == k, big.hash == big.hash]
+  end
+end
+h = k.freeze
+begin; h[:a] = 1; rescue => e; p e.class; end
+p k.frozen?, k.equal?(k), k.keys[1].frozen?, k.keys[1].encoding, k.default, k.compare_by_identity?
+### hash_literal_constant_keywords
+def m(**o) = o.tap { |x| x[:a] = 5; x[:n] = 1 }
+def n(o) = o.tap { |x| x[:a] = 5 }
+3.times { p m(a: 1, b: 2), n(a: 1, b: 2), m(**{ a: 1, b: 2 }), n({ a: 1, b: 2 }), [a: 1, b: 2] }
+### hash_literal_keys
+def twice(i) = [{ a: i, a: 2 }, { a: 1, a: 2 }, { 1 => i, 1 => 2 }, { "a" => 1, "a" => i }, { 1 => 1, 1.0 => 2, 1r => 3 }, { nil => 1, true => i, false => 3 }]
+def many(i) = { a: i, b: i, c: i, d: i, e: i, f: i, g: i, h: i, i: i, j: i }
+def mixed(i) = { a: i, **many(1), a: 3, 7 => i, 2**70 => 1, -1 => i }
+def quoted(i) = { "a": i, a: 1, "é": 2, "é": 3, if: 4 }
+3.times do |i|
+  p twice(i), many(i), many(i)[:j], many(i)[:k], mixed(i), quoted(i)
+  h = many(i); h[:n] = 3; h.delete(:a); p h, h[:n], h[:b], h[:a]
+  h = { a: i }; h[:b] = 1; h[:a] = 2; p h
+  o = []; { (o << 1; :a) => (o << 2), (o << 3; :b) => (o << 4; 1) }; p o
+end
+### hash_literal_constant_threads
+H = -> { { a: 1, b: 2, c: 3 } }
+bad = 0
+4.times.map { |t| Thread.new { 20_000.times { h = H.(); h[:a] = t; h[:d] = 1; h.delete(:b); bad += 1 if h != { a: t, c: 3, d: 1 } || H.() != { a: 1, b: 2, c: 3 } } } }.each(&:join)
+p bad, H.()

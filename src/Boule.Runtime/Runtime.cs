@@ -6050,6 +6050,24 @@ public static partial class RT
     [CompiledCode(1)]
     public static Value HashNew() => new RHash();
 
+    /// <summary>For a literal with so many pairs.</summary>
+    [CompiledCode]
+    public static Value HashFor(int pairs) => new RHash(pairs);
+
+    /// <summary>HashPut for a key that is a Symbol or an Integer and not there yet.</summary>
+    [CompiledCode]
+    public static void HashAdd(Value h, Value k, Value v) => Unsafe.As<RHash>(h.O).AddPlain(k, v);
+
+    [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsHashKept(HashSite site) => Volatile.Read(ref site.Kept) != null;
+
+    /// <summary>A new Hash with what the literal had the first time. Only after IsHashKept.</summary>
+    [CompiledCode]
+    public static Value HashKept(HashSite site) => new RHash(site.Kept);
+
+    [CompiledCode, MethodImpl(MethodImplOptions.NoInlining)]
+    public static void HashKeep(HashSite site, Value h) => Volatile.Write(ref site.Kept, ((RHash)h.O).Kept());
+
     [CompiledCode(1)]
     public static void HashPut(Value h, Value k, Value v) => ((RHash)h.O).Set(k, v);
 

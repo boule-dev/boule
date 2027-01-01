@@ -1,0 +1,24 @@
+### inject_operators
+def t = yield rescue [$!.class, $!.message]
+all = [[], [1], [1, 2, 3], [2**62, 2**62, -5], [-2**63, -1], [3, 2**62, 4], [1, 2.5, 3], [1.5, 2], [2.0, 2**70], ["a", "b"], [1, nil], [0.1] * 10, [5, 2r], [-1, 3, 3.5], [2**53 + 1, 1.0], [-0.0, 0],
+ [Float::NAN, 1], [Float::INFINITY, -Float::INFINITY], [[1], [2, 3]], [7, 2, 3], [true, false], [2**70, 1], [1, 2, "x"]]
+%i[+ - * | & ^ / %].each do |op|
+  all.each { |a| p [op, a, t { a.inject(op) }, t { a.inject(3, op) }, t { a.reduce(1.5, op) }, t { a.inject(nil, op) }, t { a.inject(op.to_s) }, t { a.sum }] }
+end
+### inject_operators_redefined
+p [1, 2, 3].inject(:+), [1.5, 2.5].inject(:*)
+class Integer; alias plus +; def +(other) = plus(other).plus(1); end
+p [1, 2, 3].inject(:+), [1, 2, 3].inject(0, :+), [1, 2, 3].inject(:-)
+class Float; alias times *; def *(other) = :times; end
+p [1.5, 2.5].inject(:*)
+### inject_operators_own_each
+class Own < Array; def each = (yield 10; yield 20); end
+p Own.new([1, 2]).inject(:+), Class.new(Array).new([1, 2]).inject(:+)
+class Array; def each = (yield 5; yield 6); end
+p [1, 2].inject(:+)
+### inject_operators_private
+class Integer; private :^; end
+p(([1, 2].inject(:^) rescue $!.class))
+### inject_operators_empty
+p [].inject(:+), [].inject(1, :+), [].inject(false, :+), [].inject(nil, :+), [nil].inject(:+), [false].inject(:&), [true, false].inject(:|), [1, nil].inject(1.5, :+) rescue p $!.class
+p [1].inject(:foo), [1].inject("+"), ["a", "b"].inject("x", :+), [1, 2].inject("x", :*), [false, 3].inject(false, :|)

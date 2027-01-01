@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Text;
@@ -95,17 +96,253 @@ public static partial class RT
         }
     }
 
+    /// <summary>Whether a format is short and has nothing that NextSimple never takes. Without it, what comes before that is done twice.</summary>
+    static bool IsSimple(ReadOnlySpan<byte> f) => f.Length is > 0 and <= 32 && !f.ContainsAnyExcept(Names.Simple);
+
+    /// <summary>The next directive, if it is a or one for numbers, without anything unusual such as spaces.</summary>
+    static bool NextSimple(ReadOnlySpan<byte> f, ref int i, out Directive d)
+    {
+        d = default;
+        char c = (char)f[i++];
+        if (!"aCcSsLlQqNnVvEeGgDdFfJjIi".Contains(c))
+            return false;
+        bool big = false,
+            little = false,
+            star = false,
+            has = false;
+        int count = 1;
+        if (i < f.Length && f[i] is (byte)'<' or (byte)'>')
+        {
+            if (!"sSiIlLqQjJ".Contains(c))
+                return false;
+            big = f[i++] == '>';
+            little = !big;
+        }
+        if (i < f.Length && f[i] == '*')
+        {
+            star = has = true;
+            i++;
+        }
+        else if (i < f.Length && f[i] is >= (byte)'0' and <= (byte)'9')
+        {
+            has = true;
+            count = 0;
+            for (; i < f.Length && f[i] is >= (byte)'0' and <= (byte)'9'; i++)
+                if ((count = count * 10 + f[i] - '0') > 1_000_000)
+                    return false;
+        }
+        if (i < f.Length && f[i] is (byte)'_' or (byte)'!' or (byte)'<' or (byte)'>')
+            return false;
+        d = new(c, count, star, has, false, big, little);
+        return true;
+    }
+
+    /// <summary>pack for a few numbers and Strings; null, and nothing has happened, if it is not so simple.</summary>
+    static RString PackSimple(RArray src, RString format, RHash opt)
+    {
+        RString buffer = null;
+        if (opt != null)
+        {
+            if (opt.Count != 1 || !opt.Try(Names.Buffer, out var bv) || bv.O is not RString { IsFrozen: false } to)
+                return null;
+            buffer = to;
+        }
+        var f = format.Sp;
+        if (!IsSimple(f))
+            return null;
+        Span<byte> t = stackalloc byte[128];
+        int n = 0,
+            next = 0;
+        for (int i = 0; i < f.Length; )
+        {
+            if (!NextSimple(f, ref i, out var d))
+                return null;
+            if (d.C == 'a')
+            {
+                if (!src.TryGet(next++, out var v) || v.O is not RString s || s == buffer || s.Class != CString)
+                    return null;
+                var text = s.Settled.Sp;
+                int all = d.Star ? text.Length : d.Count;
+                if (all > t.Length - n && !Grow(ref t, n, all))
+                    return null;
+                int has = Math.Min(all, text.Length);
+                text[..has].CopyTo(t[n..]);
+                t.Slice(n + has, all - has).Clear();
+                n += all;
+                continue;
+            }
+            int size = d.Size,
+                count = src.Count - next;
+            if (!d.Star && d.Count > count)
+                return null;
+            if (!d.Star)
+                count = d.Count;
+            // eight bytes are written for each, however many of them count
+            long room = (long)count * (size > 0 ? size : 8) + 8;
+            if (room > t.Length - n && !Grow(ref t, n, room))
+                return null;
+            for (; count > 0; count--)
+            {
+                if (!src.TryGet(next++, out var v))
+                    return null;
+                if (size > 0)
+                {
+                    if (v.O != null)
+                        return null;
+                    if (d.BigEndian)
+                        BinaryPrimitives.WriteInt64BigEndian(t[n..], v.N << 64 - 8 * size);
+                    else
+                        BinaryPrimitives.WriteInt64LittleEndian(t[n..], v.N);
+                    n += size;
+                    continue;
+                }
+                if (v.O != null && !v.IsFlo)
+                    return null;
+                double x = DD(v);
+                switch (d.C)
+                {
+                    case 'e' or 'f' or 'F':
+                        BinaryPrimitives.WriteSingleLittleEndian(t[n..], Single(x));
+                        n += 4;
+                        break;
+                    case 'g':
+                        BinaryPrimitives.WriteSingleBigEndian(t[n..], Single(x));
+                        n += 4;
+                        break;
+                    case 'G':
+                        BinaryPrimitives.WriteDoubleBigEndian(t[n..], x);
+                        n += 8;
+                        break;
+                    default:
+                        BinaryPrimitives.WriteDoubleLittleEndian(t[n..], x);
+                        n += 8;
+                        break;
+                }
+            }
+        }
+        if (buffer == null)
+            return new(t[..n].ToArray()) { Enc = REnc.Binary };
+        buffer.Append(t[..n]);
+        return buffer;
+    }
+
+    /// <summary>Makes room for so many bytes after the first n, unless they are very many.</summary>
+    static bool Grow(ref Span<byte> t, int n, long room)
+    {
+        if (room > 1 << 20)
+            return false;
+        var larger = new byte[Math.Max(2 * t.Length, n + (int)room)];
+        t[..n].CopyTo(larger);
+        t = larger;
+        return true;
+    }
+
+    // not fields of this class: those are set before there is a class Symbol
+    static class Names
+    {
+        internal static readonly RSymbol Buffer = RSymbol.Get("buffer"),
+            Offset = RSymbol.Get("offset");
+        internal static readonly SearchValues<byte> Simple = SearchValues.Create("aCcSsLlQqNnVvEeGgDdFfJjIi0123456789*<>"u8);
+    }
+
+    /// <summary>unpack or unpack1 for a few numbers and Strings. Returns false if it is not so simple.</summary>
+    static bool UnpackSimple(RString s, RString format, int p, bool one, out Value found)
+    {
+        found = default;
+        var f = format.Sp;
+        if (!IsSimple(f))
+            return false;
+        var all = s.Sp;
+        Value[] several = [];
+        int many = 0;
+        for (int i = 0; i < f.Length; )
+        {
+            if (!NextSimple(f, ref i, out var d))
+                return false;
+            int size = d.Size > 0 ? d.Size : d.C is 'e' or 'f' or 'F' or 'g' ? 4 : 8,
+                left = all.Length - p;
+            if (d.C == 'a')
+                size = d.Star ? left : Math.Min(d.Count, left);
+            int n = d.C == 'a' ? 1 : d.Star ? left / size : d.Count;
+            for (; n > 0; n--)
+            {
+                if (size > all.Length - p)
+                {
+                    // nil for each that is missing, but unpack1 goes on to the next directive
+                    if (one)
+                        break;
+                    Put(ref several, ref many, Nil);
+                    continue;
+                }
+                var b = all.Slice(p, size);
+                p += size;
+                Value v;
+                if (d.C == 'a')
+                    v = new RString(b.ToArray()) { Enc = REnc.Binary };
+                else if (d.Size > 0)
+                {
+                    ulong x = size switch
+                    {
+                        1 => b[0],
+                        2 => d.BigEndian ? BinaryPrimitives.ReadUInt16BigEndian(b) : BinaryPrimitives.ReadUInt16LittleEndian(b),
+                        4 => d.BigEndian ? BinaryPrimitives.ReadUInt32BigEndian(b) : BinaryPrimitives.ReadUInt32LittleEndian(b),
+                        _ => d.BigEndian ? BinaryPrimitives.ReadUInt64BigEndian(b) : BinaryPrimitives.ReadUInt64LittleEndian(b),
+                    };
+                    int sh = 64 - size * 8;
+                    v = d.Signed ? (long)(x << sh) >> sh : x <= long.MaxValue ? (long)x : Big(x);
+                }
+                else
+                    v = d.C switch
+                    {
+                        'e' or 'f' or 'F' => (double)BinaryPrimitives.ReadSingleLittleEndian(b),
+                        'g' => (double)BinaryPrimitives.ReadSingleBigEndian(b),
+                        'G' => BinaryPrimitives.ReadDoubleBigEndian(b),
+                        _ => BinaryPrimitives.ReadDoubleLittleEndian(b),
+                    };
+                if (one)
+                {
+                    found = v;
+                    return true;
+                }
+                Put(ref several, ref many, v);
+            }
+        }
+        if (one)
+        {
+            found = Nil;
+            return true;
+        }
+        if (many != several.Length)
+        {
+            var some = new Value[many];
+            for (int i = 0; i < many; i++)
+                some[i] = several[i];
+            several = some;
+        }
+        found = new RArray(several);
+        return true;
+
+        static void Put(ref Value[] several, ref int many, in Value v)
+        {
+            if (many == several.Length)
+                Array.Resize(ref several, Math.Max(4, many * 2));
+            several[many++] = v;
+        }
+    }
+
     static Value Pack(RArray src, Value[] a)
     {
         var opt = Options(ref a);
         if (a.Length != 1)
             throw ArgErr(a.Length, 1);
         var fs = ToStr(a[0]);
+        if (PackSimple(src, fs, opt) is { } simple)
+            return simple;
         var o = new MemoryStream();
         RString buffer = null;
         int had = 0,
             kept = 0; // so much of the buffer stays before what is in o
-        if (opt != null && opt.Try(RSymbol.Get("buffer"), out var bv) && !bv.IsNil)
+        if (opt != null && opt.Try(Names.Buffer, out var bv) && !bv.IsNil)
         {
             buffer =
                 bv.O as RString ?? throw Err(CTypeError, $"buffer must be String, not {Named(bv)}");
@@ -114,8 +351,6 @@ public static partial class RT
         }
         int next = 0;
         var enc = REnc.Ascii;
-        bool first = true,
-            keep = true;
         PackedPointers pointers = null;
         Value Next() =>
             src.TryGet(next++, out var v) ? v : throw Err(CArgumentError, "too few arguments");
@@ -128,16 +363,9 @@ public static partial class RT
         }
         foreach (var d in Directives(fs, true))
         {
-            // the result is UTF-8 when it starts with U, US-ASCII for the text formats, binary otherwise
-            if (d.C == 'U')
-            {
-                if (first)
-                    enc = REnc.Utf8;
-                keep = keep && first;
-            }
-            else if (d.C is not ('m' or 'M' or 'u') && enc != REnc.Utf8)
-                enc = REnc.Binary;
-            first = false;
+            // binary, unless there is nothing but the text formats, which are US-ASCII, and U, which makes it UTF-8
+            if (d.C is not ('m' or 'M' or 'u'))
+                enc = d.C == 'U' && enc != REnc.Binary ? REnc.Utf8 : REnc.Binary;
             switch (d.C)
             {
                 case 'a' or 'A' or 'Z':
@@ -415,7 +643,7 @@ public static partial class RT
 
     /// <summary>unpack1, or unpack without a block.</summary>
     static Value Unpack1(RString s, Value[] a, bool one = true) =>
-        Threads && a.Length == 2 && a[0].O is RString && a[1].O is RHash h && h.Try(RSymbol.Get("offset"), out var at) && IsI(at) || a is [{ O: RString }]
+        Threads && a.Length == 2 && a[0].O is RString && a[1].O is RHash h && h.Try(Names.Offset, out var at) && IsI(at) || a is [{ O: RString }]
             ? s.Glance((s, a, one), static (now, x) => Unpack(now, x.s, x.a, null, x.one))
             : Unpack(s.Settled, s, a, null, one);
 
@@ -428,7 +656,7 @@ public static partial class RT
             throw ArgErr(a.Length, 1);
         var f = ToStr(a[0]);
         int p = 0;
-        if (opt != null && opt.Try(RSymbol.Get("offset"), out var ov))
+        if (opt != null && opt.Try(Names.Offset, out var ov))
         {
             long off = ToLong(ov);
             if (off < 0)
@@ -437,6 +665,8 @@ public static partial class RT
                 throw Err(CArgumentError, "offset outside of string");
             p = (int)off;
         }
+        if (block == null && UnpackSimple(s, f, p, one, out var simple))
+            return simple;
         var r = new RArray();
         foreach (var d in Directives(f, false))
         {

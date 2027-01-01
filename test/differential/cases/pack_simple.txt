@@ -1,0 +1,27 @@
+### pack_simple_formats
+def t = (r = yield; r.is_a?(String) ? [r, r.encoding] : r) rescue [$!.class, $!.message]
+F = %w[N n C c v V q Q Q> q< l< s> L S E e G g d D f F a a4 a* a0 N* N0 n2 NnC CNa4 E*C J j I i j_ i! N_ N<] + ["N n", "", "N#x", "N" * 33, "N200", "a200", "@2N", "xN", "Uc", "cU", "A3", "Z*N"]
+V = [[1, 2, 3], [-1, 70000, "abc"], [1.5, 2], ["abc", 1], ["é", "b", 3], [2**63, 1], [-2**63, 2**64], [nil], [1, 5, "abcdef"], [Float::NAN], [1e300, -0.0], []]
+F.each { |f| V.each { |v| p [f, v, t { v.pack(f) }] } }
+# after an error CRuby has what came before it in the buffer
+F.each { |f| V.each { |v| b = "é".b; u = +"é"; p [f, t { v.pack(f, buffer: b) }, t { v.pack(f, buffer: u) }] } }
+b = +""
+p [1].pack("N", buffer: b).equal?(b), (["a", b].pack("a*a*", buffer: b) rescue $!.class), ([1].pack("N", buffer: "x".freeze) rescue $!.class), ([1].pack("N", buffer: 1) rescue $!), [1].pack("N", buffer: nil)
+f = +"N"; p [1].pack(f, buffer: f), f
+### unpack_simple_formats
+def t = (r = yield; r.is_a?(String) ? [r, r.encoding] : r) rescue [$!.class, $!.message]
+s = (0..40).map { |i| (i * 37 + 200) & 255 }.pack("C*")
+(%w[N n C c v V q Q Q> q< l< s> L S E e G g d D f F a a4 a* a0 N* N0 n2 NnC CNa4 E*C J j I i j_ i! N_ N< Q*] + ["N n", "", "@2N", "xN", "U", "A3", "Z*N", "N200"]).each do |f|
+  [0, 1, 38, 41, 42, -1].each { |o| p [f, o, t { s.unpack1(f, offset: o) }, t { s.unpack(f, offset: o) }] }
+  a = []; r = t { s.unpack(f) { |x| a << x } }; p [f, t { s.unpack1(f) }, t { s.unpack(f) }, t { "".unpack(f) }, t { "".unpack1(f) }, a, r]
+end
+x = "abc"; y = x.unpack1("a*"); y << "d"; p x, y, x.unpack("a")[0].frozen?
+### pack_simple_many
+a = (1..300).to_a
+p a.pack("N*") == a.map { [_1].pack("N") }.join, a.pack("C*").sum, a.pack("E300").unpack("E*") == a.map(&:to_f), a.pack("Cq<*").size
+p (a.pack("N301") rescue $!.message), a.pack("s>20n*").unpack("s>20n*") == a, (a + [2**64]).pack("C300Q<").size rescue p $!.class
+b = +"ab"; a.pack("n*", buffer: b); p b.size, b.unpack("a2n3")
+p ["x" * 200, 5, "y" * 300].pack("a*Na*").size, ["x" * 200].pack("a500").count("\0"), ["x", 7].pack("a127N").unpack("a127N")
+### unpack_simple_missing
+s = "\x01\x02\x03\x04\x05\x06".b
+%w[NNN N3 NnC Nnn3 NNa NNa* NC* NN*n N0 N0n C6C C7a E EnE NE*C2].each { |f| p [f, s.unpack(f), s.unpack1(f), s.unpack(f, offset: 3), s.unpack1(f, offset: 3), s.unpack1(f, offset: 6)] }
