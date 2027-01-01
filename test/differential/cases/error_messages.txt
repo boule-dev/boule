@@ -323,5 +323,8 @@ def r4 = ("a".."c").sum
 def r5 = (1..2).sum { raise "x" }
 def r6 = (1.0..2).sum { 1 }
 def h1 = { a: 1 }.sum { |k, v| [k] }
+def h2 = { a: 1 }.sum([1]) { |k, v| v }
 def i1 = [[1], 2].inject(:+)
-%i[s1 s2 s3 s4 s5 s6 s7 s8 s9 r1 r2 r3 r4 r5 r6 h1 i1].each { |m| 3.times { puts "#{m} #{shown { send(m) }}" } }
+def u1 = ("a".."c").sum(1) { |x| x }
+def u2 = ("a".."c").each { raise "x" }
+%i[s1 s2 s3 s4 s5 s6 s7 s8 s9 r1 r2 r3 r4 r5 r6 h1 h2 i1 u1 u2].each { |m| 3.times { puts "#{m} #{shown { send(m) }}" } }

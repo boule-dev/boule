@@ -1197,7 +1197,7 @@ public abstract class Code
         c.CopiedFrom = CopiedFrom;
         c.Follows = Follows;
         c.Name = Name;
-        c.Alias = Alias;
+        (c.Alias, c.KeepsKw) = (Alias, KeepsKw);
         c.V = V;
         c.Cref = Cref;
         c.Refs = Refs;

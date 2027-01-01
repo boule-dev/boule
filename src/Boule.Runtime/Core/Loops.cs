@@ -261,9 +261,19 @@ public static partial class RT
     [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(10)]
     public static void LoopPush(RArray a, Value v) => a.Push(v);
 
-    /// <summary>Adds what the block of sum has returned. This is more than + if there are Floats, so it is done at the end.</summary>
+    /// <summary>For sum. CRuby has one for Arrays, and another for everything else.</summary>
+    [CompiledCode]
+    public static Summing LoopSumming(RArray a, Value start) => new(start, a == null);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode]
+    public static void LoopAdd(Summing sum, Value v) => sum.Add(v);
+
+    [CompiledCode]
+    public static Value LoopSummed(Summing sum) => sum.Result();
+
+    /// <summary>What sum called at the end, before it added one value after the other.</summary>
     [CompiledCode(10)]
-    public static Value LoopSum(RArray all, Value start) => Sum(all, start);
+    public static Value LoopSum(RArray all, Value start) => Sum(all, start, false);
 
     // ---- for loops with variables that are plain long or double
 

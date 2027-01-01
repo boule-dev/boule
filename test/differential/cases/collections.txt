@@ -266,3 +266,51 @@ def e = ("zz" =~ /z/; [/b/, "ab"].each.inject(:===); $~)
 def f = ("zz" =~ /z/; [1, 2, 3].inject(:+); $~)
 def g = ("zz" =~ /z/; ["ab", /b/].inject { |x, y| x =~ y }; $~)
 p a, b, c, d, e, f, g
+
+### sum_while_going
+# sum adds each value before it calls the block again
+class Each; include Enumerable; def initialize(*a) = @a = a; def each = @a.each { |x| yield x }; end
+class Odd; def initialize(r) = @r = r; def +(o) = @r; def coerce(o) = [Odd.new(@r), 1]; end
+def text(x) = x.is_a?(Float) && !x.nan? ? "#{[x].pack("G").unpack1("H*")} #{x}" : x.inspect
+def counted = (@n = 0; r = begin; text(yield); rescue => e; "#{e.class}: #{e.message}"; end; puts "#{r} after #{@n}")
+def endless = (1...).sum { @n += 1; nil }
+def range = (1..5).sum { |x| @n += 1; x == 2 ? nil : x }
+def array(a, *i) = a.sum(*i) { |x| @n += 1; x }
+def each(a, *i) = Each.new(*a).sum(*i) { |x| @n += 1; x }
+def hash(a, *i) = a.each_with_index.to_h { |x, j| [j, x] }.sum(*i) { |j, x| @n += 1; x }
+def given(a, *i, &b) = a.sum(*i, &b)
+def left = [1, 2, 3].sum { |x| @n += 1; break x * 10 if x == 2; next 5 if x == 1; x }
+def nested = (1..3).sum { |x| [x, 0.5].sum { |y| @n += 1; y * 0.1 } }
+def grows = (a = [1]; a.sum { |x| @n += 1; a << x + 1 if x < 5; x })
+3.times { counted { endless }; counted { range }; counted { left }; counted { nested }; counted { grows } }
+lists = [
+  [1, nil, 2], [0.1, 0.2, 0.3, 0.1], [3, 0.1, 0.2, 0.3], [1, 2r, 0.1, 0.2, 2**64], [2r, 1e16, 0, 1, 3], [1e100, 1.0, -1e100], [0.1, 0.7, 0.1, 1i, 0.1],
+  [2**62, 2**62, -2**63, 2**64], [1, Float::INFINITY, 2, -Float::INFINITY, 1], [Float::NAN, 1], [Odd.new(5), 0.3, 0.1], [0.1, Odd.new(0.1), 0.2, 0.3],
+  [3, Odd.new(5), 0.1, 0.1], ["a"], [], [-0.0]
+]
+lists.each do |a|
+  [[], [0.0], [-0.0], [0r], [1i], [""], [nil]].each do |i|
+    # CRuby calls the block of Array#sum twice for one of the elements if it starts with a Float
+    counted { begin; array(a, *i); ensure; @n = 0 if i[0].is_a?(Float); end }
+    counted { each(a, *i) }
+    counted { hash(a, *i) }
+    counted { begin; given(a, *i) { |x| @n += 1; x }; ensure; @n = 0 if i[0].is_a?(Float); end }
+    counted { given(a, *i, &:itself) }
+    counted { a.sum(*i) }
+    counted { Each.new(*a).sum(*i) }
+  end
+end
+counted { { a: 1, b: 2 }.sum([]) { |x| x } }
+counted { { a: 1, b: 2 }.sum(&->((k, v)) { v }) }
+counted { [[1, 2], [3, 4]].sum { |a, b| a * b } }
+counted { Each.new([1, 2], [3, 4]).sum { |a, b| a * b } }
+class Several; include Enumerable; def each = (yield 1, 2; yield 3, 4); end
+counted { Several.new.sum { |a| a[1] } }
+counted { Several.new.sum { |a, b| a * b } }
+counted { Several.new.sum { |*a| a.size } }
+counted { Several.new.sum(&->(a) { a[1] }) }
+counted { Several.new.sum(&->(a, b) { a * b }) }
+counted { Several.new.sum([]) }
+class Without; include Enumerable; def each = (yield; yield 3); end
+counted { Without.new.sum { |a| a.to_i } }
+counted { Without.new.sum { |*a| a.size } }

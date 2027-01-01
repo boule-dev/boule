@@ -717,7 +717,14 @@ public static partial class RT
                 return ArrOf([low, high]);
             }
         });
-        D1(c, "__sum", (s, a) => Whole(Ar(s), a, Sum));
+        D1(c, "__sum", (s, a) => Whole(Ar(s), a, static (all, start) => Sum(all, start, false)));
+        D1(c, "__sum_of_each", (s, a) => Whole(Ar(s), a, static (all, start) => Sum(all, start, true)));
+        D1(CPrimitive, "__add", (s, a) =>
+        {
+            ((Summing)s.O).Add(a);
+            return Nil;
+        });
+        D0(CPrimitive, "__result", s => ((Summing)s.O).Result());
         D1(c, "__comb", (s, a) =>
         {
             var x = Copy(Ar(s));
@@ -1011,43 +1018,43 @@ public static partial class RT
             a[i] = r >= hi || l < m && order.Compare(t[l], t[r]) <= 0 ? t[l++] : t[r++];
     }
 
-    /// <summary>Array#sum: exact for integers, compensated (Kahan-Babuska) once a float turns up.</summary>
-    static Value Sum(RArray a, Value init)
+    /// <summary>The sum of the elements themselves.</summary>
+    static Value Sum(RArray a, Value init, bool ofEach)
     {
-        var v = init;
-        int i = 0;
-        for (; IsI(v) && a.TryGet(i, out var x) && IsI(x); i++)
-            v = v.O == null && x.O == null ? AddFix(v, x) : Big(BI(v) + BI(x));
-        if ((IsI(v) || v.IsFlo) && a.Get(i).IsFlo || v.IsFlo)
+        // most have nothing but Integers or Floats, which need no object
+        int at = 0;
+        Value x;
+        if (init.O == null)
         {
-            double f = DD(v),
-                c = 0;
-            for (; a.TryGet(i, out var y); i++)
+            long all = init.N;
+            for (; a.TryGet(at, out x) && x.O == null; at++)
             {
-                if (!IsN(y))
+                long more = all + x.N;
+                if (((all ^ more) & (x.N ^ more)) < 0)
                     break;
-                double x = DD(y);
-                if (double.IsNaN(f))
-                    continue;
-                if (!double.IsFinite(x))
-                {
-                    f =
-                        double.IsFinite(f) || f.Equals(x) ? x
-                        : double.IsNaN(x) || double.IsInfinity(f) && f != x ? double.NaN
-                        : f;
-                    c = 0;
-                    continue;
-                }
-                if (!double.IsFinite(f))
-                    continue;
-                double t = f + x;
-                c += Math.Abs(f) >= Math.Abs(x) ? f - t + x : x - t + f;
-                f = t;
+                all = more;
             }
-            v = f + c;
+            if (!a.TryGet(at, out x))
+                return all;
+            init = all;
         }
-        for (; a.TryGet(i, out var x); i++)
-            v = Send(v, "+", x);
-        return v;
+        if ((init.O == null || init.IsFlo) && a.Get(at).IsFlo)
+        {
+            double all = DD(init),
+                error = 0;
+            int i = at;
+            for (; a.TryGet(i, out x) && x.IsFlo; i++)
+            {
+                double more = all + x.D;
+                error += Math.Abs(all) >= Math.Abs(x.D) ? all - more + x.D : x.D - more + all;
+                all = more;
+            }
+            if (!a.TryGet(i, out x) && double.IsFinite(all))
+                return all + error;
+        }
+        var sum = new Summing(init, ofEach);
+        for (; a.TryGet(at, out x); at++)
+            sum.Add(x);
+        return sum.Result();
     }
 }

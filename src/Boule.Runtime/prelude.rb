@@ -546,7 +546,12 @@ module Enumerable
     acc
   end
   Primitive.for_caller self, def reduce(*a, &b); inject(*a, &b); end
-  def sum(init = 0); block_given? ? map { |*x| yield(*x) }.sum(init) : __to_a.sum(init); end
+  def sum(init = 0)
+    return __to_a.__sum_of_each(init) unless block_given?
+    r = Primitive.summing(init, true)
+    __each1 { |x| r.__add(yield(x)) }
+    r.__result
+  end
   def count(v = (none = true; nil)); Primitive.warn "given block not used" if !none && block_given?; n = 0; if !none then own = Primitive.own_equal?(v); __each1 { |x| n += 1 if x == v || own && Primitive.same(x, v) } elsif block_given? then each { |*x| n += 1 if yield(*x) } else each { n += 1 } end; n; end
   Primitive.for_caller self, def all?(p = (none = true; nil)); Primitive.warn "given block not used" if !none && block_given?; each { |*x| return false unless !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; true; end
   Primitive.for_caller self, def any?(p = (none = true; nil)); Primitive.warn "given block not used" if !none && block_given?; each { |*x| return true if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; false; end
@@ -1215,7 +1220,18 @@ class Array
     r
   end
   def minmax(&b); b ? super : (a = __settled; high = a.__minmax(2); [a.__minmax(-2), high]); end
-  def sum(init = 0); block_given? ? map { |x| yield x }.__sum(init) : __sum(init); end
+  def sum(init = 0)
+    return __sum(init) unless block_given?
+    r = Primitive.summing(init, false)
+    i = 0
+    while i < size
+      x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
+      r.__add(yield(x))
+      i += 1
+    end
+    r.__result
+  end
   Primitive.for_caller self, def any?(p = (none = true; nil))
     Primitive.warn "given block not used" if !none && block_given? && !empty?
     return __true(true, 1) > 0 if none && !block_given?
@@ -1392,7 +1408,26 @@ class Hash
     r
   end
   def __to_a; __own_each? ? to_a : super; end
-  def sum(init = 0, &b); b && !b.lambda? ? __map(&b).sum(init) : super; end
+  def sum(init = 0, &b)
+    return super unless b && !b.lambda? && __own_each?
+    r = Primitive.summing(init, true)
+    __lock
+    begin
+      i = -1
+      if b.arity > 1
+        while i = __next(i)
+          r.__add(yield(__k(i), __v(i)))
+        end
+      else
+        while i = __next(i)
+          r.__add(yield(__pair(i)))
+        end
+      end
+    ensure
+      __unlock
+    end
+    r.__result
+  end
   def find(ifnone = nil, &b)
     return to_enum(:find, ifnone) unless b
     return super unless __own_each?

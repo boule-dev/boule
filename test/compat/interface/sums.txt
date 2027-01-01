@@ -1,0 +1,3 @@
+static Boule.Runtime.RT.LoopAdd(Boule.Runtime.Summing, Boule.Runtime.Value) : System.Void
+static Boule.Runtime.RT.LoopSummed(Boule.Runtime.Summing) : Boule.Runtime.Value
+static Boule.Runtime.RT.LoopSumming(Boule.Runtime.RArray, Boule.Runtime.Value) : Boule.Runtime.Summing
