@@ -33,6 +33,19 @@ File.open(f, "r+") { |io| io.ungetbyte("zz"); io.write("Q"); io.rewind; p io.rea
 File.delete(f)
 ### env_odd_names
 require "rbconfig"; puts IO.popen({ "N\xE9" => "1" }, [RbConfig.ruby, "-e", %q(k = ENV.keys.map(&:b); p k.count("N\xE9".b), k.grep(/\AN\xEF/n), ENV["N\xE9"]; ENV["N\xE9"] = nil; p ENV.keys.map(&:b).grep(/\AN\xE9/n))], &:read)
+### file_patterns_braces
+require "tmpdir"
+Dir.mktmpdir do |d|
+  Dir.chdir(d)
+  %w[x/a x/b x/c/a x/c/d/b y/a y/b y/a,b z{1 .h/a].each { |f| Dir.mkdir(File.dirname(f)) unless Dir.exist?(File.dirname(f)); File.write(f, "") }
+  ["*/{a,b}", "{x,y}/{a,b}", "*/{b,a}", "**/{b,a}", "**/{c/a,b}", "x/{,a}", "*/{,a}", "{,x}/a", "{x,}*", "[xy]{/a,/b}", "{x/{c,a},y/b}", "*{1", "z{1", "z\\{1", "{x", "x/{a,b", "*/a\\,{b,c}", "**/{c,}/**/",
+   "**/*/**/", "**/**/a", "**/c/**/*", "x//{a,b}", "x/a/{,b}", "no/{,b}", "{.h,x}/a", "*{x,y}*/", "x/{a,a}", "**/{a,a}", "#{d}/*/{a,b}"].each do |x|
+    p [x.delete_prefix(d), Dir.glob(x).map { |f| f.delete_prefix(d) }, Dir.glob(x, File::FNM_DOTMATCH, base: "x").map { |f| f.delete_prefix(d) }] unless x.start_with?("{,")
+  end
+  p Dir.glob("", base: "x"), Dir.glob("", base: "x/a"), Dir.glob("", base: "no"), Dir.glob(["*/{a,b}", "x/*"])
+  Dir.chdir("/")
+end
+p [["a{b", "a{b"], ["a}b", "a}b"], ["{a,b", "a"], ["{a,b}}", "a}"]].map { |x, y| File.fnmatch(x, y, File::FNM_EXTGLOB) }
 ### file_patterns_encodings
 eucjp = "日".encode("EUC-JP"); sjis = "日".encode("Shift_JIS")
 [["?", eucjp], ["?".encode("EUC-JP"), eucjp], ["?", sjis], ["[日]".encode("EUC-JP"), eucjp], ["*本".encode("EUC-JP"), "日本".encode("EUC-JP")], ["?", "日".b], ["???", "日".b], ["日*".b, "日本"], ["日*".b, "日本".b], ["{日,x}".b, "日", File::FNM_EXTGLOB]].each { |a| p File.fnmatch(*a) }
