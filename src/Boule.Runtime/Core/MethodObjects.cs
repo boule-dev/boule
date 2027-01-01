@@ -362,7 +362,8 @@ public static partial class RT
         };
 
     internal static Signature SignatureOf(Proc p) =>
-        p is not CodeProc c ? Backtrace.SignatureOf(p.GetType())
+        p is ISteps { Signature: { } own } ? own
+        : p is not CodeProc c ? Backtrace.SignatureOf(p.GetType())
         : c.C != null ? SignatureOf(c.C)
         : null;
 

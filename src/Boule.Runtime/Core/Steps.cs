@@ -8,6 +8,9 @@ using static RT;
 interface ISteps
 {
     FrameInfo Info { get; }
+
+    /// <summary>Null if it is no block.</summary>
+    Signature Signature => null;
 }
 
 /// <summary>
@@ -42,8 +45,7 @@ abstract class StepFrame(FrameInfo info)
         }
         catch (RubyError e)
         {
-            e.Caught();
-            e.Leaves(info, At);
+            Comes(e);
             return Passes(e);
         }
         catch (Exception e) when (Notes(e))
@@ -56,15 +58,61 @@ abstract class StepFrame(FrameInfo info)
         }
     }
 
+    bool instead; // a part of this body runs compiled, and that is the frame that backtraces show
+
+    /// <summary>Runs a part of the body that is compiled.</summary>
+    protected Value Instead(Proc part)
+    {
+        instead = true;
+        try
+        {
+            return Un(part.Call0(part.Self, null));
+        }
+        catch (Exception e) when (e is not Unwind)
+        {
+            Comes(e);
+            Rethrow(e);
+            return default;
+        }
+        finally
+        {
+            instead = false;
+        }
+    }
+
+    FrameInfo Shown => instead ? null : info;
+
+    Exception known; // the last one that came to a rescue or ensure here, and may go on
+
+    /// <summary>An exception has come from what this body does, to its end or to a rescue or ensure in it: notes the place.</summary>
+    protected void Comes(Exception e)
+    {
+        if (e is RubyError error)
+        {
+            error.Caught();
+            if (e != known && !instead)
+                error.Leaves(info, At);
+        }
+        else if (e != known)
+            Notes(e);
+        known = e;
+    }
+
+    /// <summary>After an ensure or a rescue that did not fit, which may have had errors of their own.</summary>
+    protected void GoesOn(Exception e, int at) => (known, At) = (e, at);
+
+    /// <summary>A rescue has taken it.</summary>
+    protected void Taken() => known = null;
+
     // for exceptions of .NET: which bodies they have left, innermost first
     static readonly ConditionalWeakTable<Exception, List<(FrameInfo, int)>> left = new();
 
     /// <summary>Runs before anything is unwound, for each body on the way to whoever catches it.</summary>
     bool Notes(Exception e)
     {
-        if (e is not Unwind)
+        if (e is not Unwind && e != known)
             lock (left)
-                left.GetOrCreateValue(e).Add((info, At));
+                left.GetOrCreateValue(e).Add((Shown, At));
         return false;
     }
 
@@ -74,14 +122,14 @@ abstract class StepFrame(FrameInfo info)
             return left.TryGetValue(e, out var all) ? [.. all] : [];
     }
 
-    /// <summary>All that run in this thread, innermost first.</summary>
+    /// <summary>All that run in this thread, innermost first. No FrameInfo for one that is not to be shown.</summary>
     internal static (FrameInfo, int)[] Now()
     {
         if (top == null)
             return [];
         var all = new List<(FrameInfo, int)>();
         for (var f = top; f != null; f = f.below)
-            all.Add((f.info, f.At));
+            all.Add((f.Shown, f.At));
         return [.. all];
     }
 }
@@ -116,8 +164,14 @@ sealed class StepCode(LazyCode method) : Code, ISteps
 
 public static partial class RT
 {
+    /// <summary>
+    /// How often a block runs step by step before it is compiled. For tests, BOULE_STEPS sets it: with 2 most blocks change to compiled code while
+    /// they are in use, and 0 turns all of this off, for comparing with compiled code.
+    /// </summary>
+    internal static readonly int StepsOfBlocks = int.TryParse(Environment.GetEnvironmentVariable("BOULE_STEPS"), out int n) && n >= 0 ? n : 100;
+
     /// <summary>Whether code may run step by step now: not in a Fiber, and not if a TracePoint or a debugger could ask for more than that tells.</summary>
-    internal static bool MayStep => CurFiber == null && traced == 0 && !HasDebugger;
+    internal static bool MayStep => StepsOfBlocks > 0 && CurFiber == null && traced == 0 && !HasDebugger;
 
     /// <summary>The error is the result of a body.</summary>
     internal static Value Passes(RubyError e)

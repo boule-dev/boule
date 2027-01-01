@@ -263,6 +263,26 @@ measure(100_000) { [1].map(&"succ".to_sym) }
 """
     return [int(x) for x in subprocess.run([*boule, "-e", code], stdout=subprocess.PIPE, cwd=folder, text=True, timeout=60).stdout.split()]
 
+def compiled_of_file(folder):
+    """The same for a file with 100 classes that is required"""
+    (folder / "classes.rb").write_text("".join(f"""
+class Of{i} < Struct.new(:a)
+  LIST = [1, 2, {i}].map {{ |x| x + 1 }}.freeze
+  attr_reader :b
+  def twice(x) = LIST.sum {{ |y| y * x }}
+  begin; Integer("x{i}"); rescue ArgumentError => e; MESSAGE = e.message; end
+  [:c, :d].each {{ |name| define_method(name) {{ name }} }}
+end
+Of{i}.new({i}).twice(2)
+""" for i in range(100)))
+    code = """def count = DotNet::System::Runtime::JitInfo.get_compiled_method_count(false)
+class First < Struct.new(:a); A = [1].map { |x| x }.sum { |x| x }; attr_reader :b; define_method(:c) { 1 }; begin; Integer("x"); rescue ArgumentError => e; e.message; end; end
+before = count
+require "./classes"
+puts count - before
+"""
+    return int(subprocess.run([*boule, "-e", code], stdout=subprocess.PIPE, cwd=folder, text=True, timeout=60, env={**os.environ, "BOULE_CACHE": "off"}).stdout)
+
 def compiled(folder):
     """How many methods .NET compiles for 100 different strings that run once each: these run step by step"""
     code = """def count = DotNet::System::Runtime::JitInfo.get_compiled_method_count(false)
@@ -365,9 +385,12 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     if (many := compiled(folder)) > 60:
         failed += 1
         print(f"FAIL strings that run once are compiled: {many} methods for 100")
+    if (many := compiled_of_file(folder)) > 300:
+        failed += 1
+        print(f"FAIL a file that runs once is compiled: {many} methods for 100 classes")
     if not 4_000_000 < (size := large_objects(folder)) <= 4 << 20:
         failed += 1
         print(f"FAIL the size of large objects: {size}")
-    count = len(COMMANDS) + 14
+    count = len(COMMANDS) + 15
     print(f"{count - failed}/{count} commands")
     sys.exit(failed > 0)

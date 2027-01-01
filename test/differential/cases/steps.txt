@@ -1,0 +1,442 @@
+### before each
+$n = 0
+def t(s) = (begin; p eval(s); rescue Exception => e; puts "#{e.class}: #{e.message}"; puts e.backtrace.first(6); end)
+def y2 = yield(1, 2)
+def ya = yield([1, 2])
+def keep(&b) = b
+def cl(&b) = b.call(5)
+
+### steps_blocks
+t <<~'CODE'
+  y2 { |a| a }
+CODE
+t <<~'CODE'
+  ya { |a| a }
+CODE
+t <<~'CODE'
+  ya { |a, | a }
+CODE
+t <<~'CODE'
+  ya { |a, b| [a, b] }
+CODE
+t <<~'CODE'
+  ya { |a, b = 9, *c| [a, b, c] }
+CODE
+t <<~'CODE'
+  ya { |*a| a }
+CODE
+t <<~'CODE'
+  y2 { |a, (b, c)| [a, b, c] }
+CODE
+t <<~'CODE'
+  ya { |a, k: 3| [a, k] }
+CODE
+t <<~'CODE'
+  pr = keep { |x| return x }
+  pr.call(1)
+CODE
+t <<~'CODE'
+  pr = keep { |x| break x }
+  pr.call(1)
+CODE
+t <<~'CODE'
+  pr = keep { |x| next x; 3 }
+  pr.call(1)
+CODE
+t <<~'CODE'
+  l = lambda { |x| return x * 2 }
+  l.call(4)
+CODE
+t <<~'CODE'
+  l = lambda { |x| break x * 2 }
+  l.call(4)
+CODE
+t <<~'CODE'
+  l = ->(x, y = x) { [1,2].each { |z| return z + x + y } }
+  l.call(4)
+CODE
+t <<~'CODE'
+  def m1(&b) = cl(&b)
+  m1 { |x| x + 1 }
+CODE
+t <<~'CODE'
+  def m2; [1, 2].each { |x| [3, 4].each { |y| return [x, y] if y == 4 } }; end
+  m2
+CODE
+t <<~'CODE'
+  def m3; [1, 2].each { |x| begin; return x; ensure; $n += 1; end }; end
+  [m3, $n]
+CODE
+t <<~'CODE'
+  def m4; begin; [1].each { |x| break }; 3; ensure; $n += 10; end; end
+  [m4, $n]
+CODE
+t <<~'CODE'
+  def m5; yield; ensure; $n += 100; end
+  [m5 { break 7 }, $n]
+CODE
+t <<~'CODE'
+  def m6; begin; raise "a"; rescue; raise "b"; end; end
+  begin; m6; rescue => e; [e.message, e.cause.message, e.backtrace.size > 1]; end
+CODE
+t <<~'CODE'
+  def m7
+    begin
+      Integer("z")
+    rescue TypeError
+      1
+    end
+  end
+  m7
+CODE
+t <<~'CODE'
+  def m8
+    [1].each do |x|
+      raise "in block"
+    end
+  end
+  m8
+CODE
+t <<~'CODE'
+  def m9
+    begin
+      raise "orig"
+    ensure
+      $n += 1
+    end
+  end
+  m9
+CODE
+t <<~'CODE'
+  def m10
+    begin
+      raise "orig"
+    rescue => e
+      raise
+    end
+  end
+  m10
+CODE
+t <<~'CODE'
+  def m11 = begin; raise "x"; rescue => @e; @e.message; else; 2; ensure; 3; end
+  m11
+CODE
+t <<~'CODE'
+  def m12; return 1; ensure; return 2; end
+  m12
+CODE
+
+### steps_jumps
+t <<~'CODE'
+  def m13; raise "gone"; ensure; return 2; end
+  [m13, $!]
+CODE
+t <<~'CODE'
+  def m14; [1,2,3].each { |x| begin; next if x == 2; $n += x; ensure; $n += 1000; end }; $n; end
+  m14
+CODE
+t <<~'CODE'
+  x = 5
+  [1].each { |i; x| x = i }
+  x
+CODE
+t <<~'CODE'
+  b = [1].map { |q| binding }[0]
+  [b.local_variables.first(1), b.local_variable_get(:q), b.eval("q + 1")]
+CODE
+t <<~'CODE'
+  b = [1].map { |q| z = 3; proc { z += q } }[0]
+  [b.call, b.call, b.binding.local_variable_get(:z)]
+CODE
+t <<~'CODE'
+  c = 0; k = -> { c += 1 }
+  250.times { k.() }
+  c
+CODE
+t <<~'CODE'
+  z = 0; 250.times { |i| z += i; next if i.odd?; z -= 1 }; z
+CODE
+t <<~'CODE'
+  (1..300).each { |i| break i if i == 200 }
+CODE
+t <<~'CODE'
+  def m15; 300.times { |i| return i if i == 150 }; end; m15
+CODE
+t <<~'CODE'
+  def m16(n) = n == 0 ? 0 : [n].map { |x| m16(x - 1) }[0] + 1
+  m16(150)
+CODE
+t <<~'CODE'
+  o = Object.new
+  o.instance_eval { @a = 1; def sing = @a }
+  [o.sing, o.singleton_methods]
+CODE
+t <<~'CODE'
+  S1 = Struct.new(:a) { def dbl = a * 2 }
+  S1.new(4).dbl
+CODE
+t <<~'CODE'
+  M1 = Module.new { define_method(:dm) { |x = 2| x * 3 } }
+  Class.new { include M1 }.new.dm
+CODE
+t <<~'CODE'
+  Class.new { define_method(:r) { |x| return x + 1; 9 } }.new.r(1)
+CODE
+t <<~'CODE'
+  "abc" =~ /(b)/
+  [1].each { "xyz" =~ /(z)/ }
+  $1
+CODE
+t <<~'CODE'
+  "a-b".gsub(/\w/) { $&.upcase + $~.begin(0).to_s }
+CODE
+t <<~'CODE'
+  [3,1,2].sort { |a, b| b <=> a }.then { |a| a.sum { |v| v * 2 } }
+CODE
+t <<~'CODE'
+  [1,2].each_with_object([]) { |x, acc| acc << x * 2 }
+CODE
+t <<~'CODE'
+  {a: 1, b: 2}.map { |k, v| [k, v] }
+CODE
+t <<~'CODE'
+  {a: 1, b: 2}.each_with_index.map { |(k, v), i| [k, v, i] }
+CODE
+t <<~'CODE'
+  def m17(*) = [1].map { |x| x }
+  m17(1, 2)
+CODE
+t <<~'CODE'
+  def m18(&) = cl(&)
+  m18 { _1 * 2 }
+CODE
+t <<~'CODE'
+  Thread.new { [1, 2].map { |x| x + 1 } }.value
+CODE
+t <<~'CODE'
+  f = Fiber.new { [1, 2].each { |x| Fiber.yield x }; :done }
+  [f.resume, f.resume, f.resume]
+CODE
+t <<~'CODE'
+  e = Enumerator.new { |y| y << 1; y << 2; 3 }
+  [e.next, e.next, (e.next rescue $!.class)]
+CODE
+t <<~'CODE'
+  proc { |a, b = 2, *c, d, &e| }.parameters
+CODE
+t <<~'CODE'
+  [proc { |a| }.arity, lambda { |a, b = 1| }.arity, proc { _1 }.parameters, lambda { it }.parameters, proc { it }.arity]
+CODE
+
+### steps_rescue
+t <<~'CODE'
+  proc { |x| x }.source_location
+CODE
+t <<~'CODE'
+  define_method(:zork) { 1 } rescue $!.class
+CODE
+t <<~'CODE'
+  a = [1, 2]; a.each { |x| a << 3 if a.size < 4 }; a
+CODE
+t <<~'CODE'
+  [1,2,3].inject { |s, x| s + x }
+CODE
+t <<~'CODE'
+  catch(:q) { 10.times { |i| throw :q, i if i == 3 }; :never }
+CODE
+t <<~'CODE'
+  def m19 = [1].each { |x| yield x }
+  m19 { |x| break x + 40 }
+CODE
+t <<~'CODE'
+  def m20; r = []; [1, 2].each { |x| r << (yield x) }; r; end
+  m20 { |x| next x * 10 }
+CODE
+t <<~'CODE'
+  begin; [1].each { raise TypeError, "tt" }; rescue ArgumentError, TypeError => e; e.message; end
+CODE
+t <<~'CODE'
+  begin; raise "a"; rescue *[TypeError, RuntimeError] => e; e.message; end
+CODE
+t <<~'CODE'
+  begin; raise "a"; rescue "x"; end
+CODE
+t <<~'CODE'
+  x = (raise "a" rescue 3); [x, $!]
+CODE
+t <<~'CODE'
+  begin; exit 3; rescue SystemExit => e; e.status; end
+CODE
+t <<~'CODE'
+  begin; nil.foo; rescue NoMethodError; $!.message; end
+CODE
+t <<~'CODE'
+  begin; 1 / 0; rescue => e; [e.class, e.backtrace[0]]; end
+CODE
+t <<~'CODE'
+  [1].each { |x| 1 / 0 }
+CODE
+t <<~'CODE'
+  [1].each { |x| [2].each { |y| nope } }
+CODE
+t <<~'CODE'
+  -> { raise "l" }.call
+CODE
+t <<~'CODE'
+  begin; begin; raise "a"; ensure; $n += 1; end; rescue => e; e.message; end
+CODE
+t <<~'CODE'
+  begin; raise "a"; rescue => e; begin; raise "b"; rescue; end; $!.message; end
+CODE
+t <<~'CODE'
+  def m21; yield; rescue LocalJumpError => e; e.message; end; m21
+CODE
+t <<~'CODE'
+  super_ = Class.new { def q(a) = [:s, a] }
+  Class.new(super_) { def q(a) = [1].map { |x| super(a) } }.new.q(4)
+CODE
+t <<~'CODE'
+  Class.new(Class.new { def q(a) = [:s, a] }) { def q(a) = [1].map { |x| super } }.new.q(4)
+CODE
+t <<~'CODE'
+  o = Object.new; def o.each; yield 1; yield 2; end
+  r = []; o.each { r << _1 }; r
+CODE
+t <<~'CODE'
+  def m22; x = [1, 2, 3]; x.each do |v| x.each do |w| return v * w if v + w == 5 end end; end; m22
+CODE
+t <<~'CODE'
+  %w[a b].each_with_index.to_h { |s, i| [s.to_sym, i] }
+CODE
+t <<~'CODE'
+  ObjectSpace.respond_to?(:x); [[1, [2, 3]]].each { |a, (b, *c)| $r = [a, b, c] }; $r
+CODE
+
+# a break or return that raises, because its call is over: what follows the rescue runs
+def over(&b) = b
+def made = proc { begin; return 1; rescue LocalJumpError => e; p e.reason; p :a; end; p :b; :c }
+def late = [proc { [1].each { return 2 }; :no }, proc { (return 3) rescue p(:here); p :after; begin; return 4; ensure; p :ensure; end }]
+k = proc { begin; break 1; rescue LocalJumpError => e; p e.reason, e.exit_value; p :a; else; p :no; ensure; p :b; end; p :c; :d }
+3.times { p k.call, made.call, over { begin; break 5; rescue LocalJumpError; p :x; end; p :y; :z }.call }
+late.each { |b| begin; p b.call; rescue LocalJumpError => e; p e.message; end }
+# a block goes on compiled, also if it became a lambda, a method or a copy in the meantime
+n = 0
+add = proc { |x, y| n += x.to_i; [x, y, self.class] }
+150.times { add.(1, 2) } # compiled at once with the call, but add is not
+copy = add.dup
+define_singleton_method(:by_name, &add)
+p n, add.([3, 4]), copy.([3, 4]), by_name(5, 6), (by_name(1) rescue $!.message), 7.instance_exec(8, &add), add.lambda?, n
+strict = lambda { |x| n += x; return n; 0 }
+120.times { strict.(1) }
+p strict.(1), (strict.(1, 2) rescue $!.message), strict.dup.(2), strict.lambda?
+### steps_loops
+def m(a) = (s = 0; a.each { |x| s += x }; s)
+arr = (1..200).to_a
+p m(arr), m(arr), m(arr)
+def r(a) = (a.each { |x| return x * 2 if x > 150 }; 0)
+p r(arr), r(arr), r(arr)
+def b(n) = (n.times { |x| break x * 2 if x > 150 })
+p b(1000), b(1000), b(50), b(50)
+def y(n) = n.times { |i| yield i if i > 197 }
+y(200) { |x| p x }
+y(200) { |x| p x }
+def e(a) = a.each { |x| raise "at #{x}" if x == 120 }
+2.times { begin; e(arr); rescue => e; puts e.message, e.backtrace; end }
+def en(a)
+  a.each do |x|
+    Integer("z") if x == 120
+  end
+ensure
+  p :ens
+end
+2.times { begin; en(arr); rescue => e; puts e.message, e.backtrace; end }
+def rr(a)
+  a.each do |x|
+    nil.foo if x == 120
+  end
+rescue NoMethodError => q
+  puts q.backtrace
+end
+rr(arr); rr(arr)
+i = 0
+loop { i += 1; break if i == 300 }
+p i
+p (loop do i += 1; break i if i > 400 end)
+z = arr.map { |x| c = caller(0) if x == 5; c }.compact[0]; puts z
+fs = arr.map { |x| -> { x + i } }
+i = 1000; p fs[3].call
+h = arr.to_h { |x| [x, x] }
+h.each { |k, v| i += v }
+p i
+"x" =~ /x/
+arr.each { |x| "abc" =~ /b/ if x == 3 }
+p $~[0]
+(1..).each { |x| break if x > 200 }
+1.upto(500) { |x| i = x }
+p i
+p arr.inject { |a, b| a + b }, arr.each_with_index.map { |a, b| a * b }.sum
+class Foo; [1].cycle(200) { |x| @q = x }; arr = (1..150).to_a; arr.each { |x| define_method("z#{x}") { x } }; p new.z7, @q; end
+arr.each { |x| 1 / 0 if x == 110 } rescue puts $!.backtrace
+def lo; loop { return 5 }; end; p lo
+def bnd(a) = a.each { |x| return binding.local_variables if x == 101 }
+p bnd(arr), bnd(arr)
+def slf(a) = a.each { |x| return [__method__, block_given?, self.class] if x == 101 }
+p slf(arr) { }
+
+### steps_visibility
+def list(c) = p(c.private_instance_methods(false).sort)
+def m = list(Class.new { private; def b = 2; attr_reader :c })
+m
+list(Class.new { private; def b = 2; public; def d = 1 })
+eval("class Of; private; def b = 2; end"); list(Of)
+c = Class.new; c.class_eval { private; def b = 2 }; list(c)
+class VV; def self.mk = (class_eval { private; def zz = 1 }; def yy = 2); end; VV.mk; list(VV)
+
+### steps_files
+require "tmpdir"
+$stderr = $stdout
+def file(name, text)
+  File.write(File.join($dir, name), text)
+  File.join($dir, name)
+end
+Dir.mktmpdir do |dir|
+  $dir = File.realpath(dir)
+  tell = ->(e) { puts "#{e.class}: #{e.message.gsub($dir, "")}", e.backtrace.first(4).map { _1.sub($dir, "") } }
+  file("a.rb", <<~'RUBY')
+    x = 1
+    module Outer
+      LIST = %w[a b].each_with_index.to_h { |k, i| [k.to_sym, i] }.freeze
+      class Error < StandardError; def initialize(m = "of ours") = super; end
+      class << self
+        attr_accessor :options
+        def set(**o) = (@options ||= {}).merge!(o)
+        private def hidden = 1
+      end
+      set a: 1
+      set b: 2
+      module_function
+      def helper(a, *b, k: 3) = [a, b, k]
+      LIST.each { |k, v| define_method("get_#{k}") { v } }
+      private_constant :LIST
+    end
+    p __FILE__ == __dir__ + "/a.rb", __method__, self, binding.local_variables, defined?(x), Module.nesting
+    require_relative "b"
+    p Outer.options, Outer.helper(1, 2, k: 4)
+    return if x == 1
+    p :never
+  RUBY
+  file("b.rb", "p :b\nat_exit { p [:exit, __FILE__.end_with?(\"b.rb\")] }\n$again = proc { |y| y + 1 }\nclass Late; autoload :Now, #{file("c.rb", "class Late; Now = 5; end").inspect}; end")
+  p require(File.join($dir, "a")), require(File.join($dir, "a"))
+  p (x rescue 0), Late::Now, $again.(1), $again.source_location[1]
+  begin; Outer.hidden; rescue NoMethodError => e; p e.message; end
+  begin; Outer::LIST; rescue NameError => e; p e.message; end
+  begin; raise Outer::Error; rescue => e; p e.message; end
+  3.times { |i| begin; load file("e#{i}.rb", "class E#{i}\n  [1].each do |x|\n    raise 'in e'\n  end\nend\n"); rescue => e; tell[e]; end }
+  begin; load file("s.rb", "p 1\nclass S\n  def x( = 1\nend"); rescue SyntaxError => e; p e.class; end
+  load file("w.rb", "class InWrap; end; def wrapped = 1; p self.inspect, Module.nesting.size, wrapped"), true
+  p defined?(InWrap), respond_to?(:wrapped, true)
+  Thread.new { load file("t.rb", "p Thread.current.equal?(Thread.main); $f = Fiber.new { load #{file("f.rb", "p 1; Fiber.yield 2; p 3").inspect}; 4 }; p $f.resume, $f.resume") }.join
+  load file("m.rb", "'abc' =~ /b/; [1].each { 'xyz' =~ /z/ }; p $~[0]; i = 0; while i < 3; i += 1; end; p i")
+  p catch(:done) { load file("k.rb", "[1, 2].each { |x| throw :done, x }") }
+  load file("d.rb", "p DATA.read rescue p $!.class\n__END__\nhi")
+end

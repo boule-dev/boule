@@ -203,6 +203,7 @@ static class Isolation
     {
         if (p is CodeProc)
             return p;
+        p = p.Compiled;
         var (env, outer, tells) = Of(p);
         if (!tells)
             return p; // CRuby has a function of C there, which keeps what it uses, too
@@ -218,6 +219,14 @@ static class Isolation
     {
         if (dup)
             p = CopyProc(p, p.Class);
+        if (p.Compiled is var compiled && compiled != p)
+        {
+            MakeShareable(compiled, self);
+            p.Self = compiled.Self;
+            p.Frozen = true;
+            p.KnowShareable();
+            return p;
+        }
         if (p is not CodeProc && Of(p) is { Tells: false, Env: not null })
             throw Err((RClass)CObject.K["RuntimeError"].O, "not supported yet"); // as in CRuby, where it is a function of C
         if (self is { } s)
