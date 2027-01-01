@@ -67,9 +67,29 @@ public static partial class RT
 
     internal static void CopyVariables(RObject from, RObject to)
     {
-        to.Shape = from.Shape;
-        for (int i = 0; i < to.Shape.Slots; i++)
-            to.Slot(i).Set(from.Slot(i).Get());
+        var wait = new SpinWait();
+        var shape = from.Shape;
+        // not if another thread is just adding or removing a variable
+        while (!CopySlots(from, to, shape) && wait.Count < RObject.MostWaits)
+        {
+            wait.SpinOnce();
+            shape = from.Shape;
+        }
+        to.Shape = shape;
+    }
+
+    /// <summary>False if a variable has no value.</summary>
+    static bool CopySlots(RObject from, RObject to, Shape shape)
+    {
+        int first = from is RStruct s ? s.Count : 0;
+        bool complete = true;
+        for (int i = 0; i < shape.Slots; i++)
+            if (to.Slot(i).Copy(ref from.Slot(i)) != shape.Uses(i))
+                if (!shape.Uses(i))
+                    to.Slot(i).Take(out _); // another thread has just added a variable here, which this shape does not have
+                else if (i >= first && Threads)
+                    complete = false;
+        return complete;
     }
 
     /// <summary>Copies methods, constants and included and prepended modules. Invalidate afterwards.</summary>

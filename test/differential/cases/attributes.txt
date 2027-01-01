@@ -338,3 +338,66 @@ wrong = Array.new(4) { |t|
   }
 }.sum(&:value)
 p wrong
+### variables_seen_while_another_thread_adds_them
+# whoever is told that an object has a variable also finds its value
+class Late
+  attr_reader :a
+  def add(v) = (@a = v; @b = v)
+  def own = defined?(@a) ? [@a] : nil
+end
+def missing(copy) = copy.instance_variables.any? { |v| copy.instance_variable_get(v).nil? }
+$o = Late.new; stop = false
+looks = {
+  dup: ->(o) { missing(o.dup) }, defined: ->(o) { (x = o.own) && x[0].nil? }, list: ->(o) { missing(o) },
+  asked: ->(o) { o.instance_variable_defined?(:@a) && o.a.nil? }, inspect: ->(o) { o.inspect.include?("=nil") }, marshal: ->(o) { missing(Marshal.load(Marshal.dump(o))) }
+}
+seen = looks.map { |k, f| Thread.new { n = 0; n += 1 if f.($o) until stop; [k, n] } }
+t = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.5
+i = 0
+($o = Late.new).add(i += 1) while Process.clock_gettime(Process::CLOCK_MONOTONIC) < t
+stop = true
+p seen.map(&:value)
+### removed_by_two_threads
+# one of them gets the value, the other a NameError
+values = [1, 2.5, 0.0, nil, "text", :name, 2**70, false]
+wrong = 0
+300.times do |round|
+  objects = values.map { |v| Object.new.tap { |o| o.instance_variable_set(:@v, round.odd? ? "before" : v); o.instance_variable_set(:@v, v); o.instance_variable_set(:@w, v) } }
+  ready = 0; lock = Mutex.new
+  got = Array.new(3) {
+    Thread.new {
+      lock.synchronize { ready += 1 }
+      Thread.pass while ready < 3
+      objects.map { |o| [o.remove_instance_variable(:@v)] rescue NameError }
+    }
+  }.map(&:value)
+  values.each_with_index { |v, i| wrong += 1 if got.map { _1[i] }.reject { _1 == NameError } != [[v]] || objects[i].instance_variables != [:@w] }
+  objects.zip(values) { |o, v| o.instance_variable_set(:@v, v); wrong += 1 if o.instance_variables != [:@w, :@v] || o.dup.instance_variable_get(:@v) != v }
+end
+p wrong
+### variables_seen_while_another_thread_replaces_them
+o = Object.new; names = %i[@a @b @c @d]; stop = false
+names.each { |n| o.instance_variable_set(n, [1]) }
+t = Thread.new { i = 0; until stop; n = names[(i += 1) % 4]; o.remove_instance_variable(n); o.instance_variable_set(n, [i]); end }
+def missing(copy) = copy.instance_variables.any? { |v| copy.instance_variable_get(v).nil? }
+seen = [0, 0, 0]
+till = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.5
+while Process.clock_gettime(Process::CLOCK_MONOTONIC) < till
+  seen[0] += 1 if o.inspect.include?("=nil")
+  seen[1] += 1 if missing(o.dup)
+  seen[2] += 1 if missing(Marshal.load(Marshal.dump(o)))
+end
+stop = true; t.join
+p seen
+### inspect_shows_the_variables_of_its_start
+# also if the inspect of a value changes the others
+class Value
+  def initialize(&change) = @change = change
+  def inspect = (@change.call; "V")
+end
+class Holder; def initialize(&change) = (@a = Value.new { instance_exec(&change) }; @b = 1; @c = 2); end
+def show(&change) = puts(Holder.new(&change).inspect.sub(/0x\h+/, ""))
+show { @b = 5 }
+show { remove_instance_variable(:@b) }
+show { @d = 9 }
+show { remove_instance_variable(:@b); @b = 7 }

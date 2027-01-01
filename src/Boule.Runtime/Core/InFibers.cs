@@ -206,8 +206,8 @@ public static partial class RT
                     await AskInspect(answers, s.Slot(i).Get());
                 break;
             case RObject:
-                foreach (var name in chosen == null ? ShownVariables(v) : Chosen(ShownVariables(v), chosen))
-                    await AskInspect(answers, IvAt(o, name));
+                foreach (var (_, x) in ShownVariables(v, chosen))
+                    await AskInspect(answers, x);
                 break;
         }
     }

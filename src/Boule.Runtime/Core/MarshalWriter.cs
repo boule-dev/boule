@@ -331,9 +331,8 @@ public static partial class RT
             {
                 if (o.Class.Is(CException))
                     return OfException(o);
-                var shape = o.Shape;
-                foreach (var name in shape.Names)
-                    Add(name, o.Slot(shape.Find(name)).Get());
+                foreach (var (name, x) in o.Variables())
+                    Add(name, x);
             }
             else
                 foreach (var (name, x) in OtherIv(v, all => all.ToArray()) ?? [])
@@ -344,14 +343,14 @@ public static partial class RT
         static List<(string Name, Value Value)> OfException(RObject o)
         {
             var all = new List<(string, Value)>();
-            var shape = o.Shape;
+            var variables = o.Variables();
             Value backtrace = BacktraceOf(o) is { } lines ? lines : Nil;
-            if (shape.Find("@__msg") >= 0)
+            foreach (var (_, message) in variables.Where(x => x.Name == "@__msg"))
             {
-                all.Add(("mesg", IvAt(o, "@__msg")));
+                all.Add(("mesg", message));
                 all.Add(("bt", backtrace));
             }
-            foreach (var name in shape.Names)
+            foreach (var (name, value) in variables)
             {
                 if (name is "@__msg" or TraceVar)
                     continue;
@@ -360,11 +359,11 @@ public static partial class RT
                     : Array.Find(exceptionVariables, x => x.Name == name) is { InData: { } known } ? known
                     : name;
                 if (inData != null && !IsSkipped(inData))
-                    all.Add((inData, IvAt(o, name)));
-                if (name == "@__args" && shape.Find("@__private") < 0)
+                    all.Add((inData, value));
+                if (name == "@__args" && variables.All(x => x.Name != "@__private"))
                     all.Add(("private_call?", false));
             }
-            if (IvAt(o, TraceVar).O is Trace)
+            if (variables.Any(x => x.Name == TraceVar && x.Value.O is Trace))
                 all.Add((BacktraceLocations, backtrace));
             return all;
         }
