@@ -13,8 +13,9 @@ public static class CompileCache
     const long MaxSize = 500_000_000;
     static readonly TimeSpan maxAge = TimeSpan.FromDays(30);
     static readonly Stopwatch running = Stopwatch.StartNew();
-    static readonly PriorityQueue<Compiled, int> waiting = new(); // small ones first: one of `prism` alone takes 4 s
+    static readonly PriorityQueue<CachedFile, int> waiting = new(); // small ones first: one of `prism` alone takes 4 s
     static readonly Lock writing = new();
+    static readonly HashSet<CachedFile> busy = []; // those of the waiting ones that go first. Lock waiting
     static bool saves;
     static readonly Queue<string> ahead = new(); // lock it
     static int aheadThreads,
@@ -99,7 +100,8 @@ public static class CompileCache
     }
 
     /// <param name="place">Becomes null if nothing is to be saved there.</param>
-    public static Code Load(ref string place, byte[] source)
+    /// <returns>Null if the file is not there.</returns>
+    internal static CachedFile Find(ref string place, byte[] source, string file, byte wrap, string encoding)
     {
         if (!canLoad)
             return null;
@@ -107,31 +109,22 @@ public static class CompileCache
         {
             if (!File.Exists(place) || !File.Exists(place + ".src"))
                 return null;
-            if (new FileInfo(place).Length > 0 && File.ReadAllBytes(place + ".src").AsSpan().SequenceEqual(source))
-            {
-                var top = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(place).GetType("top");
-                UsedCode.Note(top);
-                StartCode.Loaded();
-                return (Code)Activator.CreateInstance(top);
-            }
+            if (new FileInfo(place).Length > 0 && CachedFile.Read(place, source, file, wrap, encoding) is { } found)
+                return found;
             place = null;
         }
-        catch (Exception e) when (e is UnauthorizedAccessException or IOException and not FileLoadException)
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException)
         {
             place = null; // it may belong to another user
         }
-        catch (Exception) { } // it was damaged, and is written again
         return null;
     }
 
-    /// <summary>A file that the program has compiled.</summary>
-    public sealed record Compiled(string Place, byte[] Source, string File, byte Wrap, string Encoding);
-
     /// <summary>
     /// Saving takes longer than compiling for one run, so it happens on another thread while the program goes on. What is not saved when the
-    /// program ends has its turn in the next run. In a directory that the user has given, all files are saved at once.
+    /// program ends has its turn in the next run. What the program is busy with is saved first. In a directory that the user has given, all files are saved at once.
     /// </summary>
-    public static void Save(Compiled file)
+    internal static void Save(CachedFile file)
     {
         if (!isDefault)
         {
@@ -140,9 +133,8 @@ public static class CompileCache
         }
         lock (waiting)
         {
-            waiting.Enqueue(file, file.Source.Length);
-            if (waiting.Count == 1)
-                Monitor.Pulse(waiting);
+            waiting.Enqueue(file, file.Length);
+            Monitor.Pulse(waiting);
             if (saves)
                 return;
             saves = true;
@@ -150,21 +142,47 @@ public static class CompileCache
         new Thread(SaveAll, stackSize) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "compile cache" }.Start();
     }
 
+    /// <summary>A file need not wait for its turn.</summary>
+    internal static void Hurry(CachedFile file)
+    {
+        lock (waiting)
+        {
+            busy.Add(file);
+            Monitor.Pulse(waiting);
+        }
+    }
+
+    static CachedFile Next()
+    {
+        lock (waiting)
+            while (true)
+            {
+                if (busy.Count > 0)
+                {
+                    var file = waiting.UnorderedItems.FirstOrDefault(x => busy.Contains(x.Element)).Element;
+                    if (file != null)
+                    {
+                        busy.Remove(file);
+                        waiting.Remove(file, out _, out _);
+                        return file;
+                    }
+                    busy.Clear(); // they had their turn
+                }
+                // short programs are not to notice
+                long left = Math.Max(0, 500 - running.ElapsedMilliseconds);
+                if (left == 0 && waiting.TryDequeue(out var next, out _))
+                    return next;
+                Monitor.Wait(waiting, left == 0 ? Timeout.Infinite : (int)left);
+            }
+    }
+
     static void SaveAll()
     {
-        // short programs are not to notice
-        Thread.Sleep((int)Math.Max(0, 500 - running.ElapsedMilliseconds));
-        if (!hasRoom.Value)
-            Stop();
         while (true)
         {
-            Compiled file;
-            lock (waiting)
-            {
-                while (waiting.Count == 0)
-                    Monitor.Wait(waiting);
-                file = waiting.Dequeue();
-            }
+            var file = Next();
+            if (!hasRoom.Value)
+                Stop();
             if (directory == null)
                 return;
             long before = running.ElapsedMilliseconds;
@@ -235,8 +253,9 @@ public static class CompileCache
         var root = Loader.Parse(source, file, types: Compiler.ChecksTypes(file));
         if (root.HasWarned || root.Data >= 0) // as in Compiler.CompileFile
             return;
-        var dll = Compile(root, file, place);
-        Write(new(place, source, file, 0, null), dll);
+        var saved = new CachedFile(place, source, file, 0, null);
+        var dll = saved.Compile(root);
+        Write(saved, dll);
         lock (ahead)
             size += dll.Length + source.Length;
     }
@@ -260,29 +279,13 @@ public static class CompileCache
         }
     }
 
-    static byte[] Compile(Compiled file)
+    static byte[] Compile(CachedFile file)
     {
         try
         {
-            // the program changes the tree that it has
-            var root = Loader.Parse(file.Source, file.File, encoding: file.Encoding, types: Compiler.ChecksTypes(file.File), wrap: file.Wrap, known: true);
-            return Compile(root, file.File, file.Place);
+            return file.Compile(file.Parse());
         }
         catch (Exception)
-        {
-            return [];
-        }
-    }
-
-    static byte[] Compile(ProgramNode root, string file, string place)
-    {
-        var output = new MemoryStream();
-        try
-        {
-            Compiler.CompileTo(root, file, output, Path.GetFileNameWithoutExtension(place));
-            return output.ToArray();
-        }
-        catch (Exception) // most often NotSupportedException. Whatever it is, a program can compile the file
         {
             return [];
         }
@@ -321,7 +324,7 @@ public static class CompileCache
     /// Both files get their names when they are complete, the DLL last, because a run uses them if both are there. After the first failure,
     /// this run saves no more.
     /// </summary>
-    static void Write(Compiled file, byte[] dll)
+    static void Write(CachedFile file, byte[] dll)
     {
         lock (writing)
         {
@@ -333,9 +336,10 @@ public static class CompileCache
             try
             {
                 File.WriteAllBytes(newDll, dll);
-                File.WriteAllBytes(newSource, file.Source);
+                file.WriteTo(newSource);
                 File.Move(newSource, file.Place + ".src", true);
                 File.Move(newDll, file.Place, true);
+                file.Saved();
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException) // the last: over `ulimit -f`
             {

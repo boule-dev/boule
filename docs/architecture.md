@@ -1397,7 +1397,7 @@ again. So `EvalCache` keeps what was made from a string that comes for the secon
 ### Code that runs step by step
 
 Most code runs once: the body of a file or class, the block of a `describe`, a string given to `eval` that differs each time. A method that it defines is often called once or never. To compile a small string takes 1 ms, half of it in the JIT.
-So `Stepper` runs the syntax tree of such a string in 10 to 100 µs. The same goes for files that are not in the compile cache, also the main program, and for classes in them. A method runs that way for its first two calls
+So `Stepper` runs the syntax tree of such a string in 10 to 100 µs. The same goes for files, also the main program, and for classes in them; if the file is in the [compile cache](#compile-cache), the compiled methods come from there. A method runs that way for its first two calls
 (`LazyUnit.MostSteps`), with the third `LazyCode` compiles it. A block runs that way 100 times (`StepPlan.MostCalls`).
 
 - `StepCheck` says beforehand whether `Stepper` knows all in the code. If not, it is compiled: `while`, `for`, patterns, keyword parameters, refinements, types in comments.
@@ -1519,11 +1519,23 @@ accepts. `boule build` takes that file for its programs, and Boule.Sdk sets the 
 
 ### Compile cache
 
-`CompileCache` keeps each file as a DLL. Its name covers the path, the source, the options and the build of Boule, and next to it is the source, which `Load` compares. A file that cannot be saved has an
+`CompileCache` keeps each file as a DLL. Its name covers the path, the source, the options and the build of Boule, and next to it is the source, which `CachedFile.Read` compares. A file that cannot be saved has an
 empty DLL.
 
+To load a DLL and make machine code for what a program uses of it once takes longer than to run the file [step by step](#code-that-runs-step-by-step): 170 ms instead of 97 for a script with 40 small classes. So a file from the cache
+runs that way, too, and a method that is called for the third time comes from the DLL (`CachedFile.Find`). After the source, the second file has a byte and a list for this.
+
+- The byte says whether a program was busy in the file, which means that a block or a loop of it ran often enough to be compiled. Then all of it comes from the DLL at once in the next run, because blocks that are compiled alone cannot come from there. The first run that is busy sets
+  it, also in a file that is there already (`CachedFile.IsBusy`). So it does for code that cannot run step by step.
+- The list has the class of each method, by Prism's number of the `def`, the class with its literals and the fields with its Regexps. A literal stays the same object when a method goes on with the DLL (`CachedFile.Share`); methods with a large Integer, a Rational or a Complex are compiled again for that, and so are those with a `def` in them that has literals.
+  A sum at its start shows if it is damaged.
+- The literals of a DLL are there once, also if the program loads the file again. So once it has the DLL, all of the file comes from there the next time, and no method changes from literals of its own to those while it is used: methods
+  from before that still run step by step are compiled (`owners`). Only a file with a Regexp that has the option `o` runs step by step
+  or is compiled, as the DLL has its old value.
+- Programs with a list of what they need at the start (below) load all from the DLLs, and from the 50th file on, others do, too.
+
 - Making a DLL takes longer than compiling the file for one run: for all of Rails 15 s. So a thread of its own does it while the program goes on, and stops when the program ends; the next run does the rest. It begins after
-  half a second, takes small files first, and parses each again, because the program changes the tree that it has. `Compiler` therefore has no static state that a DLL needs without a lock. With one CPU the thread
+  half a second and takes small files first, but a file in which the program is busy has its turn at once, so a short program that only has one hot loop is saved, too: it takes up to 90 ms longer once, and then a half or a quarter of the time. It parses each again, because the program changes the tree that it has. `Compiler` therefore has no static state that a DLL needs without a lock. With one CPU the thread
   rests four times as long as it works. `rails runner` took 17.8 s the first time instead of 16.4, and about 9 from the second on.
 - Each build has a directory of its own. The first save of a run removes those that have not changed for 30 days, and any with more than 500 MB, instead of keeping track of what is used. It also removes temporary files older than an hour, which `exec` and SIGKILL can leave behind.
 - The directory has to belong to the user and must not be writable by others, because what is in it is executed. A run that finds none at its start loads nothing from one that comes later. The home directory has to belong to the user, too: `sudo` can leave that of somebody else.
@@ -1538,7 +1550,7 @@ The DLLs are IL, and .NET makes machine code of each method when it runs for the
 it ahead of the program on other threads:
 
 - `UsedCode` notes which files, bodies of classes and methods a program needs in its first minute. After that minute, or at the end if that comes first, also by a signal, if at least 50 files came from the cache, the list goes into the cache, with the names of the DLLs and the
-  numbers of the classes in them. The next run prepares everything in it with `RuntimeHelpers.PrepareMethod`, which compiles a method without running anything.
+  numbers of the classes in them. Of files that ran step by step it has only the names, so it is complete after one more run. The next run prepares everything in it with `RuntimeHelpers.PrepareMethod`, which compiles a method without running anything.
 - The list is for the program and its first argument, if that is a word: `rails server` uses other code than `rails routes`. Each run whose list is different writes it again, but not if it is less
   than half as long, as after an error or `--help`, unless the old one is a week old. A cache keeps the 30 lists that were used last, each of them about 120 KB for Rails.
 - Nothing depends on the list. No machine code is saved, so it needs no check against the processor or the version of .NET.

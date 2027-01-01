@@ -29,6 +29,7 @@ static class StartCode
         place;
     static string[] known = [];
     static int next = -1;
+    static readonly System.Collections.Concurrent.ConcurrentQueue<string> stepping = new();
 
     /// <summary>Threads count them, so it may be a little behind.</summary>
     public static int Prepared;
@@ -61,9 +62,17 @@ static class StartCode
             new Thread(Prepare, stackSize) { IsBackground = true, Name = "start code" }.Start();
     }
 
+    /// <summary>
+    /// Whether the files may run step by step. In a large program the DLLs are ready when it needs them, or they will be in the next run, which has the list.
+    /// </summary>
+    public static bool IsSmall => known.Length == 0 && files < MinFiles;
+
     /// <summary>A file came from the cache.</summary>
-    public static void Loaded()
+    /// <param name="steps">Its DLL, if it runs step by step without that.</param>
+    public static void Loaded(string steps)
     {
+        if (steps != null && place != null)
+            stepping.Enqueue(Path.GetFileName(steps));
         if (Interlocked.Increment(ref files) == MinFiles && place != null)
             timer = new(_ => CompileCache.SaveStart(), null, Math.Max(0, (long)watched.TotalMilliseconds - (Environment.TickCount64 - started)), Timeout.Infinite);
     }
@@ -116,6 +125,7 @@ static class StartCode
         var names = new Dictionary<Assembly, string>();
         var list = new StringBuilder();
         Assembly last = null;
+        int more = 0;
         foreach (var type in used)
         {
             var assembly = type.Assembly;
@@ -128,7 +138,13 @@ static class StartCode
             last = assembly;
             list.Append(' ').Append(type.MetadataToken.ToString("x"));
         }
-        if (names.Values.Count(f => f != null) < MinFiles)
+        // the next run is to have all from the DLLs, and then knows what it uses of these
+        foreach (var file in stepping.Except(names.Values).ToArray())
+        {
+            list.Append(list.Length == 0 ? "" : "\n").Append(file);
+            more++;
+        }
+        if (names.Values.Count(f => f != null) + more < MinFiles)
             return;
         var text = list.ToString();
         var written = $"{place}.{Guid.NewGuid():N}.tmp";

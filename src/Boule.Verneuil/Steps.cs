@@ -92,7 +92,11 @@ sealed class StepUnit
         return RT.Placed(new LazyCode(unit, Compiler.ArityOf(d.parameters), Compiler.MaxArgsOf(d.parameters)), place);
     }
 
-    internal Proc Compile(Node block, Scope around, bool forIsolation) => Compiler.CompileBlock(compiler, block, around, binding, forIsolation);
+    internal Proc Compile(Node block, Scope around, bool forIsolation)
+    {
+        compiler.Cached?.IsBusy();
+        return Compiler.CompileBlock(compiler, block, around, binding, forIsolation);
+    }
 }
 
 /// <summary>What is known about a body before it runs, and stays the same however often it does: a string, a file, a method, a class or a block.</summary>
@@ -1429,7 +1433,7 @@ sealed class Stepper(StepPlan plan, Env around) : StepFrame(plan.Info)
                 var from = E(x.left);
                 var to = E(x.right);
                 bool open = (x.Flags & RangeFlags.EXCLUDE_END) != 0;
-                return Fn.Fixnum(x.left) != null && Fn.Fixnum(x.right) != null ? new(unit.Literal(x, () => new RRange(from, to, open))) : RT.RangeLit(from, to, open);
+                return Fn.Fixnum(x.left) != null && Fn.Fixnum(x.right) != null ? new(unit.Literal(x, () => Fn.RangeOf(x))) : RT.RangeLit(from, to, open);
             }
             case SourceFileNode when PackedGems.IsPlaceholder(unit.File):
                 return RT.DirOf(unit.File + "/-");

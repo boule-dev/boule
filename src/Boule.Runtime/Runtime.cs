@@ -2065,9 +2065,11 @@ public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor, int sta
     /// <summary>Remembers where the source of a loaded assembly is, given its main program.</summary>
     public static Code WithSource(Code main, Func<(byte[] Text, int Line)> source)
     {
-        sources.AddOrUpdate(main.GetType().Assembly, source);
+        HasSource(main.GetType().Assembly, source);
         return main;
     }
+
+    internal static void HasSource(System.Reflection.Assembly assembly, Func<(byte[] Text, int Line)> source) => sources.AddOrUpdate(assembly, source);
 
     protected internal override LazyUnit ForRefinements()
     {
@@ -3273,6 +3275,9 @@ public sealed class BindObj : RObject
 public sealed class RxLitSite
 {
     public RRegexp R;
+
+    /// <summary>The one of the same literal in code that ran step by step before this.</summary>
+    internal RxLitSite Same;
 }
 
 [method: CompiledCode(1)]

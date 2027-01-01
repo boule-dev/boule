@@ -373,13 +373,17 @@ public static partial class RT
 
     [CompiledCode(1)]
     public static Value RxOnce(RxLitSite s, string x, int f) =>
-        Volatile.Read(ref s.R) ?? RxKeep(s, RegexpLiteral(new RString(x), f));
+        Volatile.Read(ref s.R) ?? RxKeep(s, s.Same is { } same ? RxOnce(same, x, f) : RegexpLiteral(new RString(x), f));
 
     /// <summary>A literal in a file that is not in UTF-8.</summary>
     /// <param name="bytes">One character for each byte.</param>
     [CompiledCode(6)]
     public static Value RxOnceIn(RxLitSite s, string bytes, string encoding, int f) =>
-        Volatile.Read(ref s.R) ?? RxKeep(s, RegexpLiteral(new RString(Encoding.Latin1.GetBytes(bytes)) { Enc = REnc.Find(encoding) ?? REnc.Utf8 }, f));
+        Volatile.Read(ref s.R)
+        ?? RxKeep(
+            s,
+            s.Same is { } same ? RxOnceIn(same, bytes, encoding, f) : RegexpLiteral(new RString(Encoding.Latin1.GetBytes(bytes)) { Enc = REnc.Find(encoding) ?? REnc.Utf8 }, f)
+        );
 
     /// <summary>A literal with interpolation.</summary>
     [CompiledCode(1)]
