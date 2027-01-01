@@ -157,6 +157,10 @@ File.write('Makefile', "all install clean:\\n\\t@:\\n")
     "digest/digest.gemspec": GEMSPEC.format(name="digest", version="99.0.0", more='s.extensions = ["ext/extconf.rb"]'),
     "digest/lib/digest/version.rb": "module Digest\n  VERSION = '99.0.0'\nend\n",
     "digest/ext/extconf.rb": "raise 'must not run'\n",
+    # as digest-crc and digest-blake3, which have files with the names of what digest 3.3 added
+    "digest/other/other.gemspec": GEMSPEC.format(name="other", version="0.1.0", more=""),
+    "digest/other/lib/digest/crc32.rb": "require 'digest'\nclass Digest::CRC32; def self.digest(_) = 'of the gem'; end\n",
+    "digest/other/lib/digest/blake3.rb": "$blake3 = 'of the gem'\n",
     "digest/etc/etc.gemspec": GEMSPEC.format(name="etc", version="99.0.0", more='s.extensions = ["ext/extconf.rb"]'),
     "digest/etc/ext/extconf.rb": "raise 'must not run'\n",
     # the results are from the test vectors of BLAKE3, and those for a digest of parts are compared with the digest of the whole
@@ -1007,6 +1011,11 @@ STEPS = [
       "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444\naae792484c8efe4f19e2ca7d371d8c467ffb10748d8a5a1ae579948f718a2a63\n"
       "bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085\n"]),
     (".", "boule -rdigest -retc -e 'p Digest::VERSION, Etc::VERSION, (require \"digest/crc32\" rescue 0)'", 1, ["cannot load such file -- digest/crc32"]),
+    ("digest/other", "boule gem build other.gemspec && boule gem install --local other-0.1.0.gem", 0, ["1 gem installed"]),
+    (".", "boule -e 'p require(\"digest/crc32\"), require(\"digest/crc32\"), Digest::CRC32.digest(\"\"), require(\"digest/blake3.rb\"), $blake3'", 0,
+     ['true\nfalse\n"of the gem"\ntrue\n"of the gem"\n']),
+    (".", "boule -rdigest -e 'p Digest::CRC32.digest(\"\")'", 0, ['"of the gem"\n']),
+    ("digest", "boule app.rb", 0, ['"99.0.0"\n"99.0.0"\n"352441c2"\n64\n']),
     ("zlib", "boule gem build zlib.gemspec && boule gem install --local zlib-99.0.0.gem", 0, ["1 gem installed", "!WARNING:  Boule"]),
     ("zlib", "boule app.rb newer", 0,
      ['99.0.0\ndump: "abc"\nflush: "abc"\ndictionary: "hello"\nheader: "abc"\nwrong header: Zlib::GzipFile::Error, header crc mismatch\n'

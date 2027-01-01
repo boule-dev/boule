@@ -237,7 +237,8 @@ public static partial class RT
     static (string File, string Name, RClass Wrap) ToLoad(Value[] a)
     {
         var name = ToPath(a[0]);
-        var file = Places(name, [.. LoadDirectories(name), CurrentDirectory()]).FirstOrDefault(f => IsFile(f) && !IsHidden(f, name))
+        string[] directories = [.. LoadDirectories(name), CurrentDirectory()];
+        var file = Places(name, directories).FirstOrDefault(f => IsFile(f) && !IsHidden(f, name, directories))
             ?? throw CannotLoad(name);
         var wrap = a.Length < 2 || !Truthy(a[1]) ? null
             : a[1].O is RClass { IsMod: true } m ? m
@@ -551,11 +552,20 @@ public static partial class RT
     /// <summary>The files of a gem are all in a directory with its name, or in one file.</summary>
     static string LibraryOf(string file) => file.Split('/', '.')[0];
 
-    /// <summary>Whether a file that was found in $LOAD_PATH belongs to a library that the Gemfile has to name, or is only there on Windows</summary>
-    static bool IsHidden(string file, string name) =>
+    /// <summary>Whether a file that was found in $LOAD_PATH belongs to a library that the Gemfile has to name, is only there on Windows, or is for a newer digest</summary>
+    static bool IsHidden(string file, string name, string[] directories) =>
         !OperatingSystem.IsWindows() && (file.StartsWith(Library + "/win32/", StringComparison.Ordinal) || file.StartsWith(Library + "/ruby_installer", StringComparison.Ordinal))
         || bundle is { } b && !IsExplicit(name) && file.StartsWith(Library + "/", StringComparison.Ordinal)
-        && b.Hidden.Contains(LibraryOf(file[(Library.Length + 1)..]));
+        && b.Hidden.Contains(LibraryOf(file[(Library.Length + 1)..]))
+        || IsOfNewerDigest(file, directories);
+
+    /// <summary>
+    /// Whether this is a part of the gem digest from 3.3 on, which Boule has for those who use that, and CRuby 4.0 has not: a file of that name is then
+    /// in another gem, such as digest-crc.
+    /// </summary>
+    static bool IsOfNewerDigest(string file, string[] directories) =>
+        (file == Library + "/digest/crc32.rb" || file == Library + "/digest/blake3.rb")
+        && Places("digest/version.rb", directories).FirstOrDefault(IsFile) == Library + "/digest/version.rb";
 
     /// <summary>CRuby gives its warning before it looks for the file, also if that has been loaded.</summary>
     static bool IsWatched(string name) =>
@@ -624,7 +634,7 @@ public static partial class RT
             foreach (var file in places)
                 if (HasDebugger && file.EndsWith("/debug/debug.so", StringComparison.Ordinal) && IsFile(file))
                     return Resolve(InLibrary("debug/debug.so.rb"), []); // what CRuby compiled
-                else if (IsFile(file) && !IsHidden(file, name))
+                else if (IsFile(file) && !IsHidden(file, name, directories))
                     return name is ("strscan" or "strscan.rb") && OnlyChoosesEngine(file) ? Resolve("strscan.so", directories) : (file, featureFiles.Contains(RealPath(file)));
         }
         return featureNames.Contains(name) ? (name, true) : (null, false);
