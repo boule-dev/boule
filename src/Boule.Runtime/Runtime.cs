@@ -5036,8 +5036,11 @@ public static partial class RT
                 classesCompare |= c.IsSing || c.IsMod || CClass.Is(c);
             else if (n == "require_relative")
                 ownRequireRelative = true;
-        if (c is Refinement)
+        if (c is Refinement refinement)
+        {
             Refinements.NoteName(n);
+            NoteRefinedOnLiterals(refinement, n);
+        }
         if (preludeDone && m is not Undef && (Truthy(Verbose) || n is "object_id" or "__id__" or "__send__" or "initialize" && !Verbose.IsNil))
             WarnOfRedefinition(c, n, m);
         c.M[n] = m;
@@ -5154,7 +5157,8 @@ public static partial class RT
     /// <summary>Forgets what the prelude has defined.</summary>
     public static void ForgetRedefined()
     {
-        BopRedef = eqRedefined = notRedefined = caseEqRedefined = freezeDefined = anyToAry = ownToS = ownOnLiterals = ownOrder = false;
+        BopRedef = eqRedefined = notRedefined = caseEqRedefined = freezeDefined = anyToAry = ownToS = ownOrder = false;
+        ownOnLiterals = 0;
         stringFreeze = CString.M["freeze"];
         plainToS = Array.ConvertAll(WithPlainToS, c => c.Find("to_s"));
         plainCaseEq = Array.ConvertAll(WithPlainCaseEq, c => c.Find("==="));

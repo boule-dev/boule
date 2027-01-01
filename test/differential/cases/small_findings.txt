@@ -154,7 +154,7 @@ class Sections
   protected(*[]); def c = 1
   public(*[:a]); def d = 1
 end
-p Sections.private_instance_methods(false), Sections.public_instance_methods(false), Sections.protected_instance_methods(false)
+p Sections.private_instance_methods(false).sort, Sections.public_instance_methods(false).sort, Sections.protected_instance_methods(false).sort
 module Functions; module_function(*[]); def z = 1; end
 p Functions.z
 ### initialize_of_one_object

@@ -1083,7 +1083,7 @@ public static partial class RT
         if (a.O is RSymbol p && b.O is RSymbol q)
             return (long)CmpSymbols(p, q);
         if (a.O is RArray c && Plain(b).O is RArray d)
-            return Nested(c, d, 1, (Value)(long)c.Count.CompareTo(d.Count), () => Whole(c, d, static (c, d) =>
+            return c == d ? 0L : Nested(c, d, 1, (Value)(long)c.Count.CompareTo(d.Count), () => Whole(c, d, static (c, d) =>
             {
                 for (int i = 0; c.TryGet(i, out var x) && d.TryGet(i, out var y); i++)
                 {
@@ -1372,13 +1372,19 @@ public static partial class RT
         if (old.Owner != c)
             m.CopiedFrom ??= old.Owner;
         m.Owner = c;
-        if (c is Refinement)
+        if (c is Refinement r)
+        {
             Refinements.NoteName(n);
+            NoteRefinedOnLiterals(r, n);
+        }
         if (n == "freeze")
             freezeDefined = true;
         c.M[n] = m;
         if (MayBeOnLiterals(c, n))
+        {
+            Invalidate(n); // or it finds the one from before
             LookForOwnOnLiterals(); // [1, 2].max is an error if max is private
+        }
         if (hooked && old.Owner != c)
         {
             Invalidate(null);

@@ -9,19 +9,31 @@ public static partial class RT
     static readonly string[] onLiterals = ["max", "min", "include?", "hash", "<=>"];
     static Code[] plainOnLiterals; // Boule's own methods
 
-    /// <summary>Whether Array has got another one of these methods.</summary>
-    static bool ownOnLiterals;
+    /// <summary>Which of these methods Array has got another one of, as bits in their order.</summary>
+    static int ownOnLiterals;
 
     static bool MayBeOnLiterals(RClass c, string name) => (c == CArray || c.IsMod) && Array.IndexOf(onLiterals, name) >= 0;
 
     /// <summary>After a method has come or gone in Array or in a module, or become private there, or a module was prepended to something.</summary>
     static void LookForOwnOnLiterals()
     {
-        if (ownOnLiterals || plainOnLiterals == null)
+        if (plainOnLiterals == null)
             return;
         for (int i = 0; i < onLiterals.Length; i++)
-            if (CArray.Find(onLiterals[i]) != plainOnLiterals[i])
-                ownOnLiterals = true;
+        {
+            // a method in prelude.rb is another object after its first call, and a private one is a copy
+            var (plain, now) = (plainOnLiterals[i], CArray.Find(onLiterals[i]));
+            if (now == null || now.Origin != plain.Origin || now.V != plain.V)
+                Interlocked.Or(ref ownOnLiterals, 1 << i);
+        }
+    }
+
+    /// <summary>A refinement with such a method counts as another one everywhere, active or not, as in CRuby.</summary>
+    static void NoteRefinedOnLiterals(Refinement r, string name)
+    {
+        // Array finds its own method before those of Enumerable and Kernel. Another module could be prepended to it.
+        if (Array.IndexOf(onLiterals, name) is >= 0 and var i && (r.Target == CArray || r.Target is { IsMod: true } m && m != CEnumerable && m != CKernel))
+            Interlocked.Or(ref ownOnLiterals, 1 << i);
     }
 
     /// <summary>
@@ -29,7 +41,13 @@ public static partial class RT
     /// the call.
     /// </summary>
     [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool NeedsNoArray() => !ownOnLiterals && !OwnEq && !IsTracing;
+    public static bool NeedsNoArray() => ownOnLiterals == 0 && !OwnEq && !IsTracing;
+
+    /// <summary>
+    /// Whether [a, b].max (or min) is no call of Array#max. Unlike NeedsNoArray, the elements can have any methods, and a TracePoint hears nothing of it.
+    /// </summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.NoInlining)]
+    public static bool MaxIsPlain(bool max) => (ownOnLiterals & (max ? 1 : 2)) == 0;
 
     /// <summary>a &lt;=> b as -1, 0 or 1, or <see cref="NotSimple"/> if that might call a method of the program or has no answer.</summary>
     [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]

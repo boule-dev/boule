@@ -1,0 +1,140 @@
+### asked_elements
+class V
+  attr_reader :n
+  def initialize(n) = @n = n
+  def <=>(other) = ($asked << "#{n}?#{other.n}"; n <=> other.n)
+  def inspect = "V#{n}"
+end
+def t
+  $asked = []
+  r = yield rescue "#{$!.class} #{$!.message}"
+  puts "#{r.inspect} #{$asked.join(" ")}"
+end
+# whether Array#minmax looks for the smallest or the largest first depends on CRuby's C compiler
+def either = t { yield.tap { $asked.sort! } }
+x, y, z = V.new(2), V.new(3), V.new(1)
+a = [x, y, z, y]
+S = Struct.new(:a, :b, :c)
+3.times do
+  t { a.max }; t { a.min }; either { a.minmax }; t { [*a].max }; t { a&.min }
+  t { [x, y, z].max }; t { [x, y, z].min }; either { [x, y, z].minmax }; t { [x, *a].min }; t { [x, y]&.max }; t { [x, y, z].send(:max) }
+  t { [x, y, z, x, y, z, x, y, z].max }; t { [x, y, z, x, y, z, x, y, z].min }; t { [x].max }; t { [x, y, z].max { _1 <=> _2 } }
+  t { a.each_entry.max }; t { a.each_entry.min }; t { a.each_entry.minmax }; t { S.new(x, y, z).minmax }; t { S.new(x, y, z).max }; t { a.lazy.min }
+  t { [x].each_entry.minmax }; t { [].each_entry.minmax }; t { [].each_entry.max }; t { [x, x].each_entry.minmax.map(&:equal?) rescue 1 }
+  t { eval("[x, y, z].max") }; t { eval("[x, y, z, x, y, z, x, y, z].min") }; t { eval("a.max") }
+end
+### asked_elements_errors
+def t = p((yield rescue [$!.class, $!.message, $!.backtrace.map { |l| l[/in .*/] }.first(2)]))
+def all(b)
+  t { b.max }; t { b.min }; t { b.minmax }
+  q, r = b
+  t { [q, r].max }; t { [q, r].min }; t { [q, r].minmax }; t { [q, r, q, r, q, r, q, r, q].max }
+end
+2.times do
+  all([1, "a"]); all(["a", 1]); all([:a, nil]); all([1.0, Float::NAN]); all([Object, 1]); all([[1], ["a"]])
+  t { [1, "a"].max }; t { ["a", 1].min }; t { [1, nil].max }; t { [:a, 1, 2].min }; t { [1, {a: 1}].max }
+  t { eval('[1, "a"].max') }; t { eval("[1, nil].min") }
+end
+### asked_elements_float_without_order
+class Float
+  def <=>(other) = nil
+end
+def t = p((yield rescue $!.message))
+b, c = [3, 1.5], [1.5, 3]
+x = 1.5
+t { b.max }; t { b.min }; t { b.minmax }; t { b.each_entry.max }; t { b.each_entry.minmax }; t { [3, 1.5].max }; t { [3, x].max }
+t { c.max }; t { c.min }; t { c.minmax }; t { c.each_entry.max }; t { c.each_entry.minmax }; t { [1.5, 3].max }; t { [x, 3].max }
+### asked_elements_own_max
+class V
+  def <=>(other) = 0
+end
+def f(a, b) = [[a, b].max, [a, b].min, [a, b, a, b, a, b, a, b, a].max]
+x, y = V.new, V.new
+p f(x, y).map { |v| v.equal?(x) }
+class Array
+  def max = :own
+end
+p f(x, y)[0], f(x, y)[2], f(1, 2)[0]
+class Array
+  remove_method :max
+end
+p f(1, 2)
+### asked_elements_in_fibers
+class Asking
+  attr_reader :n
+  def initialize(n) = @n = n
+  def <=>(other) = (Fiber.yield([n, other.n]); n <=> other.n)
+end
+def asked(&)
+  f = Fiber.new { yield; nil }
+  r = []
+  while (q = f.resume) do r << q end
+  p r
+end
+x, y, z = Asking.new(2), Asking.new(3), Asking.new(1)
+a = [x, y, z]
+asked { a.max }
+asked { a.min }
+asked { [x, y, z].max }
+asked { [x, y, z, x, y, z, x, y, z].min }
+asked { a.each_entry.minmax }
+asked { a.each_entry.max }
+f = Fiber.new { p a.minmax.map(&:n); nil }
+n = 0
+n += 1 while f.resume
+p n
+### asked_elements_after_prepend
+def f(x, y) = [x, y].max
+def g(x, y) = [x, y].min
+def h(x) = [x, 2].include?(1)
+[1, 2].itself.max; [1, 2].itself.min; [1, 2].itself.include?(1); [1, 2].itself.hash
+String.prepend(Module.new)
+Array.include(Module.new)
+p((f(1, "a") rescue $!.message), (g(1, "a") rescue $!.message), f(1, 2), h(1))
+Array.prepend(Module.new { def max = :own })
+p f(1, "a"), f(1, 2), (g(1, "a") rescue $!.message)
+### asked_elements_with_refinements
+class Asking; attr_reader :n; def initialize(n) = @n = n; def <=>(o) = ($asked << "#{n}?#{o.n}"; n <=> o.n); end
+def t = ($asked = []; r = yield; puts "#{r.inspect} #{$asked.join(" ")}")
+x, y = Asking.new(1), Asking.new(3)
+def old(x, y) = [x, y].max
+module Other; refine(Array) { def zz = 1 }; end
+t { [x, y].max.n }; t { eval("[x, y].min").n }
+using Other
+t { [x, y].max.n }; t { eval("[x, y].min").n }; t { old(x, y).n }; t { [x, y, x, y, x, y, x, y, x, y].max.n }
+p [3, 1].max, [1, 2].include?(2), [1, 2] <=> [1, 3], [1, 2].hash == [1, 2].itself.hash
+module Kernels; refine(Kernel) { def max = :kernel; def min = :kernel }; end
+using Kernels
+t { [x, y].max.n }; p [1, 2].min
+module Own; refine(Array) { def max = [:own, size] }; end
+t { old(x, y).n }; t { [x, y].max.n }; t { [x, y].min.n }
+using Own
+t { [x, y].max }; t { [1, 2].max }; t { eval("[x, y].max") }; t { old(x, y).n }; t { [x, y].min.n }
+### asked_elements_with_private_max
+class Asking; attr_reader :n; def initialize(n) = @n = n; def <=>(o) = ($asked << "#{n}?#{o.n}"; n <=> o.n); end
+def t = ($asked = []; r = yield; puts "#{r.inspect} #{$asked.join(" ")}")
+def most(x, y) = [x, y].max
+x, y = Asking.new(1), Asking.new(3)
+t { most(x, y).n }; [1, 2].itself.max
+class Array; private :max; end
+t { most(x, y).n }; t { most(1, 2) }; t { eval("[x, y].max").n }; t { [x, y].min.n }
+p (([1, 2].max) rescue $!.class), (([x, y].itself.max) rescue $!.class)
+class Array; undef min; end
+p (([x, y].min) rescue $!.class)
+### asked_elements_while_tracing
+class Asking; attr_reader :n; def initialize(n) = @n = n; def <=>(o) = ($asked << "#{n}?#{o.n}"; n <=> o.n); end
+def old(x, y) = [x, y].max
+x, y = Asking.new(1), Asking.new(3)
+%i[line call c_call].each do |event|
+  $asked, seen = [], []
+  TracePoint.new(event) { |t| seen << t.method_id if t.event != :line && %i[max __minmax <=>].include?(t.method_id) }.enable { old(x, y); old(1, 2); old("a", "b") }
+  p event, $asked, seen - [:<=>]
+end
+### array_order_of_itself
+n = [Float::NAN]
+p n <=> n, n <=> n.dup, [n] <=> [n], [n, n].max.equal?(n), [n, n].sort.size, [n, 1] <=> [n, 2], n == n
+k = Class.new(Array)[Float::NAN]
+p k <=> k, k <=> n
+r = [1]; r << r
+p r <=> r, r <=> [1, r], [r] <=> [r]
+Fiber.new { p n <=> n, [n, n].max.equal?(n) }.resume

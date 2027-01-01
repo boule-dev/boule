@@ -7,7 +7,8 @@ def cut(e, n = 6) = [].tap { |a| e.each { |x| a << x; break if a.size >= n } }
 RANGES.each do |r|
   puts "== #{r.inspect} #{r}"
   bounded = !r.end.nil? && r.end != INF && !(Float === r.begin)
-  %i[begin end first last min max minmax size count].each { |m| puts "#{m} #{t { r.__send__(m) }}" }
+  %i[begin end first last min max size count].each { |m| puts "#{m} #{t { r.__send__(m) }}" }
+  puts "minmax #{t { r.minmax }.sub(/\w+Error: .*/, "error")}" # which of its two errors depends on CRuby's C compiler
   [0, 2, -1, 10, nil, "x", 2.9].each { |n| puts "#{n.inspect} #{t { r.first(n) }} #{t { r.take(n) }} #{t { r.min(n) }} #{t { r.last(n) } if bounded || r.end.nil?} #{t { r.max(n) } if bounded || r.end.nil?}" }
   puts t { r.min { |a, b| b <=> a } }, t { r.max { |a, b| b <=> a } }, t { r.minmax { |a, b| b <=> a } }, t { r.sum }, t { r.sum(0.5) }, t { r.sum(1r) } if bounded
   puts t { cut(r) }, t { cut(r.enum_for(:reverse_each)) unless r.end == INF }, t { r.each.size }, t { r.reverse_each.size }

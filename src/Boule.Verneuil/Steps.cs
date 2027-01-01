@@ -969,10 +969,13 @@ sealed class Stepper(StepPlan plan, Env around) : StepFrame(plan.Info)
             if (name != null && RT.IsEvalOn(r, name, through))
                 return RT.Un(RT.EvalOn(r, name, through, a, Compiler.MaySendEval(c) ? Place(c) : Here(c)));
         }
+        bool onNew = Fn.AsksNewElements(c);
+        if (onNew && RT.MaxIsPlain(c.name == "max"))
+            return Call("__minmax", r, [c.name == "max" ? 1L : -1L], null, false, false, -1);
         bool asks = Compiler.AsksForPlace(c);
         if (asks)
             RT.CallFrom(Home, PlaceOf(c));
-        var v = Call(c.name, r, a, p, c.receiver == null || (c.Flags & CallNodeFlags.IGNORE_VISIBILITY) != 0, (c.Flags & CallNodeFlags.VARIABLE_CALL) != 0, p == null ? -1 : Fn.ShapeOf(given, c.block));
+        var v = Call(c.name, r, a, p, onNew || c.receiver == null || (c.Flags & CallNodeFlags.IGNORE_VISIBILITY) != 0, (c.Flags & CallNodeFlags.VARIABLE_CALL) != 0, p == null ? -1 : Fn.ShapeOf(given, c.block));
         if (asks)
             v = RT.CallDone(v);
         if ((c.Flags & CallNodeFlags.ATTRIBUTE_WRITE) != 0)

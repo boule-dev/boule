@@ -17,12 +17,31 @@ sealed partial class Fn
     static Node[] ElementsOf(Node n) =>
         n is ArrayNode { elements: { Length: > 0 and <= MostElements } all } && !all.Any(x => x is SplatNode or KeywordHashNode or HeldNode) ? all : null;
 
+    /// <summary>
+    /// Whether it is a call such as [a, b].max, for which CRuby has an instruction. That one asks each new element about the best so far, and Array#max the
+    /// other way round. An array of constants such as [1, 2.5] gets the ordinary call there.
+    /// </summary>
+    internal static bool AsksNewElements(CallNode c) =>
+        c is { name: "max" or "min", block: null, arguments: null, receiver: ArrayNode { elements: { Length: > 1 } all } literal }
+        && (c.Flags & CallNodeFlags.SAFE_NAVIGATION) == 0
+        && (literal.Flags & 2) == 0 // STATIC_LITERAL
+        && !all.Any(x => x is SplatNode or KeywordHashNode);
+
     /// <summary>Emits [a, b].max and the like without an Array. The ordinary call follows, for elements whose methods could be those of the program.</summary>
     /// <returns>Whether it is such a call.</returns>
     bool OnArrayLiteral(CallNode c)
     {
-        if (c.block != null || s.Refined || (c.Flags & CallNodeFlags.SAFE_NAVIGATION) != 0 || ElementsOf(c.receiver) is not { } all || onRealArrays.Contains(c))
+        if (c.block != null || (c.Flags & CallNodeFlags.SAFE_NAVIGATION) != 0 || onRealArrays.Contains(c))
             return false;
+        if (ElementsOf(c.receiver) is not { } all)
+        {
+            if (!AsksNewElements(c))
+                return false;
+            var array = ET(c.receiver);
+            ExtremeOfRealArray(c, new HeldNode { Line = c.receiver.Line, Value = array });
+            Fr(array);
+            return true;
+        }
         var given = (c.arguments as ArgumentsNode)?.arguments ?? [];
         switch (c.name, given)
         {
@@ -56,7 +75,10 @@ sealed partial class Fn
         fast(a, b, result, needed);
         g.Emit(Br, end);
         g.MarkLabel(needed);
-        OnRealArray(c, Held((ArrayNode)c.receiver, a), right.Length > 0 ? Held((ArrayNode)((ArgumentsNode)c.arguments).arguments[0], b) : null);
+        if (AsksNewElements(c))
+            ExtremeOfRealArray(c, Held((ArrayNode)c.receiver, a));
+        else
+            OnRealArray(c, Held((ArrayNode)c.receiver, a), right.Length > 0 ? Held((ArrayNode)((ArgumentsNode)c.arguments).arguments[0], b) : null);
         St(result);
         g.MarkLabel(end);
         L(result);
@@ -68,17 +90,37 @@ sealed partial class Fn
     static ArrayNode Held(ArrayNode n, LocalBuilder[] values) =>
         new() { Line = n.Line, elements = Array.ConvertAll(values, v => (Node)new HeldNode { Line = n.Line, Value = v }) };
 
+    /// <summary>[a, b].max for elements with a &lt;=&gt; that only the method knows, see <see cref="AsksNewElements"/>.</summary>
+    void ExtremeOfRealArray(CallNode c, Node receiver)
+    {
+        Label ordinary = g.DefineLabel(),
+            end = g.DefineLabel();
+        var result = T();
+        I(c.name == "max" ? 1 : 0);
+        R("MaxIsPlain");
+        g.Emit(Brfalse, ordinary);
+        OnRealArray(c, receiver, new IntegerNode { Line = c.Line, value = c.name == "max" ? 1 : -1 }, "__minmax");
+        St(result);
+        g.Emit(Br, end);
+        g.MarkLabel(ordinary);
+        OnRealArray(c, receiver, null, mayBePrivate: true); // CRuby's instruction does not ask
+        St(result);
+        g.MarkLabel(end);
+        L(result);
+        Fr(result);
+    }
+
     /// <summary>The ordinary call, with operands that have been evaluated already.</summary>
-    void OnRealArray(CallNode c, Node receiver, Node argument)
+    void OnRealArray(CallNode c, Node receiver, Node argument, string name = null, bool mayBePrivate = false)
     {
         var call = new CallNode
         {
             Line = c.Line,
             MsgLine = c.MsgLine,
             Id = c.Id,
-            Flags = c.Flags,
+            Flags = c.Flags | (mayBePrivate ? CallNodeFlags.IGNORE_VISIBILITY : 0),
             receiver = receiver,
-            name = c.name,
+            name = name ?? c.name,
             arguments = argument != null ? new ArgumentsNode { Line = argument.Line, arguments = [argument] } : null,
         };
         onRealArrays.Add(call);
