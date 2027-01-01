@@ -10,9 +10,10 @@ public sealed class Summing : RBasic
 {
     enum By
     {
+        Exactly,
+
         /// <summary>Nothing has come yet. Only used if the sum of an Array starts with a Float.</summary>
         Nothing,
-        Exactly,
         Floats,
         Plus,
     }
@@ -24,11 +25,11 @@ public sealed class Summing : RBasic
     long small;
     Value value;
 
-    /// <summary>The same for Rationals, nil if there were none.</summary>
-    Value rational = RT.Nil;
+    /// <summary>The same for Rationals, 0 if there were none.</summary>
+    Value rational;
 
-    /// <summary>A Float that the sum of an Array starts with, nil for others. It is added after the numbers that are exact.</summary>
-    Value first = RT.Nil;
+    /// <summary>A Float that the sum of an Array starts with, 0 for others. It is added after the numbers that are exact.</summary>
+    Value first;
     double sum,
         error;
 
@@ -37,6 +38,9 @@ public sealed class Summing : RBasic
     {
         this.ofEach = ofEach;
         Class = RT.CPrimitive;
+        value = start;
+        if (start.O == null) // most of them
+            return;
         Start(start);
         if (!start.IsFlo)
             return;
@@ -91,7 +95,7 @@ public sealed class Summing : RBasic
         {
             if (RT.IsRational(v))
             {
-                rational = rational.IsNil ? v : RT.Send(rational, "+", v);
+                rational = rational.O == null ? v : RT.Send(rational, "+", v);
                 return;
             }
             AddExact();
@@ -121,9 +125,9 @@ public sealed class Summing : RBasic
     {
         if (small != 0)
             value = Exact(small, value);
-        if (!rational.IsNil)
+        if (rational.O != null)
             value = RT.Send(rational, "+", value);
-        (small, rational) = (0, RT.Nil);
+        (small, rational) = (0, default);
     }
 
     Value WithFirst => first.IsFlo ? first.D + RT.DD(value) : value;

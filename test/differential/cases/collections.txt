@@ -304,3 +304,13 @@ counted { { a: 1, b: 2 }.sum([]) { |x| x } }
 counted { { a: 1, b: 2 }.sum(&->((k, v)) { v }) }
 counted { [[1, 2], [3, 4]].sum { |a, b| a * b } }
 counted { Each.new([1, 2], [3, 4]).sum { |a, b| a * b } }
+class Several; include Enumerable; def each = (yield 1, 2; yield 3, 4); end
+counted { Several.new.sum { |a| a[1] } }
+counted { Several.new.sum { |a, b| a * b } }
+counted { Several.new.sum { |*a| a.size } }
+counted { Several.new.sum(&->(a) { a[1] }) }
+counted { Several.new.sum(&->(a, b) { a * b }) }
+counted { Several.new.sum([]) }
+class Without; include Enumerable; def each = (yield; yield 3); end
+counted { Without.new.sum { |a| a.to_i } }
+counted { Without.new.sum { |*a| a.size } }

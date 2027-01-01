@@ -549,7 +549,7 @@ module Enumerable
   def sum(init = 0)
     return __to_a.__sum_of_each(init) unless block_given?
     r = Primitive.summing(init, true)
-    each { |*x| r.__add(yield(*x)) }
+    __each1 { |x| r.__add(yield(x)) }
     r.__result
   end
   def count(v = (none = true; nil)); Primitive.warn "given block not used" if !none && block_given?; n = 0; if !none then own = Primitive.own_equal?(v); __each1 { |x| n += 1 if x == v || own && Primitive.same(x, v) } elsif block_given? then each { |*x| n += 1 if yield(*x) } else each { n += 1 } end; n; end

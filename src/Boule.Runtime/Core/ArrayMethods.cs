@@ -972,8 +972,39 @@ public static partial class RT
     /// <summary>The sum of the elements themselves.</summary>
     static Value Sum(RArray a, Value init, bool ofEach)
     {
+        // most have nothing but Integers or Floats, which need no object
+        int at = 0;
+        Value x;
+        if (init.O == null)
+        {
+            long all = init.N;
+            for (; a.TryGet(at, out x) && x.O == null; at++)
+            {
+                long more = all + x.N;
+                if (((all ^ more) & (x.N ^ more)) < 0)
+                    break;
+                all = more;
+            }
+            if (!a.TryGet(at, out x))
+                return all;
+            init = all;
+        }
+        if ((init.O == null || init.IsFlo) && a.Get(at).IsFlo)
+        {
+            double all = DD(init),
+                error = 0;
+            int i = at;
+            for (; a.TryGet(i, out x) && x.IsFlo; i++)
+            {
+                double more = all + x.D;
+                error += Math.Abs(all) >= Math.Abs(x.D) ? all - more + x.D : x.D - more + all;
+                all = more;
+            }
+            if (!a.TryGet(i, out x) && double.IsFinite(all))
+                return all + error;
+        }
         var sum = new Summing(init, ofEach);
-        for (int i = 0; a.TryGet(i, out var x); i++)
+        for (; a.TryGet(at, out x); at++)
             sum.Add(x);
         return sum.Result();
     }
